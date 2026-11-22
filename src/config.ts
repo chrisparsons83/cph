@@ -1,0 +1,221 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { CphError, messageOf } from './errors.js';
+
+export const HARNESSES = ['claude-code', 'dsh-tui'] as const;
+export type Harness = (typeof HARNESSES)[number];
+
+export type Effort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+const HARNESS_RULES: Record<
+  Harness,
+  { modelPrefix: string; efforts: readonly Effort[] }
+> = {
+  'claude-code': {
+    modelPrefix: 'claude-',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  'dsh-tui': {
+    modelPrefix: 'deepseek-',
+    efforts: ['off', 'low', 'high', 'max'],
+  },
+};
+
+const MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'fable', 'best', 'opusplan', 'default']);
+
+export const RULE_KEYS = [
+  'S:yes',
+  'S:no',
+  'M:yes',
+  'M:no',
+  'L:yes',
+  'L:no',
+  'unscored',
+] as const;
+export type RuleKey = (typeof RULE_KEYS)[number];
+
+export interface RouteChoice {
+  harness: Harness;
+  model: string;
+  effort: Effort;
+}
+
+export interface Tier extends RouteChoice {
+  name: string;
+}
+
+/** A Route as logged on an Attempt: a RouteChoice plus the observed Harness version. */
+export interface Route extends RouteChoice {
+  harnessVersion: string | null;
+}
+
+export interface HeadroomConfig {
+  hintAbovePct: number;
+  hintWithinHours: number;
+}
+
+export interface Config {
+  /** One version number covers the Ladder, the rule table, the grader and the thresholds. */
+  version: number;
+  /** Lowest rung first. */
+  ladder: Tier[];
+  rules: Record<RuleKey, string>;
+  grader: RouteChoice;
+  headroom: HeadroomConfig;
+}
+
+export const DEFAULT_CONFIG_PATH = fileURLToPath(new URL('../config/cph.json', import.meta.url));
+
+export function loadConfig(path = process.env.CPH_CONFIG || DEFAULT_CONFIG_PATH): Config {
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new CphError(`cannot read config at ${path}: ${messageOf(error)}`);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new CphError(`config at ${path} is not valid JSON: ${messageOf(error)}`);
+  }
+
+  return validateConfig(parsed, path);
+}
+
+export function validateConfig(value: unknown, source = 'config'): Config {
+  const root = asObject(value, source);
+  const version = root['version'];
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    throw new CphError(`${source}: version must be a positive integer`);
+  }
+
+  const ladder = validateLadder(root['ladder'], `${source}: ladder`);
+  const rules = validateRules(root['rules'], ladder, `${source}: rules`);
+  const grader = validateRouteChoice(root['grader'], `${source}: grader`);
+  const headroom = validateHeadroom(root['headroom'], `${source}: headroom`);
+
+  return { version, ladder, rules, grader, headroom };
+}
+
+export function routeForTier(
+  tier: Tier,
+  harnessVersions: Partial<Record<Harness, string | null>> = {},
+): Route {
+  return {
+    harness: tier.harness,
+    harnessVersion: harnessVersions[tier.harness] ?? null,
+    model: tier.model,
+    effort: tier.effort,
+  };
+}
+
+function validateLadder(value: unknown, where: string): Tier[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new CphError(`${where} must be a non-empty array`);
+  }
+
+  const names = new Set<string>();
+  return value.map((entry, index) => {
+    const at = `${where}[${index}]`;
+    const tier = asObject(entry, at);
+    const name = tier['name'];
+    if (typeof name !== 'string' || name.trim() === '') {
+      throw new CphError(`${at}.name must be a non-empty string`);
+    }
+    if (names.has(name)) {
+      throw new CphError(`${at}.name duplicates the Tier "${name}"`);
+    }
+    names.add(name);
+    return { name, ...validateRouteChoice(tier, at) };
+  });
+}
+
+function validateRules(
+  value: unknown,
+  ladder: Tier[],
+  where: string,
+): Record<RuleKey, string> {
+  const rules = asObject(value, where);
+  const tierNames = new Set(ladder.map((tier) => tier.name));
+  const result = {} as Record<RuleKey, string>;
+
+  for (const key of RULE_KEYS) {
+    const target = rules[key];
+    if (typeof target !== 'string') {
+      throw new CphError(`${where}.${key} must name a Tier`);
+    }
+    if (!tierNames.has(target)) {
+      throw new CphError(`${where}.${key} names unknown Tier "${target}"`);
+    }
+    result[key] = target;
+  }
+
+  for (const [key, target] of Object.entries(rules)) {
+    if (!RULE_KEYS.includes(key as RuleKey) && !tierNames.has(String(target))) {
+      throw new CphError(`${where}.${key} names unknown Tier "${String(target)}"`);
+    }
+  }
+
+  const topTier = ladder.at(-1)?.name;
+  if (topTier !== undefined && Object.values(result).includes(topTier)) {
+    throw new CphError(`${where}: ${topTier} cannot be a starting Tier; it is reached by Escalation`);
+  }
+
+  return result;
+}
+
+function validateRouteChoice(value: unknown, where: string): RouteChoice {
+  const route = asObject(value, where);
+  const harness = route['harness'];
+  if (typeof harness !== 'string' || !HARNESSES.includes(harness as Harness)) {
+    throw new CphError(`${where}.harness must be one of ${HARNESSES.join(', ')}`);
+  }
+
+  const model = route['model'];
+  if (typeof model !== 'string' || model.trim() === '') {
+    throw new CphError(`${where}.model must be a non-empty string`);
+  }
+  if (MODEL_ALIASES.has(model.toLowerCase())) {
+    throw new CphError(`${where}.model "${model}" is an alias; use a pinned model ID`);
+  }
+  const rules = HARNESS_RULES[harness as Harness];
+  if (!model.startsWith(rules.modelPrefix)) {
+    throw new CphError(
+      `${where}.model "${model}" must be a pinned ${harness} ID starting with "${rules.modelPrefix}"`,
+    );
+  }
+  if (harness === 'claude-code' && !/\d/.test(model)) {
+    throw new CphError(`${where}.model "${model}" must be a pinned Claude ID, not an alias`);
+  }
+
+  const effort = route['effort'];
+  const allowed = rules.efforts;
+  if (typeof effort !== 'string' || !allowed.includes(effort as Effort)) {
+    throw new CphError(`${where}.effort must be one of ${allowed.join(', ')}`);
+  }
+
+  return { harness: harness as Harness, model, effort: effort as Effort };
+}
+
+function validateHeadroom(value: unknown, where: string): HeadroomConfig {
+  const headroom = asObject(value, where);
+  const hintAbovePct = headroom['hintAbovePct'];
+  const hintWithinHours = headroom['hintWithinHours'];
+  if (typeof hintAbovePct !== 'number' || hintAbovePct < 0 || hintAbovePct > 100) {
+    throw new CphError(`${where}.hintAbovePct must be a number from 0 to 100`);
+  }
+  if (typeof hintWithinHours !== 'number' || hintWithinHours < 0) {
+    throw new CphError(`${where}.hintWithinHours must be a non-negative number`);
+  }
+  return { hintAbovePct, hintWithinHours };
+}
+
+function asObject(value: unknown, where: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new CphError(`${where} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}

@@ -22,6 +22,14 @@ _Avoid_: Implementation phase, execution
 One PR's worth of coding work with a spec, usually produced by Planning. A small problem sent straight to Build is also a Ticket.
 _Avoid_: Task, job, issue (when meaning the work itself)
 
+**Size**:
+A Ticket's rough scope: S is one area and a change you can describe in a sentence, M is a few files across one or two areas, L crosses several areas or touches shared interfaces. Written as a `size:*` label and one of the Router's two inputs.
+_Avoid_: Complexity, difficulty
+
+**Verifiable**:
+Whether existing tests, types or checks would fail if the Ticket's change were wrong. A test the Ticket itself asks for doesn't count. Written as a `verifiable:*` label and one of the Router's two inputs.
+_Avoid_: Testable, checked
+
 **Attempt**:
 One run of one Route against a Ticket, in its own worktree. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
@@ -59,6 +67,18 @@ _Avoid_: Budget, allowance
 **Router**:
 The part that picks the Route for a Ticket's first Attempt.
 _Avoid_: Classifier, dispatcher
+
+**Rule table**:
+The hand-written map from a Ticket's Size and Verifiable values to its Starting Tier.
+_Avoid_: Matrix, scoring table
+
+**Starting Tier**:
+The Tier the Router picks for a Ticket's first Attempt, before any Override.
+_Avoid_: Default tier, initial tier
+
+**Unscored**:
+A Ticket missing Size or Verifiable, so the rule table's default Starting Tier is used and the Attempt is tagged `unscored`.
+_Avoid_: Unlabelled, unknown
 
 **Override**:
 The human choosing a first Attempt's Route instead of the Router. The Router's own pick is still recorded next to what ran.
