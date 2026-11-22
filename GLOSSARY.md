@@ -85,3 +85,7 @@ _Avoid_: Manual fix, human commit
 **Blame**:
 The human's optional judgement of why they had to step into an Attempt: the Route, the spec, or the environment.
 _Avoid_: Fault, cause
+
+**Grader verdict**:
+An LLM's judgement of one Attempt, read from its transcript: a Grade, a Blame and a one-line reason. It sits next to the Grade and the human's Blame and never replaces either.
+_Avoid_: Auto-grade, review
