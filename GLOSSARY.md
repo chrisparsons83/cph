@@ -86,6 +86,10 @@ _Avoid_: Manual fix, human commit
 The human's optional judgement of why they had to step into an Attempt: the Route, the spec, or the environment.
 _Avoid_: Fault, cause
 
+**Settled**:
+An Attempt whose outcome can no longer change: it has ended, and it was escalated or abandoned, or it was done and its PR was merged or closed. Nothing more is collected about it.
+_Avoid_: Closed, final, complete
+
 **Grader verdict**:
 An LLM's judgement of one Attempt, read from its transcript: a Grade, a Blame and a one-line reason. It sits next to the Grade and the human's Blame and never replaces either.
 _Avoid_: Auto-grade, review
