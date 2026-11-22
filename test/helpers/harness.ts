@@ -1,0 +1,394 @@
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { zstdDecompressSync } from 'node:zlib';
+
+import pty from 'node-pty';
+
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
+export const WRAPPER_PATH = join(REPO_ROOT, 'dist', 'wrapper-claude.js');
+
+const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+
+export interface StubCall {
+  argv: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+export interface ProcessResult {
+  code: number | null;
+  signal: number | string | null;
+  output: string;
+}
+
+export interface TestEnv {
+  root: string;
+  home: string;
+  bin: string;
+  realBin: string;
+  cphHome: string;
+  worktree: string;
+  claudeConfig: string;
+  dshHome: string;
+  fixtures: string;
+  profileDir: string;
+  mainSha: string;
+  env(): NodeJS.ProcessEnv;
+  runWrapper(options?: RunOptions): Promise<ProcessResult>;
+  runCli(args: string[], options?: RunOptions): Promise<ProcessResult>;
+  logs(name: string): StubCall[];
+  events(): Array<Record<string, unknown>>;
+  readBlob(hash: string): string;
+  setWorktree(patch: Record<string, unknown>): void;
+  setIssue(patch: Record<string, unknown>): void;
+  cleanup(): void;
+}
+
+export interface RunOptions {
+  args?: string[];
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+  tty?: boolean;
+  wrapperInstalledAsClaude?: boolean;
+}
+
+export function createTestEnv(): TestEnv {
+  if (!existsSync(WRAPPER_PATH) || !existsSync(CLI_PATH)) {
+    throw new Error('dist is missing; run `pnpm build` before the CLI tests');
+  }
+
+  const root = mkdtempSync(join(tmpdir(), 'cph-test-'));
+  const home = join(root, 'home');
+  const bin = join(root, 'bin');
+  const realBin = join(root, 'real-bin');
+  const cphHome = join(root, 'store');
+  const worktree = join(root, 'worktree');
+  const claudeConfig = join(root, 'claude-config');
+  const dshHome = join(root, 'dsh-home');
+  const fixtures = join(root, 'fixtures');
+  const logs = join(root, 'logs');
+  const profileDir = join(root, 'profiles', 'work');
+
+  for (const directory of [home, bin, realBin, cphHome, worktree, claudeConfig, dshHome, fixtures, logs]) {
+    mkdirSync(directory, { recursive: true });
+  }
+
+  writeExecutable(bin, 'orca-ide');
+  writeExecutable(bin, 'gh');
+  writeExecutable(bin, 'git');
+  writeExecutable(realBin, 'claude');
+
+  function execGit(args: string[], cwd: string): string {
+    return execFileSync(REAL_GIT, args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  }
+
+  function writeWorktreeFixture(): void {
+    writeFileSync(
+      join(fixtures, 'worktree.json'),
+      JSON.stringify({
+        ok: true,
+        result: {
+          worktree: {
+            id: 'wt-test',
+            projectId: 'github:acme/widgets',
+            path: worktree,
+            branch: 'refs/heads/issue-42',
+            baseRef: 'refs/heads/main',
+            linkedIssue: 42,
+          },
+        },
+      }),
+    );
+  }
+
+  writeWorktreeFixture();
+
+  writeFileSync(join(fixtures, 'version.txt'), '2.1.328 (Claude Code)\n');
+  writeFileSync(
+    join(fixtures, 'issue.json'),
+    JSON.stringify({
+      number: 42,
+      title: 'Build the widget',
+      body: 'Build the widget.\n',
+      updatedAt: '2026-11-22T09:00:00Z',
+      labels: [{ name: 'size:m' }, { name: 'verifiable:yes' }],
+    }),
+  );
+  writeFileSync(join(fixtures, 'repo.json'), JSON.stringify({ nameWithOwner: 'acme/widgets' }));
+
+  execGit(['init', '-b', 'main'], worktree);
+  execGit(['config', 'user.email', 'cph@example.test'], worktree);
+  execGit(['config', 'user.name', 'cph tests'], worktree);
+  writeFileSync(join(worktree, 'README.md'), 'base\n');
+  execGit(['add', 'README.md'], worktree);
+  execGit(['commit', '-m', 'base'], worktree);
+  const mainSha = execGit(['rev-parse', 'HEAD'], worktree).trim();
+  execGit(['checkout', '-b', 'issue-42'], worktree);
+  writeFileSync(join(worktree, 'widget.txt'), 'widget\n');
+  execGit(['add', 'widget.txt'], worktree);
+  execGit(['commit', '-m', 'work'], worktree);
+
+  function baseEnv(): NodeJS.ProcessEnv {
+    const result: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (/^(ORCA_|CLAUDE_|CPH_|XDG_DATA_HOME$|DSH_HOME$)/.test(key)) {
+        continue;
+      }
+      result[key] = value;
+    }
+    result['HOME'] = home;
+    result['PATH'] = [bin, realBin, process.env['PATH'] ?? ''].join(delimiter);
+    result['TERM'] = 'xterm-256color';
+    result['STUB_LOG_DIR'] = logs;
+    result['STUB_FIXTURES_DIR'] = fixtures;
+    result['REAL_GIT'] = REAL_GIT;
+    result['CPH_HOME'] = cphHome;
+    result['CLAUDE_CONFIG_DIR'] = claudeConfig;
+    result['DSH_HOME'] = dshHome;
+    result['ORCA_WORKTREE_ID'] = 'wt-test';
+    result['ORCA_TERMINAL_HANDLE'] = 'term-test';
+    result['ORCA_CLI_COMMAND'] = 'orca-ide';
+    return result;
+  }
+
+  function environment(overrides: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+    const result = baseEnv();
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === undefined) {
+        delete result[key];
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
+  async function runWrapper(options: RunOptions = {}): Promise<ProcessResult> {
+    const env = environment(options.env);
+    const cwd = options.cwd ?? worktree;
+    const args = options.args ?? [];
+
+    if (options.wrapperInstalledAsClaude === true) {
+      symlinkSync(WRAPPER_PATH, join(bin, 'claude'));
+    }
+
+    return (options.tty ?? true)
+      ? runInPty(WRAPPER_PATH, args, cwd, env)
+      : runWithPipes(WRAPPER_PATH, args, cwd, env);
+  }
+
+  async function runCli(args: string[], options: RunOptions = {}): Promise<ProcessResult> {
+    return runWithPipes(CLI_PATH, args, options.cwd ?? worktree, environment(options.env));
+  }
+
+  return {
+    root,
+    home,
+    bin,
+    realBin,
+    cphHome,
+    worktree,
+    claudeConfig,
+    dshHome,
+    fixtures,
+    profileDir,
+    mainSha,
+    env: baseEnv,
+    runWrapper,
+    runCli,
+    logs(name: string): StubCall[] {
+      const path = join(logs, `${name}.jsonl`);
+      if (!existsSync(path)) {
+        return [];
+      }
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line) as StubCall);
+    },
+    events(): Array<Record<string, unknown>> {
+      const path = join(cphHome, 'events.jsonl');
+      if (!existsSync(path)) {
+        return [];
+      }
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    },
+    readBlob(hash: string): string {
+      return zstdDecompressSync(readFileSync(join(cphHome, 'blobs', `${hash}.zst`))).toString('utf8');
+    },
+    setWorktree(patch: Record<string, unknown>): void {
+      const path = join(fixtures, 'worktree.json');
+      const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+        result: { worktree: Record<string, unknown> };
+      };
+      Object.assign(parsed.result.worktree, patch);
+      writeFileSync(path, JSON.stringify(parsed));
+    },
+    setIssue(patch: Record<string, unknown>): void {
+      const path = join(fixtures, 'issue.json');
+      const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+      Object.assign(parsed, patch);
+      writeFileSync(path, JSON.stringify(parsed));
+    },
+    cleanup(): void {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+function writeExecutable(directory: string, name: string): void {
+  const path = join(directory, name);
+  writeFileSync(path, STUB_SOURCE);
+  chmodSync(path, 0o755);
+}
+
+async function runInPty(
+  script: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<ProcessResult> {
+  const child = pty.spawn(process.execPath, [script, ...args], {
+    name: 'xterm-color',
+    cols: 120,
+    rows: 30,
+    cwd,
+    env: stringEnv(env),
+  });
+
+  let output = '';
+  child.onData((data) => {
+    output += data;
+  });
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`PTY run timed out; output so far:\n${output}`));
+    }, 20_000);
+
+    child.onExit(({ exitCode, signal }) => {
+      clearTimeout(timer);
+      resolve({ code: exitCode, signal: signal ?? null, output });
+    });
+  });
+}
+
+async function runWithPipes(
+  script: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<ProcessResult> {
+  const child = spawn(process.execPath, [script, ...args], {
+    cwd,
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  let output = '';
+  child.stdout.on('data', (data: Buffer) => {
+    output += data.toString();
+  });
+  child.stderr.on('data', (data: Buffer) => {
+    output += data.toString();
+  });
+  child.stdin.end();
+
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      resolve({ code, signal, output });
+    });
+  });
+}
+
+function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+const STUB_SOURCE = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const childProcess = require('node:child_process');
+
+const name = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+const logDir = process.env.STUB_LOG_DIR;
+fs.mkdirSync(logDir, { recursive: true });
+fs.appendFileSync(
+  path.join(logDir, name + '.jsonl'),
+  JSON.stringify({ argv: args, cwd: process.cwd(), env: process.env }) + '\\n',
+);
+
+const fixtures = process.env.STUB_FIXTURES_DIR;
+const read = (file) => fs.readFileSync(path.join(fixtures, file), 'utf8');
+const fail = (message) => {
+  process.stderr.write(message + '\\n');
+  process.exit(1);
+};
+
+if (name === 'claude') {
+  if (args.includes('--version')) {
+    process.stdout.write(read('version.txt'));
+    process.exit(0);
+  }
+  process.exit(Number(process.env.STUB_CLAUDE_EXIT || 0));
+} else if (name === 'gh') {
+  if (args[0] === 'issue' && args[1] === 'view') {
+    process.stdout.write(read('issue.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'repo' && args[1] === 'view') {
+    const repo = JSON.parse(read('repo.json'));
+    if (args.includes('--jq')) {
+      process.stdout.write(repo.nameWithOwner + '\\n');
+    } else {
+      process.stdout.write(JSON.stringify(repo));
+    }
+    process.exit(0);
+  }
+  fail('gh stub: unexpected ' + args.join(' '));
+} else if (name === 'orca-ide') {
+  if (args[0] === 'worktree' && args[1] === 'show') {
+    process.stdout.write(read('worktree.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'terminal' && args[1] === 'send') {
+    process.stdout.write('{}');
+    process.exit(0);
+  }
+  fail('orca-ide stub: unexpected ' + args.join(' '));
+} else if (name === 'git') {
+  const result = childProcess.spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' });
+  process.exit(result.status === null ? 1 : result.status);
+} else {
+  fail('unknown stub ' + name);
+}
+`;

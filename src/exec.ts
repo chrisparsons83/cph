@@ -1,0 +1,75 @@
+import { spawn, spawnSync } from 'node:child_process';
+
+import { CphError } from './errors.js';
+
+export interface CommandOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+}
+
+/** Runs a short helper command (`orca-ide`, `gh`, `git`, `claude --version`) and captures its output. */
+export function runCommand(command: string, args: readonly string[], options: CommandOptions = {}): CommandResult {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd,
+    env: options.env,
+    encoding: 'utf8',
+    timeout: options.timeoutMs ?? 15_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+
+  if (result.error) {
+    throw new CphError(`cannot run ${command}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || '').trim();
+    const suffix = detail === '' ? '' : `: ${firstLine(detail)}`;
+    throw new CphError(`${command} ${args.join(' ')} failed (exit ${String(result.status)})${suffix}`);
+  }
+
+  return { stdout: result.stdout, stderr: result.stderr, status: result.status };
+}
+
+/** Runs the Harness in this terminal and waits for it, so the wrapper can keep going afterwards. */
+export function spawnInherited(
+  command: string,
+  args: readonly string[],
+  options: CommandOptions = {},
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: 'inherit',
+    });
+    child.once('error', (error) => {
+      reject(new CphError(`cannot start ${command}: ${error.message}`));
+    });
+    child.once('close', (code) => {
+      resolve(code ?? 1);
+    });
+  });
+}
+
+/** Runs a command and returns null instead of throwing when it exits non-zero. */
+export function tryRunCommand(
+  command: string,
+  args: readonly string[],
+  options: CommandOptions = {},
+): CommandResult | null {
+  try {
+    return runCommand(command, args, options);
+  } catch {
+    return null;
+  }
+}
+
+function firstLine(text: string): string {
+  return text.split('\n', 1)[0]?.trim() ?? '';
+}

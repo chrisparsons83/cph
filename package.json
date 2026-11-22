@@ -1,0 +1,29 @@
+{
+  "name": "cph",
+  "version": "0.1.0",
+  "description": "A model router for an AI coding workflow",
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module",
+  "bin": {
+    "cph": "./dist/cli.js",
+    "cph-claude": "./dist/wrapper-claude.js"
+  },
+  "files": [
+    "dist",
+    "config",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js dist/wrapper-claude.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "pnpm build && node --import tsx --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "node-pty": "^1.1.0",
+    "tsx": "^4.23.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,157 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  accessSync,
+  appendFileSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+
+import { CphError } from './errors.js';
+import { homeDirectory } from './home.js';
+
+/** Version of the on-disk event schema, independent of the Ladder config version. */
+export const EVENT_SCHEMA_VERSION = 1;
+
+export interface StoredEvent {
+  v: number;
+  id: string;
+  ts: string;
+  type: string;
+  [field: string]: unknown;
+}
+
+export interface StorePaths {
+  home: string;
+  events: string;
+  quota: string;
+  blobs: string;
+}
+
+export interface EventStoreOptions {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+}
+
+/**
+ * `$CPH_HOME`, then `$XDG_DATA_HOME/cph`, then `~/.local/share/cph`. A leading `~/`
+ * is expanded so a hand-set `CPH_HOME` behaves like a shell path.
+ */
+export function resolveCphHome(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = nonEmpty(env['CPH_HOME']);
+  if (explicit) {
+    return expandHome(explicit, env);
+  }
+
+  const xdg = nonEmpty(env['XDG_DATA_HOME']);
+  if (xdg) {
+    return join(expandHome(xdg, env), 'cph');
+  }
+
+  return join(homeDirectory(env), '.local', 'share', 'cph');
+}
+
+export function storePaths(home = resolveCphHome()): StorePaths {
+  return {
+    home,
+    events: join(home, 'events.jsonl'),
+    quota: join(home, 'quota.jsonl'),
+    blobs: join(home, 'blobs'),
+  };
+}
+
+export function sha256(content: string | Buffer): string {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+/**
+ * The append-only store at `$CPH_HOME`: `events.jsonl`, `quota.jsonl` and content-addressed,
+ * zstd-compressed `blobs/`. Nothing is ever rewritten.
+ */
+export class EventStore {
+  readonly paths: StorePaths;
+
+  constructor(options: EventStoreOptions = {}) {
+    this.paths = storePaths(options.home ?? resolveCphHome(options.env));
+  }
+
+  append(event: { type: string }): StoredEvent {
+    const stored: StoredEvent = {
+      ...(event as Record<string, unknown>),
+      type: event.type,
+      v: EVENT_SCHEMA_VERSION,
+      id: `evt_${randomUUID()}`,
+      ts: new Date().toISOString(),
+    };
+    this.ensureDirectory(this.paths.home);
+    appendFileSync(this.paths.events, `${JSON.stringify(stored)}\n`, { mode: 0o600 });
+    return stored;
+  }
+
+  /** Stores UTF-8 text under its SHA-256 and returns the hash. Identical text is stored once. */
+  putBlob(content: string): string {
+    const hash = sha256(content);
+    const target = this.blobPath(hash);
+    if (existsSync(target)) {
+      return hash;
+    }
+
+    this.ensureDirectory(this.paths.blobs);
+    const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+    writeFileSync(temporary, zstdCompressSync(Buffer.from(content, 'utf8')), { mode: 0o600 });
+    renameSync(temporary, target);
+    return hash;
+  }
+
+  readBlob(hash: string): string {
+    return zstdDecompressSync(readFileSync(this.blobPath(hash))).toString('utf8');
+  }
+
+  blobPath(hash: string): string {
+    return join(this.paths.blobs, `${hash}.zst`);
+  }
+
+  readEvents(): StoredEvent[] {
+    if (!existsSync(this.paths.events)) {
+      return [];
+    }
+    return readFileSync(this.paths.events, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line, index) => {
+        try {
+          return JSON.parse(line) as StoredEvent;
+        } catch {
+          throw new CphError(`events.jsonl line ${index + 1} is not valid JSON`);
+        }
+      });
+  }
+
+  private ensureDirectory(path: string): void {
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    try {
+      accessSync(path, constants.R_OK | constants.W_OK);
+    } catch {
+      throw new CphError(`store directory ${path} is not writable`);
+    }
+  }
+}
+
+function nonEmpty(value: string | undefined): string | null {
+  return value !== undefined && value.trim() !== '' ? value : null;
+}
+
+function expandHome(path: string, env: NodeJS.ProcessEnv): string {
+  if (path === '~') {
+    return homeDirectory(env);
+  }
+  if (path.startsWith('~/')) {
+    return join(homeDirectory(env), path.slice(2));
+  }
+  return isAbsolute(path) ? path : resolve(path);
+}
