@@ -44,6 +44,14 @@ _Avoid_: Level, rank
 The ordered set of Tiers an Attempt can escalate through. Cheap Routes whose strength is unproven sit lowest, so they get a fair chance; the order is not a claim about strength.
 _Avoid_: Active set, chain
 
+**Escalation**:
+Ending an Attempt the Route couldn't finish, so that a new Attempt on a higher Tier takes the Ticket. The human decides when to escalate. A spec gap is not an Escalation: the spec gets fixed, and the next Attempt stays on the same Tier.
+_Avoid_: Retry, upgrade, fallback
+
+**Route drift**:
+A change of model or settings partway through an Attempt, which breaks the rule that one Attempt runs one Route.
+_Avoid_: Model switch
+
 **Router**:
 The part that picks the Route for a Ticket's first Attempt.
 _Avoid_: Classifier, dispatcher
