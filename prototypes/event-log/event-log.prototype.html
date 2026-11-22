@@ -1,0 +1,519 @@
+<title>cph Event Log</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: intro + proposals on top; controls left, projected state + raw log right; stacks on phones. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --fg: #1b2230; --muted: #5d6779; --line: #dde1e8;
+  --accent: #2f5fd0; --accent-soft: #e6edfb; --new: #fff6d6;
+  --ok: #1d7a46; --warn: #a3660b; --bad: #b3261e;
+  --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12151b; --panel: #1a1f28; --fg: #e3e7ee; --muted: #9aa4b5; --line: #2c3442;
+  --accent: #7fa2ff; --accent-soft: #233154; --new: #3a3317; --ok: #5fcf8f; --warn: #e4b15a; --bad: #ff8a80; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1f28; --fg: #e3e7ee; --muted: #9aa4b5; --line: #2c3442;
+  --accent: #7fa2ff; --accent-soft: #233154; --new: #3a3317; --ok: #5fcf8f; --warn: #e4b15a; --bad: #ff8a80; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+.wrap { max-width: 1280px; margin: 0 auto; display: grid; gap: 20px; }
+h1 { font-size: 22px; margin: 0; text-wrap: balance; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+h3 { font-size: 15px; margin: 0; }
+p { margin: 0; max-width: 75ch; }
+.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); font-family: var(--mono); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+.intro { display: grid; gap: 10px; }
+.proposals { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
+.proposals li { font-size: 13px; color: var(--muted); }
+.proposals b { color: var(--fg); font-weight: 600; }
+.main { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: 1fr; } }
+.controls { display: grid; gap: 14px; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.tabs button.on { background: var(--accent-soft); border-color: var(--accent); }
+.scenario p { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.steps { display: grid; gap: 4px; }
+.steps button { text-align: left; }
+.steps button.done { opacity: .5; text-decoration: line-through; }
+.steps button.next { border-color: var(--accent); background: var(--accent-soft); }
+.msg { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); }
+.msg.refused { background: color-mix(in srgb, var(--bad) 15%, var(--panel)); }
+.reality { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.right { display: grid; gap: 20px; min-width: 0; }
+.ticket { display: grid; gap: 8px; }
+.ticket + .ticket { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+.tsum { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+.tsum b { color: var(--fg); font-weight: 500; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.grade { font-weight: 600; }
+.g-clean { color: var(--ok); } .g-assisted { color: var(--warn); } .g-failed { color: var(--bad); } .g-pending { color: var(--muted); font-weight: 400; }
+.inferred { font-style: italic; color: var(--muted); }
+.log { font-family: var(--mono); font-size: 11.5px; line-height: 1.45; max-height: 520px; overflow: auto; margin: 0; }
+.log div { padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: pre; }
+.log div.fresh { background: var(--new); }
+.log .t { color: var(--accent); font-weight: 500; }
+.empty { color: var(--muted); font-size: 13px; }
+.legend { font-size: 12px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <section class="panel intro">
+    <h1>cph event log: prototype</h1>
+    <p><b>Question:</b> can one append-only log of events record every Ticket, Attempt, Route, Router pick, cost part, outcome signal and Grader verdict, so that the Grade and every report are <em>computed</em> from it, and a later replay backtest has what it needs? Press buttons on the left; the right shows the raw JSONL lines written and the Tickets and Attempts computed from them. Throwaway: example data, illustrative prices.</p>
+    <h2 style="margin-top:6px">What this proposes (react to these)</h2>
+    <ul class="proposals">
+      <li><b>1. Events, not rows.</b> One JSONL file, one line per fact, never edited. A Ticket has no record of its own: it is just the key <code>owner/repo#N</code> that Attempts share.</li>
+      <li><b>2. Six event types.</b> <code>attempt.started</code>, <code>attempt.ended</code>, <code>attempt.observed</code>, <code>attempt.annotated</code>, <code>grader.run</code>, <code>grader.verdict</code>.</li>
+      <li><b>3. Ended ≠ shipped.</b> The end menu says <em>done / escalated / abandoned</em>. Whether the PR merged is observed later from GitHub, not asked.</li>
+      <li><b>4. What I say vs. what the collector reads.</b> Follow-up turns, hand commits, tokens, quota used, drift and PR state are never typed in. A collector reads transcripts, git and GitHub and writes a whole <code>attempt.observed</code> snapshot; the newest one wins, so a better collector can re-run over old Attempts.</li>
+      <li><b>5. Corrections append.</b> <code>attempt.annotated</code> fills in or changes the end reason, Route again? or Blame later (e.g. after a closed tab). Last value wins per field.</li>
+      <li><b>6. Route identity.</b> <code>{harness, harnessVersion, model (full ID), effort}</code>, plus Tier name and Ladder version alongside. Off-Ladder Attempts have <code>tier: null</code>.</li>
+      <li><b>7. Route drift: lock what can be locked, record the rest.</b> Claude Code launches with <code>CLAUDE_CODE_EFFORT_LEVEL</code> set; model changes (both Harnesses) and dsh effort changes are read from the transcript into <code>routeDrift[]</code>.</li>
+      <li><b>8. Tokens in hourly buckets, with the model per bucket.</b> Enough to price DeepSeek at report time (peak/off-peak), and drifted usage stays attributable. Claude's notional cost is kept as its own field.</li>
+      <li><b>9. Quota samples live elsewhere.</b> The status-line script writes its own <code>quota.jsonl</code>. An Attempt copies its start Headroom in; the collector computes % used and finds overlapping sessions.</li>
+      <li><b>10. For replay:</b> each start records the base SHA, the spec's hash and <code>updatedAt</code>, the exact prompt's hash, and the previous Attempt. Spec and prompt text go in a content-addressed <code>blobs/</code> folder next to the log.</li>
+    </ul>
+  </section>
+
+  <div class="main">
+    <aside class="controls">
+      <section class="panel">
+        <h2>Guided walkthroughs</h2>
+        <div class="tabs" id="tabs"></div>
+        <div class="scenario" id="scenario"></div>
+      </section>
+      <section class="panel">
+        <h2>Router said</h2>
+        <div id="msg" class="msg">Nothing yet. Start a Ticket.</div>
+      </section>
+      <section class="panel">
+        <h2>Free play: Router commands</h2>
+        <div class="btns" id="cmds"></div>
+      </section>
+      <section class="panel">
+        <h2>Free play: inside the Harness</h2>
+        <p class="legend" style="margin-bottom:8px">These don't write events. They change what the transcript and branch show, which the collector reads later.</p>
+        <div class="btns" id="harness"></div>
+        <div class="reality" id="reality" style="margin-top:8px"></div>
+      </section>
+      <section class="panel">
+        <h2>Free play: after the fact</h2>
+        <div class="btns" id="after"></div>
+        <div style="margin-top:10px"><button id="reset">Clear the log</button></div>
+      </section>
+    </aside>
+
+    <div class="right">
+      <section class="panel">
+        <h2>Computed from the log</h2>
+        <div id="tickets"></div>
+        <p class="legend" style="margin-top:10px">Grade is computed by the provisional v1 rule (failed if escalated or abandoned; assisted if any hand commit or more than 2 follow-up turns; otherwise clean). <span class="inferred">Italic</span> Blame was inferred by the grader because mine was empty. DeepSeek dollars use an illustrative price table, applied at report time.</p>
+      </section>
+      <section class="panel">
+        <h2>Raw log: events.jsonl <span class="tag" id="count">0 lines</span></h2>
+        <div class="log" id="log"><div class="empty">Empty.</div></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===================== PORTABLE MODULE: the log schema and its projection =====================
+   Pure: no DOM. project(events) turns the append-only event list into Tickets and Attempts,
+   and every derived value (Grade, effective Blame, cost parts) is computed here, never stored. */
+const EventLog = (() => {
+  const SCHEMA = 1;
+  const ticketKey = t => `${t.repo}#${t.issue}`;
+
+  // Versioned DeepSeek price table, applied at report time. ILLUSTRATIVE numbers, USD per 1M tokens.
+  const DSH_PRICES = { version: 'illustrative-1', 'deepseek-flash': { inputHit: 0.03, inputMiss: 0.28, output: 0.42 } };
+
+  function gradeV1(a) {
+    if (a.endReason === 'escalated' || a.endReason === 'abandoned') return 'failed';
+    if (!a.ended) return 'in progress';
+    if (!a.endReason) return 'needs end reason';
+    if (!a.observed) return 'awaiting collection';
+    const o = a.observed;
+    if (o.commits.hand.length > 0 || o.followUpTurns > 2) return 'assisted';
+    return 'clean';
+  }
+
+  function priceDsh(tokens) {
+    let usd = 0;
+    for (const b of tokens) {
+      const p = DSH_PRICES[b.model]; if (!p) continue;
+      usd += (b.inputHit * p.inputHit + b.inputMiss * p.inputMiss + b.output * p.output) / 1e6;
+    }
+    return usd;
+  }
+
+  function costParts(a) {
+    const o = a.observed;
+    if (!o) return null;
+    const isClaude = a.started.route.harness === 'claude-code';
+    return {
+      dshUSD: isClaude ? 0 : priceDsh(o.tokens),
+      quota7dPct: isClaude && o.quota ? o.quota.sevenDay.endPct - o.quota.sevenDay.startPct : 0,
+      notionalUSD: o.notionalCostUSD ?? 0,
+      overlap: isClaude && o.quota ? o.quota.overlappingSessions.length > 0 : false,
+      rateLimitHits: o.rateLimitHits.length,
+    };
+  }
+
+  function sumParts(list) {
+    return list.reduce((s, c) => c ? ({ dshUSD: s.dshUSD + c.dshUSD, quota7dPct: s.quota7dPct + c.quota7dPct, notionalUSD: s.notionalUSD + c.notionalUSD }) : s,
+      { dshUSD: 0, quota7dPct: 0, notionalUSD: 0 });
+  }
+
+  function project(events) {
+    const attempts = {}, tickets = {}, graderRuns = {};
+    for (const e of events) {
+      const a = attempts[e.attempt];
+      switch (e.type) {
+        case 'attempt.started': {
+          const key = ticketKey(e.ticket);
+          attempts[e.attempt] = { id: e.attempt, ticket: key, started: e, ended: null, observed: null, annotations: {}, verdicts: [] };
+          (tickets[key] ??= { key, attemptIds: [] }).attemptIds.push(e.attempt);
+          break;
+        }
+        case 'attempt.ended': a.ended = e; break;
+        case 'attempt.observed': if (!a.observed || e.ts >= a.observed.ts) a.observed = e; break; // newest snapshot wins
+        case 'attempt.annotated': for (const k of ['endReason', 'routeAgain', 'blame']) if (k in e) a.annotations[k] = e[k]; break;
+        case 'grader.verdict': a.verdicts.push(e); break;
+        case 'grader.run': graderRuns[e.run] = e; break;
+      }
+    }
+    for (const a of Object.values(attempts)) {
+      const ann = a.annotations, end = a.ended || {};
+      a.endReason = 'endReason' in ann ? ann.endReason : (end.reason ?? null);
+      a.routeAgain = 'routeAgain' in ann ? ann.routeAgain : (end.routeAgain ?? null);
+      a.humanBlame = 'blame' in ann ? ann.blame : (end.blame ?? null);
+      a.verdict = a.verdicts.at(-1) ?? null;
+      a.blame = a.humanBlame ?? (a.verdict && a.verdict.blame !== 'none' ? a.verdict.blame : null);
+      a.blameInferred = a.humanBlame == null && a.blame != null;
+      a.grade = gradeV1(a);
+      a.drift = !!(a.observed && a.observed.routeDrift.length);
+      a.merged = a.observed?.pr?.state === 'merged';
+      a.cost = costParts(a);
+    }
+    for (const t of Object.values(tickets)) {
+      const list = t.attemptIds.map(id => attempts[id]);
+      const winner = list.find(a => a.endReason === 'done') ?? null;
+      t.winner = winner?.id ?? null;
+      t.shipped = !!winner?.merged;
+      t.cost = sumParts(list.map(a => a.cost));
+      t.winnerCost = winner?.cost ?? null;
+    }
+    const graderSpend = sumParts(Object.values(graderRuns).map(r => ({ dshUSD: 0, notionalUSD: r.notionalCostUSD, quota7dPct: r.quota.sevenDay.endPct - r.quota.sevenDay.startPct })));
+    return { attempts, tickets, graderRuns, graderSpend };
+  }
+
+  return { SCHEMA, project, gradeV1, ticketKey, DSH_PRICES };
+})();
+</script>
+
+<script>
+/* ===================== THROWAWAY SIMULATOR: stands in for the Router, Harnesses, collector and grader ===================== */
+const LADDER = {
+  version: 1,
+  harnessVersions: { 'claude-code': '2.4.3', 'dsh-tui': '0.20.1' },
+  tiers: [
+    { name: 'flash-high',  harness: 'dsh-tui',     model: 'deepseek-flash',     effort: 'high' },
+    { name: 'haiku-high',  harness: 'claude-code', model: 'claude-haiku-5-5',   effort: 'high' },
+    { name: 'sonnet-high', harness: 'claude-code', model: 'claude-sonnet-5-5',  effort: 'high' },
+    { name: 'opus-medium', harness: 'claude-code', model: 'claude-opus-5-5',    effort: 'medium' },
+    { name: 'opus-high',   harness: 'claude-code', model: 'claude-opus-5-5',    effort: 'high' },
+  ],
+  rules: { 'S:yes': 'flash-high', 'S:no': 'haiku-high', 'M:yes': 'haiku-high', 'M:no': 'sonnet-high', 'L:yes': 'sonnet-high', 'L:no': 'opus-medium', unscored: 'sonnet-high' },
+};
+const REPO = 'chrisparsons83/side-project';
+const tierByName = n => LADDER.tiers.find(t => t.name === n);
+const routeOf = t => ({ harness: t.harness, harnessVersion: LADDER.harnessVersions[t.harness], model: t.model, effort: t.effort });
+
+let S; // simulator state
+function freshSim() {
+  return { events: [], clock: Date.parse('2026-11-23T09:00:00Z'), seq: 0, attemptN: {}, current: null, reality: {}, quota7d: 31, quota5h: 12, nextIssue: 41, freshFrom: 0, msg: 'Nothing yet. Start a Ticket.', refused: false };
+}
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function ulidish(prefix) { S.seq++; let n = S.clock / 1000 + S.seq, s = ''; for (let i = 0; i < 8; i++) { s = B32[Math.floor(n) % 32] + s; n /= 32; } return `${prefix}_01JF${s}`; }
+function tick(min) { S.clock += min * 60000; return new Date(S.clock).toISOString().replace('.000', ''); }
+function now() { return new Date(S.clock).toISOString().replace('.000', ''); }
+function hex(n = 12) { let h = ''; for (let i = 0; i < n; i++) h += '0123456789abcdef'[(S.seq * 7 + i * 13 + S.events.length * 3) % 16]; return h; }
+function emit(type, body) { const e = { v: EventLog.SCHEMA, id: ulidish('evt'), ts: now(), type, ...body }; S.events.push(e); return e; }
+function say(text, refused = false) { S.msg = text; S.refused = refused; }
+
+function startAttempt({ issue, size, verifiable, source = 'label', overrideTier, offLadder, prev, escalation, overrideNote }) {
+  tick(2);
+  const scoreKey = size ? `${size}:${verifiable ? 'yes' : 'no'}` : 'unscored';
+  const pickTier = tierByName(LADDER.rules[scoreKey]);
+  const tags = [];
+  if (!size) tags.push('unscored');
+  let ran, tier;
+  if (offLadder) { ran = { ...offLadder, harnessVersion: LADDER.harnessVersions[offLadder.harness] }; tier = null; tags.push('override', 'off-ladder'); }
+  else if (overrideTier) { tier = tierByName(overrideTier); ran = routeOf(tier); if (overrideTier !== pickTier.name) tags.push('override'); }
+  else if (escalation) { tier = tierByName(escalation.toTier); ran = routeOf(tier); }
+  else { tier = pickTier; ran = routeOf(tier); }
+  const n = (S.attemptN[issue] = (S.attemptN[issue] || 0) + 1);
+  const attempt = ulidish('att');
+  const isClaude = ran.harness === 'claude-code';
+  const ev = emit('attempt.started', {
+    attempt, ticket: { repo: REPO, issue }, phase: 'build',
+    spec: { title: `Ticket ${issue}`, bodySha256: hex(16), issueUpdatedAt: now() },
+    prompt: { sha256: hex(16), escalationNote: escalation?.note ?? null },
+    base: { branch: 'main', sha: hex(10) },
+    worktree: `~/orca/side-project-${issue}-${n}`, branch: `cph/${issue}-${n}`,
+    launch: { via: 'orca-wrapper', orcaWorktreeId: `wt_${hex(6)}`, sessionId: isClaude ? `${hex(8)}-${hex(4)}-${hex(4)}` : null },
+    route: ran, tier: tier ? tier.name : null, ladderVersion: LADDER.version,
+    router: { size: size ?? null, verifiable: size ? verifiable : null, source: size ? source : 'default', pick: { tier: pickTier.name, route: routeOf(pickTier) } },
+    tags, overrideNote: overrideNote ?? null,
+    prevAttempt: prev ?? null,
+    escalation: escalation ? { fromTier: escalation.fromTier, toTier: escalation.toTier } : null,
+    headroomAtStart: isClaude ? { sampledAt: now(), fiveHour: { usedPct: S.quota5h, resetsAt: '2026-11-23T13:00:00Z' }, sevenDay: { usedPct: S.quota7d, resetsAt: '2026-11-26T00:00:00Z' } } : null,
+  });
+  S.current = { attempt, issue, size, verifiable, source, tier: tier?.name ?? null, route: ran };
+  S.reality[attempt] = { humanTurns: 1, commandTurns: 0, harnessCommits: 0, handCommits: 0, drift: [], rateLimits: [], pr: null, startedQuota7d: S.quota7d, startedAt: S.clock, model: ran.model, overlap: false };
+  const hint = !isClaude && !offLadder && !overrideTier ? ` 7-day Headroom ≈${100 - S.quota7d}% left, resets in 63h.` : '';
+  say(`Started ${attempt} on ${tier ? tier.name : 'Off-Ladder ' + ran.model} for #${issue}. Router picked ${pickTier.name}${tags.length ? ' [' + tags.join(', ') + ']' : ''}.${hint}`);
+  return ev;
+}
+
+function needCurrent() { if (!S.current) { say('Refused: no Attempt is running. Start a Ticket first.', true); return false; } return true; }
+
+const Actions = {
+  startS: () => startAttempt({ issue: S.nextIssue++, size: 'S', verifiable: true }),
+  startM: () => startAttempt({ issue: S.nextIssue++, size: 'M', verifiable: false }),
+  startUnscored: () => startAttempt({ issue: S.nextIssue++ }),
+  startOverrideHaiku: () => startAttempt({ issue: S.nextIssue++, size: 'S', verifiable: true, overrideTier: 'haiku-high', overrideNote: 'Headroom is high, use it' }),
+  startOpusMedium: () => startAttempt({ issue: S.nextIssue++, size: 'L', verifiable: false }),
+  startOffLadder: () => startAttempt({ issue: S.nextIssue++, size: 'M', verifiable: true, offLadder: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'low' } }),
+  followUp: () => { if (!needCurrent()) return; S.reality[S.current.attempt].humanTurns++; tick(6); say('You sent a follow-up turn. Nothing is logged now: the collector counts it from the transcript.'); },
+  slashCmd: () => { if (!needCurrent()) return; const r = S.reality[S.current.attempt]; r.humanTurns++; r.commandTurns++; tick(2); say('You ran /code-review. Command-only turns are not Follow-up turns.'); },
+  harnessCommit: () => { if (!needCurrent()) return; S.reality[S.current.attempt].harnessCommits++; tick(8); say('The Harness committed.'); },
+  handCommit: () => { if (!needCurrent()) return; S.reality[S.current.attempt].handCommits++; tick(4); say('You committed by hand on the Attempt branch.'); },
+  drift: () => {
+    if (!needCurrent()) return; const r = S.reality[S.current.attempt];
+    const to = r.model === 'claude-sonnet-5-5' ? 'claude-opus-5-5' : 'claude-sonnet-5-5';
+    r.drift.push({ at: tick(3), field: 'model', from: r.model, to }); r.model = to;
+    say(`You ran /model ${to} mid-Attempt. That's Route drift; the collector will flag it.`);
+  },
+  rateLimit: () => { if (!needCurrent()) return; if (S.current.route.harness !== 'claude-code') { say('Refused: rate-limit hits only apply to Claude Attempts.', true); return; } S.reality[S.current.attempt].rateLimits.push(tick(5)); S.quota5h = 100; say('Claude hit the 5-hour rate limit.'); },
+  overlap: () => { if (!needCurrent()) return; S.reality[S.current.attempt].overlap = true; S.quota7d += 3; say('Another Claude session ran during this Attempt (account-wide % moved). It will be flagged, not split.'); },
+  endDone: (routeAgain = true, blame = null) => endAttempt('done', 'menu', routeAgain, blame),
+  endDoneAssisted: () => endAttempt('done', 'menu', true, 'route'),
+  closeTab: () => {
+    if (!needCurrent()) return; finishReality(); tick(1);
+    emit('attempt.ended', { attempt: S.current.attempt, reason: null, via: 'sighup', routeAgain: null, blame: null });
+    say(`Tab closed: wrapper got SIGHUP and logged "ended without menu" for ${S.current.attempt}. Fill the outcome in later with cph mark.`);
+    S.current = null;
+  },
+  escalate: (note = 'Missed the edge case in the parser; try a stronger model') => {
+    if (!needCurrent()) return;
+    const c = S.current;
+    if (!c.tier) { say('Refused: an Off-Ladder Attempt has no next rung. Name a Tier with --to.', true); return; }
+    const i = LADDER.tiers.findIndex(t => t.name === c.tier);
+    if (i === LADDER.tiers.length - 1) { say('Refused: opus-high is the top of the Ladder. The Ticket comes back to you: finish by hand, re-plan, or abandon.', true); return; }
+    const to = LADDER.tiers[i + 1].name;
+    endAttempt('escalated', 'cph escalate', null, null, true);
+    startAttempt({ issue: c.issue, size: c.size, verifiable: c.verifiable, source: c.source, prev: c.attempt, escalation: { fromTier: c.tier, toTier: to, note } });
+  },
+  abandonSpec: () => { if (!needCurrent()) return; const c = S.current; endAttempt('abandoned', 'cph abandon', null, 'spec', true); S.lastAbandoned = c; say(`${c.attempt} abandoned with Blame = spec. Fix the spec, then retry on the same Tier.`); },
+  retrySameTier: () => {
+    const c = S.lastAbandoned; if (!c) { say('Refused: nothing was abandoned to retry.', true); return; }
+    if (S.current) { say('Refused: an Attempt is still running.', true); return; }
+    S.lastAbandoned = null;
+    startAttempt({ issue: c.issue, size: c.size, verifiable: c.verifiable, source: c.source, overrideTier: c.tier ?? undefined, prev: c.attempt });
+  },
+  collect: () => {
+    tick(30); let n = 0;
+    const p = EventLog.project(S.events);
+    for (const a of Object.values(p.attempts)) {
+      if (!a.ended) continue;
+      const r = S.reality[a.id]; const st = a.started; const isClaude = st.route.harness === 'claude-code';
+      const turns = r.humanTurns - 1 - r.commandTurns;
+      const minutes = Math.max(10, (r.endedAt - r.startedAt) / 60000);
+      const tokBase = Math.round(minutes * 9000);
+      const hour = new Date(r.startedAt).toISOString().slice(0, 13);
+      const tokens = [{ hour, model: st.route.model, inputMiss: Math.round(tokBase * 0.25), inputHit: Math.round(tokBase * 2.4), cacheWrite: isClaude ? Math.round(tokBase * 0.2) : 0, output: Math.round(tokBase * 0.12) }];
+      for (const d of r.drift) tokens.push({ hour: d.at.slice(0, 13), model: d.to, inputMiss: 9000, inputHit: 60000, cacheWrite: isClaude ? 5000 : 0, output: 4000 });
+      emit('attempt.observed', {
+        attempt: a.id,
+        collector: { version: 1, sources: [isClaude ? 'claude-transcript' : 'dsh-session-log', 'git', 'github'] },
+        transcript: { path: isClaude ? `~/.claude/projects/-home-chris-orca-side-project-${st.ticket.issue}/${st.launch.sessionId}.jsonl` : `~/.dsh/sessions/${hex(8)}.jsonl.zst`, sha256: hex(16), copiedTo: `blobs/${hex(16)}` },
+        startedAt: st.ts, lastActivityAt: new Date(r.endedAt).toISOString().replace('.000', ''),
+        humanTurns: r.humanTurns, commandTurns: r.commandTurns, followUpTurns: Math.max(0, turns),
+        commits: { harness: Array.from({ length: r.harnessCommits }, (_, i) => hex(7) + i), hand: Array.from({ length: r.handCommits }, (_, i) => 'h' + hex(6) + i) },
+        pr: r.pr,
+        routeDrift: r.drift,
+        tokens,
+        notionalCostUSD: isClaude ? +(tokBase / 1e6 * 4.1 + r.drift.length * 0.4).toFixed(2) : null,
+        quota: isClaude ? { fiveHour: { startPct: st.headroomAtStart.fiveHour.usedPct, endPct: Math.min(100, st.headroomAtStart.fiveHour.usedPct + 9) }, sevenDay: { startPct: r.startedQuota7d, endPct: r.endQuota7d }, overlappingSessions: r.overlap ? ['5f0c2a91-…'] : [] } : null,
+        rateLimitHits: r.rateLimits,
+      });
+      n++;
+    }
+    say(n ? `Collector read transcripts, git and GitHub for ${n} ended Attempt(s) and wrote a fresh attempt.observed for each. Older snapshots are superseded, not edited.` : 'Collector: no ended Attempts yet.');
+  },
+  merge: () => {
+    const p = EventLog.project(S.events);
+    const open = Object.values(p.attempts).filter(a => a.endReason === 'done' && S.reality[a.id].pr?.state === 'open');
+    if (!open.length) { say('Refused: no open PR from a done Attempt to merge.', true); return; }
+    tick(60);
+    for (const a of open) Object.assign(S.reality[a.id].pr, { state: 'merged', mergedAt: now(), mergeSha: hex(10) });
+    say(`Merged ${open.length} PR(s) on GitHub. Nothing is logged until the collector runs again.`);
+  },
+  markTabClosed: () => {
+    const p = EventLog.project(S.events);
+    const a = Object.values(p.attempts).find(x => x.ended && !x.endReason);
+    if (!a) { say('Refused: no Attempt is missing its end reason.', true); return; }
+    tick(90);
+    emit('attempt.annotated', { attempt: a.id, endReason: 'done', routeAgain: true, blame: 'environment', note: 'Tests needed a local DB the worktree lacked' });
+    S.reality[a.id].pr = S.reality[a.id].pr || { url: `https://github.com/${REPO}/pull/${a.started.ticket.issue + 100}`, state: 'open' };
+    say(`cph mark ${a.id} --done --blame environment: appended an annotation. The original "ended without menu" line stays.`);
+  },
+  grade: () => {
+    const p = EventLog.project(S.events);
+    const todo = Object.values(p.attempts).filter(a => a.ended && a.endReason && a.observed && !a.verdict);
+    if (!todo.length) { say('cph grade: nothing to grade (needs an ended, collected Attempt with no verdict at this prompt version).'); return; }
+    tick(15);
+    const run = ulidish('grun');
+    for (const a of todo) {
+      const o = a.observed; let grade = a.grade, blame = 'none', reason = 'Finished from the spec with little help.', confidence = 'high';
+      if (a.endReason === 'abandoned') { blame = 'spec'; reason = 'Stopped to ask about an undefined config format.'; }
+      else if (a.endReason === 'escalated') { blame = 'route'; reason = 'Looped on the same failing test after 3 corrections.'; }
+      else if (o.rateLimitHits.length || o.routeDrift.length) { blame = 'environment'; reason = 'Rate limit interrupted; model was switched partway.'; confidence = 'low'; }
+      else if (o.followUpTurns === 2) { grade = 'assisted'; blame = 'route'; reason = 'Both follow-ups corrected real bugs, not preferences.'; confidence = 'low'; }
+      else if (o.commits.hand.length) { blame = 'route'; reason = 'Hand commit fixed a missed null check.'; }
+      emit('grader.verdict', { attempt: a.id, run, grade, blame, reason, confidence, promptVersion: 1, transcriptSha256: o.transcript.sha256 });
+    }
+    emit('grader.run', { run, route: { harness: 'claude-code', harnessVersion: '2.4.3', model: 'claude-sonnet-5-5', effort: 'medium' }, promptVersion: 1, attempts: todo.map(a => a.id),
+      tokens: [{ hour: now().slice(0, 13), model: 'claude-sonnet-5-5', inputMiss: 40000 * todo.length, inputHit: 0, cacheWrite: 0, output: 600 * todo.length }],
+      notionalCostUSD: +(0.14 * todo.length).toFixed(2), quota: { sevenDay: { startPct: S.quota7d, endPct: S.quota7d + todo.length } } });
+    S.quota7d += todo.length;
+    say(`cph grade on Sonnet graded ${todo.length} Attempt(s). Verdicts sit next to the mechanical Grade; grader spend is its own line.`);
+  },
+};
+
+function finishReality() {
+  const r = S.reality[S.current.attempt];
+  r.endedAt = S.clock + 60000;
+  if (S.current.route.harness === 'claude-code') { S.quota7d += S.current.route.model.includes('opus') ? 6 : S.current.route.model.includes('sonnet') ? 3 : 1; }
+  r.endQuota7d = S.quota7d;
+}
+function endAttempt(reason, via, routeAgain, blame, quiet) {
+  if (!needCurrent()) return;
+  finishReality(); tick(1);
+  const c = S.current, r = S.reality[c.attempt];
+  if (reason === 'done') { if (!r.harnessCommits) r.harnessCommits = 1; r.pr = { url: `https://github.com/${REPO}/pull/${c.issue + 100}`, number: c.issue + 100, state: 'open' }; }
+  emit('attempt.ended', { attempt: c.attempt, reason, via, routeAgain, blame });
+  if (!quiet) say(`End menu: ${c.attempt} ended as ${reason}${blame ? ', Blame = ' + blame : ''}. Route again? ${routeAgain === null ? 'skipped' : routeAgain ? 'yes' : 'no'}.`);
+  S.current = null;
+}
+
+/* ---------- guided walkthroughs ---------- */
+const SCENARIOS = [
+  { name: 'Happy path', desc: 'A small, verifiable Ticket starts on Flash-high. Two follow-ups, done, merged, graded. Watch: the Grade stays "awaiting collection" until the collector runs, "shipped" waits for the merge, and the grader disagrees with the mechanical Grade about two follow-ups.',
+    steps: [['Start #41 (S, verifiable)', 'startS'], ['Send a follow-up turn', 'followUp'], ['Send another follow-up', 'followUp'], ['Harness commits', 'harnessCommit'], ['End menu: done', 'endDone'], ['Run the collector', 'collect'], ['Merge the PR', 'merge'], ['Run the collector again', 'collect'], ['cph grade', 'grade']] },
+  { name: 'Escalation', desc: 'An M, non-verifiable Ticket starts on Sonnet-high, struggles, and is escalated to Opus-medium with a note. Watch: the Ticket cost sums both Attempts, with the winner shown alongside; the new Attempt links its previous one.',
+    steps: [['Start (M, not verifiable)', 'startM'], ['Follow-up', 'followUp'], ['Follow-up', 'followUp'], ['Follow-up', 'followUp'], ['cph escalate (with note)', 'escalate'], ['Harness commits', 'harnessCommit'], ['End menu: done', 'endDone'], ['Run the collector', 'collect'], ['Merge the PR', 'merge'], ['Collect again', 'collect'], ['cph grade', 'grade']] },
+  { name: 'Spec gap', desc: 'The Attempt stops on a missing detail. It ends abandoned with Blame = spec, and the retry stays on the same Tier. Watch: the abandoned Attempt grades failed but its Blame keeps it off the Route.',
+    steps: [['Start #? (S, verifiable)', 'startS'], ['cph abandon (Blame = spec)', 'abandonSpec'], ['Retry on the same Tier', 'retrySameTier'], ['End menu: done', 'endDone'], ['Collect', 'collect'], ['cph grade', 'grade']] },
+  { name: 'Tab closed', desc: 'You close the Orca tab instead of quitting, so the wrapper only gets SIGHUP. Watch: the Grade says "needs end reason" until you annotate it; the original line is never edited.',
+    steps: [['Start (unscored)', 'startUnscored'], ['Hand commit', 'handCommit'], ['Close the tab', 'closeTab'], ['Collect', 'collect'], ['cph mark --done --blame environment', 'markTabClosed'], ['Collect again', 'collect'], ['cph grade', 'grade']] },
+  { name: 'Override + drift', desc: 'The Router picks Flash-high but you take the Headroom hint and run Haiku-high, then switch model mid-Attempt and hit a rate limit. Watch: the pick vs ran columns, the drift flag, and the token bucket for the second model.',
+    steps: [['Start with --tier haiku-high', 'startOverrideHaiku'], ['/model mid-Attempt', 'drift'], ['Another Claude session overlaps', 'overlap'], ['Hit a rate limit', 'rateLimit'], ['End menu: done', 'endDone'], ['Collect', 'collect'], ['cph grade', 'grade']] },
+  { name: 'Top of Ladder', desc: 'An L, non-verifiable Ticket starts on Opus-medium, escalates to Opus-high, then tries to escalate again. Watch: the second escalate is refused and writes nothing.',
+    steps: [['Start (L, not verifiable)', 'startOpusMedium'], ['cph escalate', 'escalate'], ['cph escalate again', 'escalate'], ['Hand commit', 'handCommit'], ['End menu: done', 'endDone'], ['Collect', 'collect']] },
+];
+
+/* ---------- page shell ---------- */
+const $ = id => document.getElementById(id);
+let activeScenario = 0, stepIdx = 0;
+function run(name) { S.freshFrom = S.events.length; Actions[name](); render(); }
+
+function buildButtons(el, list) { el.innerHTML = ''; for (const [label, act] of list) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { run(act); }; el.appendChild(b); } }
+buildButtons($('cmds'), [['Start S, verifiable', 'startS'], ['Start M, not verifiable', 'startM'], ['Start unscored', 'startUnscored'], ['Start --tier haiku-high', 'startOverrideHaiku'], ['Start Off-Ladder --route', 'startOffLadder'], ['End menu: done', 'endDone'], ['cph escalate', 'escalate'], ['cph abandon (spec)', 'abandonSpec'], ['Retry same Tier', 'retrySameTier'], ['Close the tab', 'closeTab']]);
+buildButtons($('harness'), [['Follow-up turn', 'followUp'], ['/code-review', 'slashCmd'], ['Harness commit', 'harnessCommit'], ['Hand commit', 'handCommit'], ['/model switch', 'drift'], ['Rate-limit hit', 'rateLimit'], ['Overlapping Claude session', 'overlap']]);
+buildButtons($('after'), [['Run the collector', 'collect'], ['Merge PRs on GitHub', 'merge'], ['cph mark (closed tab)', 'markTabClosed'], ['cph grade', 'grade']]);
+$('reset').onclick = () => { S = freshSim(); stepIdx = 0; render(); };
+
+function renderTabs() {
+  const tabs = $('tabs'); tabs.innerHTML = '';
+  SCENARIOS.forEach((sc, i) => { const b = document.createElement('button'); b.textContent = sc.name; if (i === activeScenario) b.className = 'on'; b.onclick = () => { activeScenario = i; S = freshSim(); stepIdx = 0; render(); }; tabs.appendChild(b); });
+  const sc = SCENARIOS[activeScenario], box = $('scenario');
+  box.innerHTML = `<p>${sc.desc} Picking a tab clears the log.</p><div class="steps"></div>`;
+  const steps = box.querySelector('.steps');
+  sc.steps.forEach(([label, act], i) => {
+    const b = document.createElement('button'); b.textContent = `${i + 1}. ${label}`;
+    b.className = i < stepIdx ? 'done' : i === stepIdx ? 'next' : ''; b.disabled = i !== stepIdx;
+    b.onclick = () => { stepIdx++; run(act); }; steps.appendChild(b);
+  });
+}
+
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const shortModel = m => m.replace('claude-', '').replace('-5-5', '');
+const routeStr = r => `${r.harness === 'dsh-tui' ? 'dsh' : 'cc'}:${shortModel(r.model)}:${r.effort}`;
+const money = n => '$' + n.toFixed(n < 1 ? 3 : 2);
+
+function render() {
+  renderTabs();
+  $('msg').textContent = S.msg; $('msg').className = 'msg' + (S.refused ? ' refused' : '');
+  const cur = S.current && S.reality[S.current.attempt];
+  $('reality').innerHTML = cur ? `Running ${S.current.attempt}: human turns ${cur.humanTurns} (commands ${cur.commandTurns}), harness commits ${cur.harnessCommits}, hand commits ${cur.handCommits}, model now ${shortModel(cur.model)}${cur.rateLimits.length ? ', rate-limited' : ''}` : 'No Attempt running.';
+
+  const p = EventLog.project(S.events);
+  const tEl = $('tickets');
+  const tickets = Object.values(p.tickets);
+  if (!tickets.length) tEl.innerHTML = '<p class="empty">No Tickets yet.</p>';
+  else tEl.innerHTML = tickets.map(t => {
+    const rows = t.attemptIds.map(id => {
+      const a = p.attempts[id], st = a.started, o = a.observed, c = a.cost;
+      const v = a.verdict;
+      const gClass = ['clean', 'assisted', 'failed'].includes(a.grade) ? 'g-' + a.grade : 'g-pending';
+      const disagree = v && ['clean', 'assisted', 'failed'].includes(a.grade) && v.grade !== a.grade;
+      return `<tr>
+        <td><code>${id.slice(-6)}</code>${st.prevAttempt ? `<br><span class="tag">after ${st.prevAttempt.slice(-6)}</span>` : ''}</td>
+        <td>${st.tier ?? '<i>off-ladder</i>'}<br><span class="legend">${routeStr(st.route)} · v${st.ladderVersion}</span></td>
+        <td>${st.router.pick.tier}<br><span class="legend">${st.router.size ?? '–'}/${st.router.verifiable == null ? '–' : st.router.verifiable ? 'yes' : 'no'} · ${st.router.source}</span></td>
+        <td>${st.tags.map(x => `<span class="tag">${x}</span>`).join(' ') || '–'}${a.drift ? ' <span class="tag" style="color:var(--bad)">drift</span>' : ''}</td>
+        <td>${a.ended ? (a.endReason ?? '<i>ended without menu</i>') : '<i>running</i>'}${a.ended ? `<br><span class="legend">via ${a.ended.via}${a.annotations.endReason ? ' + mark' : ''}</span>` : ''}${a.merged ? '<br><span class="tag" style="color:var(--ok)">merged</span>' : ''}</td>
+        <td>${o ? o.followUpTurns : '–'}</td>
+        <td>${o ? o.commits.hand.length : '–'}</td>
+        <td class="grade ${gClass}">${a.grade}</td>
+        <td>${a.routeAgain == null ? '–' : a.routeAgain ? 'yes' : 'no'}</td>
+        <td>${a.blame ? (a.blameInferred ? `<span class="inferred">${a.blame}</span>` : a.blame) : '–'}</td>
+        <td>${v ? `<span class="${'g-' + v.grade}">${v.grade}</span>${disagree ? ' <span class="tag" style="color:var(--warn)">disagrees</span>' : ''}<br><span class="legend">${esc(v.reason)} (${v.confidence})</span>` : '–'}</td>
+        <td>${c ? (st.route.harness === 'dsh-tui' ? money(c.dshUSD) : `${c.quota7dPct}% of 7d`) + `<br><span class="legend">notional ${c.notionalUSD ? money(c.notionalUSD) : '–'}${c.overlap ? ' · overlap' : ''}${c.rateLimitHits ? ' · rate-limited' : ''}</span>` : '–'}</td>
+      </tr>`;
+    }).join('');
+    const tc = t.cost, wc = t.winnerCost;
+    return `<div class="ticket">
+      <h3>${esc(t.key)} ${t.shipped ? '<span class="tag" style="color:var(--ok)">shipped</span>' : t.winner ? '<span class="tag">done, PR open</span>' : ''}</h3>
+      <div class="tsum"><span>Attempts <b>${t.attemptIds.length}</b></span><span>Ticket cost: <b>${money(tc.dshUSD)}</b> DeepSeek · <b>${tc.quota7dPct}%</b> of 7-day quota · notional <b>${money(tc.notionalUSD)}</b></span>${wc ? `<span>Winning Attempt alone: ${money(wc.dshUSD)} · ${wc.quota7dPct}% · ${money(wc.notionalUSD)}</span>` : ''}</div>
+      <div class="scroll"><table>
+        <thead><tr><th>Attempt</th><th>Tier ran</th><th>Router pick</th><th>Tags</th><th>End</th><th>Follow-ups</th><th>Hand commits</th><th>Grade (computed)</th><th>Route again?</th><th>Blame</th><th>Grader verdict</th><th>Cost parts</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </div>`;
+  }).join('') + (Object.keys(p.graderRuns).length ? `<p class="tsum" style="margin-top:12px">Grader spend (separate line): <b>${p.graderSpend.quota7dPct}%</b> of 7-day quota · notional <b>${money(p.graderSpend.notionalUSD)}</b></p>` : '');
+
+  $('count').textContent = `${S.events.length} lines`;
+  const log = $('log');
+  log.innerHTML = S.events.length ? S.events.map((e, i) => {
+    const json = JSON.stringify(e, null, 1).replace(/\n\s*/g, ' ');
+    return `<div class="${i >= S.freshFrom ? 'fresh' : ''}">${esc(json).replace(`"type": "${e.type}"`, `"type": <span class="t">"${e.type}"</span>`)}</div>`;
+  }).join('') : '<div class="empty">Empty.</div>';
+  log.scrollTop = log.scrollHeight;
+}
+
+S = freshSim(); render();
+</script>
