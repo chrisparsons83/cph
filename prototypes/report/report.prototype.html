@@ -1,0 +1,294 @@
+<title>First-week report</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* PROTOTYPE, throwaway. Two forms of `cph report` over the same example events: #terminal and #page. */
+:root {
+  --bg: #f5f6f4; --surface: #ffffff; --fg: #1d2421; --muted: #66706b; --line: #dde1de;
+  --accent: #2f6f5e; --clean: #2f8a4e; --assisted: #b7791f; --failed: #c0392b; --spec: #7a6fb0;
+  --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141917; --surface: #1c2220; --fg: #e3e8e5; --muted: #8e9994; --line: #2c3431;
+  --accent: #6cc0a6; --clean: #5cc27c; --assisted: #e0a84a; --failed: #ec6f5f; --spec: #a99ce0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141917; --surface: #1c2220; --fg: #e3e8e5; --muted: #8e9994; --line: #2c3431;
+  --accent: #6cc0a6; --clean: #5cc27c; --assisted: #e0a84a; --failed: #ec6f5f; --spec: #a99ce0; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 96px; }
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 20px; }
+.ask { font-size: 15px; } .ask b { color: var(--accent); }
+.mono { font-family: var(--mono); }
+.dim { color: var(--muted); }
+.scroll { overflow-x: auto; }
+
+/* terminal */
+.term { background: #101412; color: #d6ddd9; border-radius: 8px; padding: 18px 20px; font: 13px/1.5 var(--mono);
+  white-space: pre; overflow-x: auto; }
+.term .b { color: #ffffff; font-weight: 600; } .term .d { color: #7d8883; } .term .g { color: #6fd08c; }
+.term .y { color: #e8b64f; } .term .r { color: #f07a6a; } .term .p { color: #b3a6ee; } .term .c { color: #6cc0a6; }
+.prompt { color: #6cc0a6; }
+
+/* page */
+.page { display: grid; gap: 28px; }
+.page h1 { font-size: 20px; margin: 0; font-weight: 600; text-wrap: balance; }
+.page h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.todo { display: grid; gap: 6px; }
+.todo-row { display: grid; grid-template-columns: 92px 1fr auto; gap: 12px; align-items: baseline; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.todo-row > div { min-width: 0; }
+.kind { font-size: 12px; font-weight: 600; }
+.cmd { font: 12px var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 12px; font-weight: 500; color: var(--muted); }
+td.n, th.n { text-align: right; }
+tbody tr.tier { cursor: pointer; } tbody tr.tier:hover, tbody tr.sel { background: var(--surface); }
+tbody tr.sel td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.bar { display: flex; width: 120px; height: 10px; border-radius: 2px; overflow: hidden; background: var(--line); }
+.bar span { display: block; height: 100%; }
+.chip { display: inline-block; font: 11px var(--mono); padding: 1px 5px; border-radius: 3px; border: 1px solid currentColor; }
+.clean { color: var(--clean); } .assisted { color: var(--assisted); } .failed { color: var(--failed); } .spec { color: var(--spec); }
+.path { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; font: 12px var(--mono); }
+.foot { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+.filter { font-size: 13px; margin-bottom: 6px; } .filter button { font: inherit; color: var(--accent); background: none; border: 0; cursor: pointer; padding: 0; }
+
+/* switcher (not part of the design) */
+.switch { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex; align-items: center; gap: 4px; background: #111; color: #fff; border-radius: 999px; padding: 4px; box-shadow: 0 4px 18px rgba(0,0,0,.35);
+  font: 13px var(--sans); z-index: 20; }
+.switch button { background: none; border: 0; color: #fff; font: inherit; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.switch button.on { background: #fff; color: #111; }
+.switch button:focus-visible { outline: 2px solid #6cc0a6; }
+@media (max-width: 560px) { .todo-row { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+
+<div class="wrap">
+  <div class="ask">Which form do you want? <b>Same example week, two forms.</b> <span class="dim">Use the switcher or ← →.</span></div>
+  <div id="view"></div>
+</div>
+<div class="switch" role="tablist">
+  <button data-v="terminal">Terminal</button>
+  <button data-v="page">HTML page</button>
+</div>
+
+<script>
+// ---------- example config (made up) ----------
+const LADDER = { version: 'v1', tiers: {
+  'flash-high':  { harness: 'dsh', model: 'deepseek-4.1-flash', effort: 'high' },
+  'haiku-high':  { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+  'sonnet-high': { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+  'opus-medium': { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
+  'opus-high':   { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'high' },
+}};
+const TIER_ORDER = Object.keys(LADDER.tiers);
+// $ per million tokens. Example numbers, not real DeepSeek prices.
+const PRICES = { version: 'example-2026-11', 'deepseek-4.1-flash': { inputMiss: 0.27, inputHit: 0.07, output: 1.10 } };
+
+// ---------- example events in the #10 schema ----------
+const E = []; let seq = 0;
+const ev = (type, ts, body) => E.push({ v: 1, id: 'e' + (++seq), ts: '2026-11-' + ts, type, ...body });
+function attempt(a) {
+  const route = a.route || { ...LADDER.tiers[a.tier], harnessVersion: '1.0.0' };
+  ev('attempt.started', a.start, { attempt: a.id, ticket: a.t, phase: 'build', route, tier: a.tier || null, ladderVersion: 'v1',
+    router: { size: a.size || null, verifiable: a.ver || null, source: a.src || 'label', pick: { tier: a.pick || a.tier } },
+    tags: a.tags || [], prevAttempt: a.prev || null, escalation: a.esc ? { fromTier: a.esc, toTier: a.tier } : null,
+    headroomAtStart: a.q ? { '7d': { usedPct: a.q[0] } } : null });
+  if (a.end) ev('attempt.ended', a.end, { attempt: a.id, reason: a.reason ?? null, via: a.via || 'menu', routeAgain: a.again ?? null, blame: a.blame ?? null });
+  if (a.end) ev('attempt.observed', a.end, { attempt: a.id, followUpTurns: a.fu || 0, commits: { harness: ['x'], hand: Array(a.hand || 0).fill('h') },
+    pr: a.reason === 'done' ? { state: a.merged === false ? 'open' : 'merged' } : null,
+    tokens: a.tok ? [{ model: route.model, inputMiss: a.tok[0] * 1e6, inputHit: a.tok[1] * 1e6, output: a.tok[2] * 1e6 }] : [],
+    notionalCostUSD: a.notional ?? null, quota: a.q ? { '7d': { startPct: a.q[0], endPct: a.q[1] } } : null });
+  if (a.g) ev('grader.verdict', '22T08:00', { attempt: a.id, run: 'r1', grade: a.g, blame: a.gb, reason: a.gr || '', confidence: 'high' });
+}
+attempt({ id: 'a1f0', t: 'example/blog#12', tier: 'flash-high', size: 'S', ver: 'yes', start: '16T09:10', end: '16T09:52', reason: 'done', tok: [1.9, 6.2, .21], g: 'clean', gb: 'none' });
+attempt({ id: 'b204', t: 'example/blog#13', tier: 'flash-high', size: 'S', ver: 'yes', start: '16T13:00', end: '16T14:05', reason: 'escalated', blame: 'route', fu: 3, tok: [2.4, 7.9, .30], g: 'failed', gb: 'route' });
+attempt({ id: 'b2c9', t: 'example/blog#13', tier: 'haiku-high', prev: 'b204', esc: 'flash-high', start: '16T14:10', end: '16T14:50', reason: 'done', fu: 1, q: [41.0, 42.1], notional: 1.85, g: 'assisted', gb: 'route', gr: 'Second turn asked for most of the diff again; first pass missed the null case.' });
+attempt({ id: 'c311', t: 'example/blog#14', tier: 'haiku-high', size: 'S', ver: 'no', start: '17T10:00', end: '17T11:20', reason: 'done', fu: 3, again: false, q: [42.1, 43.9], notional: 2.40, g: 'assisted', gb: 'route' });
+attempt({ id: 'd0a8', t: 'example/cli#40', tier: 'sonnet-high', size: 'M', ver: 'yes', start: '17T14:00', end: '17T15:10', reason: 'done', again: true, q: [44.0, 46.8], notional: 4.10, g: 'clean', gb: 'none' });
+attempt({ id: 'd77b', t: 'example/cli#41', tier: 'sonnet-high', size: 'M', ver: 'no', start: '18T09:00', end: '18T09:40', reason: 'abandoned', blame: 'spec', fu: 2, q: [47.0, 48.9], notional: 3.20, g: 'failed', gb: 'spec' });
+attempt({ id: 'd8e2', t: 'example/cli#41', tier: 'sonnet-high', prev: 'd77b', start: '18T11:00', end: '18T12:10', reason: 'done', fu: 1, q: [49.0, 51.2], notional: 3.60, g: 'clean', gb: 'none' });
+attempt({ id: 'e14c', t: 'example/cli#42', tier: 'opus-medium', size: 'L', ver: 'yes', start: '18T14:00', end: '18T16:00', reason: 'escalated', fu: 4, q: [52.0, 58.5], notional: 9.80, g: 'failed', gb: 'environment', gr: 'pnpm install failed twice on a missing native toolchain; the Route never reached the Ticket.' });
+attempt({ id: 'e5f1', t: 'example/cli#42', tier: 'opus-high', prev: 'e14c', esc: 'opus-medium', start: '18T16:10', end: '18T18:00', reason: 'done', fu: 2, hand: 1, q: [58.5, 64.0], notional: 8.10, g: 'assisted', gb: 'none' });
+attempt({ id: 'f9a3', t: 'example/blog#15', tier: 'flash-high', size: 'S', ver: 'yes', start: '19T09:00', end: '19T09:45', reason: null, via: 'sighup', fu: 2, tok: [1.1, 3.0, .12] });
+attempt({ id: 'g402', t: 'example/cli#43', tier: 'sonnet-high', size: 'M', ver: 'yes', start: '19T10:30', end: '19T11:30', reason: 'done', q: [64.0, 66.1], notional: 3.90, g: 'assisted', gb: 'route', gr: 'Skipped two failing tests to get CI green instead of fixing them.' });
+attempt({ id: 'h118', t: 'example/blog#16', tier: 'sonnet-high', src: 'default', tags: ['unscored'], start: '19T14:00', end: '19T14:40', reason: 'done', fu: 1, q: [66.1, 67.5], notional: 2.20, g: 'clean', gb: 'none' });
+attempt({ id: 'j6d0', t: 'example/cli#44', tier: 'opus-medium', pick: 'flash-high', tags: ['override'], size: 'S', ver: 'yes', start: '20T09:00', end: '20T09:50', reason: 'done', q: [68.0, 70.4], notional: 4.70, g: 'clean', gb: 'none' });
+attempt({ id: 'k2b7', t: 'example/blog#17', tier: 'flash-high', size: 'S', ver: 'yes', start: '20T13:00', end: '20T14:30', reason: 'done', fu: 4, blame: 'environment', tok: [3.2, 9.8, .41], g: 'assisted', gb: 'environment', gr: 'Dev server port clash took three turns to sort out.' });
+attempt({ id: 'm930', t: 'example/cli#45', tier: null, route: { harness: 'dsh', model: 'deepseek-4.1-flash', effort: 'max' }, pick: 'sonnet-high', tags: ['override', 'off-ladder'], size: 'M', ver: 'no', start: '21T10:00', end: '21T11:15', reason: 'done', fu: 1, tok: [2.8, 8.1, .52] });
+attempt({ id: 'n051', t: 'example/blog#18', tier: 'haiku-high', size: 'S', ver: 'no', start: '21T15:00', q: [72.0, 72.0] });
+ev('grader.run', '22T08:00', { run: 'r1', route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' }, attempts: [], notionalCostUSD: 2.95, quota: { '7d': { startPct: 74.0, endPct: 75.8 } } });
+
+// ---------- projection (what report code would compute) ----------
+function project(events) {
+  const A = new Map();
+  for (const e of events) {
+    if (e.type === 'attempt.started') A.set(e.attempt, { ...e, ended: null, obs: null, verdict: null });
+    else if (e.type === 'attempt.ended') A.get(e.attempt).ended = e;
+    else if (e.type === 'attempt.observed') A.get(e.attempt).obs = e;
+    else if (e.type === 'grader.verdict') A.get(e.attempt).verdict = e;
+  }
+  const atts = [...A.values()];
+  for (const a of atts) {
+    const r = a.ended?.reason, o = a.obs;
+    a.blame = a.ended?.blame ?? null;
+    a.effBlame = a.blame ?? a.verdict?.blame ?? null; a.inferred = !a.blame && !!a.verdict?.blame;
+    a.grade = !a.ended ? 'open' : r == null ? 'unmarked'
+      : (r === 'escalated' || r === 'abandoned') ? (a.effBlame === 'spec' ? 'spec' : 'failed')
+      : (o.commits.hand.length > 0 || o.followUpTurns > 2) ? 'assisted' : 'clean';
+    a.q7 = o?.quota ? o.quota['7d'].endPct - o.quota['7d'].startPct : 0;
+    a.usd = (o?.tokens || []).reduce((s, t) => { const p = PRICES[t.model]; return s + (p ? (t.inputMiss * p.inputMiss + t.inputHit * p.inputHit + t.output * p.output) / 1e6 : 0); }, 0);
+    a.notional = o?.notionalCostUSD || 0;
+    a.label = a.tier || 'off-ladder';
+  }
+  const tickets = new Map();
+  for (const a of atts) { if (!tickets.has(a.ticket)) tickets.set(a.ticket, []); tickets.get(a.ticket).push(a); }
+  const T = [...tickets].map(([key, as]) => {
+    const win = as.find(a => a.ended?.reason === 'done') || null;
+    const sum = f => as.reduce((s, a) => s + a[f], 0);
+    return { key, as, win, first: as[0], q7: sum('q7'), usd: sum('usd'), notional: sum('notional') };
+  });
+  const tierRow = name => {
+    const as = atts.filter(a => a.label === name);
+    const c = g => as.filter(a => a.grade === g).length;
+    const yes = as.filter(a => a.ended?.routeAgain === true).length, no = as.filter(a => a.ended?.routeAgain === false).length;
+    return { name, n: as.length, escIn: as.filter(a => a.escalation).length, clean: c('clean'), assisted: c('assisted'), failed: c('failed'),
+      spec: c('spec'), pending: c('open') + c('unmarked'), escOut: as.filter(a => a.ended?.reason === 'escalated').length,
+      overrides: as.filter(a => a.tags.includes('override')).length,
+      q7: as.reduce((s, a) => s + a.q7, 0), usd: as.reduce((s, a) => s + a.usd, 0), notional: as.reduce((s, a) => s + a.notional, 0), yes, no };
+  };
+  const tiers = TIER_ORDER.map(tierRow), off = tierRow('off-ladder');
+  const graded = atts.filter(a => a.verdict && ['clean', 'assisted', 'failed', 'spec'].includes(a.grade));
+  const mech = a => a.grade === 'spec' ? 'failed' : a.grade;
+  const disagree = graded.filter(a => mech(a) !== a.verdict.grade);
+  const unmarked = atts.filter(a => a.grade === 'unmarked');
+  const ungraded = atts.filter(a => a.ended && !a.verdict);
+  const retro = atts.filter(a => a.effBlame === 'environment');
+  const run = events.find(e => e.type === 'grader.run');
+  return { atts, T, tiers, off, graded, disagree, unmarked, ungraded, retro,
+    grader: { q7: run.quota['7d'].endPct - run.quota['7d'].startPct, notional: run.notionalCostUSD } };
+}
+const R = project(E);
+
+// ---------- formatting ----------
+const pct = x => x ? x.toFixed(1) + '%' : '–';
+const usd = x => x ? '$' + x.toFixed(2) : '–';
+const SYM = { clean: '✓', assisted: '◐', failed: '✗', spec: 's', unmarked: '?', open: '…' };
+const CLS = { clean: 'g', assisted: 'y', failed: 'r', spec: 'p', unmarked: 'r', open: 'd' };
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const pad = (s, n) => { s = String(s); return s + ' '.repeat(Math.max(0, n - [...s].length)); };
+const lpad = (s, n) => { s = String(s); return ' '.repeat(Math.max(0, n - [...s].length)) + s; };
+const k = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+const agreeN = R.graded.length - R.disagree.length;
+
+// ---------- variant A: terminal ----------
+function terminal() {
+  const L = [];
+  L.push(`<span class="prompt">$</span> cph report`);
+  L.push('');
+  L.push(k('b', 'Nov 15–21') + k('d', `  ·  ${R.atts.length} Attempts on ${R.T.length} Tickets  ·  Ladder ${LADDER.version}`));
+  L.push('');
+  L.push(k('b', 'NEEDS YOU'));
+  for (const a of R.unmarked) L.push('  ' + k('r', pad('unmarked', 10)) + pad(a.attempt, 6) + pad(a.ticket, 18) + pad(a.label, 13) + k('d', pad('tab closed', 44)) + k('c', `cph mark ${a.attempt}`));
+  for (const a of R.disagree) L.push('  ' + k('y', pad('disagree', 10)) + pad(a.attempt, 6) + pad(a.ticket, 18) + pad(a.label, 13) + pad(`${a.grade} → ${a.verdict.grade}`, 21) + k('d', a.verdict.reason));
+  for (const a of R.retro) L.push('  ' + k('p', pad('retro', 10)) + pad(a.attempt, 6) + pad(a.ticket, 18) + pad(a.label, 13) + pad(a.inferred ? 'env (inferred)' : 'env', 21) + k('d', a.verdict?.reason || ''));
+  if (R.ungraded.length) L.push('  ' + k('d', pad('ungraded', 10)) + pad(`${R.ungraded.length} Attempts`, 37) + ' '.repeat(44) + k('c', 'cph grade'));
+  L.push('');
+  const H = '  ' + pad('TIER', 13) + lpad('att', 4) + lpad('esc in', 8) + '   ' + pad('✓  ◐  ✗', 10) + lpad('spec', 5) + lpad('esc out', 9) + lpad('7d quota', 10) + lpad('DeepSeek', 10) + lpad('notional', 10) + lpad('again', 7);
+  L.push(k('b', 'TIERS') + k('d', '  ✓ clean  ◐ assisted  ✗ failed'));
+  L.push(k('d', H));
+  const row = t => '  ' + pad(t.name, 13) + lpad(t.n, 4) + lpad(t.escIn || '–', 8) + '   '
+    + k('g', lpad(t.clean, 1)) + '  ' + k('y', lpad(t.assisted, 1)) + '  ' + k('r', lpad(t.failed, 1)) + '   ' + lpad(t.spec || '–', 5)
+    + lpad(t.escOut ? `${t.escOut}/${t.n - t.pending}` : '–', 9) + lpad(pct(t.q7), 10) + lpad(usd(t.usd), 10) + lpad(t.notional ? '~' + usd(t.notional) : '–', 10)
+    + lpad(t.yes + t.no ? `${t.yes}/${t.no}` : '–', 7) + (t.pending ? k('d', `  +${t.pending} open`) : '') + (t.overrides ? k('d', `  ${t.overrides} override`) : '');
+  R.tiers.forEach(t => L.push(row(t)));
+  L.push(k('d', '  ' + '·'.repeat(100)));
+  L.push(row(R.off) + k('d', '  kept apart'));
+  L.push('');
+  L.push(k('b', 'TICKETS') + k('d', '  total cost, winner in brackets'));
+  L.push(k('d', '  ' + pad('TICKET', 18) + pad('SCORE', 9) + pad('PATH', 34) + lpad('7d quota', 15) + lpad('DeepSeek', 16) + lpad('notional', 16)));
+  for (const t of R.T) {
+    const sc = t.first.router.size ? `${t.first.router.size}/${t.first.router.verifiable}` : 'unscored';
+    const pathTxt = t.as.map(a => `${a.label} ${SYM[a.grade]}`).join(' → ');
+    const pathHtml = t.as.map(a => esc(a.label) + ' ' + k(CLS[a.grade], SYM[a.grade])).join(k('d', ' → '));
+    const two = t.as.length > 1 && t.win;
+    const cell = (tot, w, f) => lpad(f(tot), 8) + (two && tot ? k('d', pad(` (${f(w)})`, 8)) : ' '.repeat(8));
+    const flags = t.first.tags.includes('override') ? k('d', ' override') : '';
+    L.push('  ' + pad(t.key, 18) + pad(sc, 9) + pathHtml + ' '.repeat(Math.max(1, 34 - [...pathTxt].length))
+      + ' '.repeat(7) + cell(t.q7, t.win?.q7, pct) + cell(t.usd, t.win?.usd, usd) + cell(t.notional, t.win?.notional, x => x ? '~' + usd(x) : '–') + flags);
+  }
+  L.push('');
+  L.push(k('b', 'GRADER') + `  agrees ${agreeN}/${R.graded.length} (${Math.round(100 * agreeN / R.graded.length)}%)` + k('d', `  ·  spend ${pct(R.grader.q7)} 7d quota, ~${usd(R.grader.notional)} notional, not in Ticket costs`));
+  L.push(k('d', `DeepSeek priced with ${PRICES.version}  ·  notional = Claude API-equivalent, never added to $`));
+  return `<div class="term">${L.join('\n')}</div>`;
+}
+
+// ---------- variant B: HTML page ----------
+let selTier = null;
+function page() {
+  const todo = [
+    ...R.unmarked.map(a => ({ kind: 'Unmarked', cls: 'failed', a, text: 'Tab closed before the end menu.', cmd: `cph mark ${a.attempt}` })),
+    ...R.disagree.map(a => ({ kind: 'Disagree', cls: 'assisted', a, text: `<b>${a.grade}</b> vs grader <b>${a.verdict.grade}</b>: ${esc(a.verdict.reason)}` })),
+    ...R.retro.map(a => ({ kind: 'Retro', cls: 'spec', a, text: `${a.inferred ? 'Inferred environment' : 'Environment'}: ${esc(a.verdict?.reason || '')}` })),
+  ];
+  const todoHtml = todo.map(x => `<div class="todo-row"><span class="kind ${x.cls}">${x.kind}</span>
+    <div>${esc(x.a.ticket)} <span class="dim mono">${x.a.attempt} · ${x.a.label}</span><div class="dim">${x.text}</div></div>
+    <span>${x.cmd ? `<span class="cmd">${x.cmd}</span>` : ''}</span></div>`).join('')
+    + (R.ungraded.length ? `<div class="todo-row"><span class="kind dim">Ungraded</span><div>${R.ungraded.length} Attempts</div><span class="cmd">cph grade</span></div>` : '');
+
+  const bar = t => { const tot = t.clean + t.assisted + t.failed + t.spec || 1;
+    return `<div class="bar">${[['clean', t.clean], ['assisted', t.assisted], ['failed', t.failed], ['spec', t.spec]].map(([c, n]) => n ? `<span style="width:${100 * n / tot}%;background:var(--${c})"></span>` : '').join('')}</div>`; };
+  const tierTr = (t, extra = '') => `<tr class="tier ${selTier === t.name ? 'sel' : ''}" data-tier="${t.name}">
+    <td class="mono">${t.name}${extra}</td><td class="n">${t.n}${t.escIn ? `<span class="dim"> (${t.escIn} esc)</span>` : ''}</td>
+    <td>${bar(t)}</td><td class="mono"><span class="clean">${t.clean}</span> · <span class="assisted">${t.assisted}</span> · <span class="failed">${t.failed}</span>${t.spec ? ` · <span class="spec">${t.spec}s</span>` : ''}${t.pending ? `<span class="dim"> +${t.pending} open</span>` : ''}</td>
+    <td class="n">${t.escOut ? `${t.escOut}/${t.n - t.pending}` : '–'}</td><td class="n">${pct(t.q7)}</td><td class="n">${usd(t.usd)}</td><td class="n dim">${t.notional ? '~' + usd(t.notional) : '–'}</td>
+    <td class="n">${t.yes + t.no ? `${t.yes}/${t.no}` : '–'}</td></tr>`;
+
+  const shown = R.T.filter(t => !selTier || t.as.some(a => a.label === selTier));
+  const ticketTr = t => {
+    const sc = t.first.router.size ? `${t.first.router.size}/${t.first.router.verifiable}` : 'unscored';
+    const path = t.as.map(a => `<span class="${a.label === selTier ? '' : 'dim'}">${a.label}</span> <span class="chip ${a.grade}">${SYM[a.grade]}</span>`).join('<span class="dim">→</span>');
+    const two = t.as.length > 1 && t.win;
+    const c = (tot, w, f) => f(tot) + (two && tot ? `<span class="dim"> (${f(w)})</span>` : '');
+    return `<tr><td>${esc(t.key)}${t.first.tags.includes('override') ? ' <span class="dim">override</span>' : ''}</td><td class="mono dim">${sc}</td>
+      <td><div class="path">${path}</div></td><td class="n">${c(t.q7, t.win?.q7, pct)}</td><td class="n">${c(t.usd, t.win?.usd, usd)}</td>
+      <td class="n dim">${c(t.notional, t.win?.notional, x => x ? '~' + usd(x) : '–')}</td></tr>`;
+  };
+
+  return `<div class="page">
+    <div><h1>Nov 15–21</h1><div class="dim">${R.atts.length} Attempts on ${R.T.length} Tickets · Ladder ${LADDER.version}</div></div>
+    <section><h2>Needs you</h2><div class="todo">${todoHtml}</div></section>
+    <section><h2>Tiers <span style="text-transform:none;letter-spacing:0">· click one to filter Tickets</span></h2><div class="scroll"><table>
+      <thead><tr><th>Tier</th><th class="n">Attempts</th><th>Grades</th><th><span class="clean">clean</span> · <span class="assisted">assisted</span> · <span class="failed">failed</span></th>
+      <th class="n">Escalated</th><th class="n">7d quota</th><th class="n">DeepSeek</th><th class="n">Notional</th><th class="n">Again y/n</th></tr></thead>
+      <tbody>${R.tiers.map(t => tierTr(t, t.overrides ? ' <span class="dim">· ' + t.overrides + ' override</span>' : '')).join('')}
+      <tr><td colspan="9" style="border-bottom:0;padding-top:14px" class="dim">Off-Ladder, kept apart</td></tr>${tierTr(R.off)}</tbody></table></div></section>
+    <section><h2>Tickets</h2>${selTier ? `<div class="filter">Touching <b class="mono">${selTier}</b> · <button id="clr">show all</button></div>` : ''}
+      <div class="scroll"><table><thead><tr><th>Ticket</th><th>Score</th><th>Path</th><th class="n">7d quota</th><th class="n">DeepSeek</th><th class="n">Notional</th></tr></thead>
+      <tbody>${shown.map(ticketTr).join('')}</tbody></table></div>
+      <div class="dim" style="font-size:12px;margin-top:6px">Total over all Attempts; winning Attempt in brackets.</div></section>
+    <div class="foot">Grader agrees ${agreeN}/${R.graded.length} (${Math.round(100 * agreeN / R.graded.length)}%) · spend ${pct(R.grader.q7)} 7d quota, ~${usd(R.grader.notional)} notional, not in Ticket costs · DeepSeek priced with ${PRICES.version}</div>
+  </div>`;
+}
+
+// ---------- switcher ----------
+const V = ['terminal', 'page'];
+function render() {
+  const v = V.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'terminal';
+  document.getElementById('view').innerHTML = v === 'terminal' ? terminal() : page();
+  document.querySelectorAll('.switch button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'page') {
+    document.querySelectorAll('tr.tier').forEach(tr => tr.onclick = () => { selTier = selTier === tr.dataset.tier ? null : tr.dataset.tier; render(); });
+    const c = document.getElementById('clr'); if (c) c.onclick = () => { selTier = null; render(); };
+  }
+  return v;
+}
+document.querySelectorAll('.switch button').forEach(b => b.onclick = () => { location.hash = b.dataset.v; });
+addEventListener('hashchange', render);
+addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,[contenteditable]')) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const i = V.indexOf(render()); location.hash = V[(i + (e.key === 'ArrowRight' ? 1 : V.length - 1)) % V.length];
+});
+render();
+</script>
