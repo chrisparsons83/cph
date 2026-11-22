@@ -26,6 +26,11 @@ p { margin: 0; max-width: 75ch; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
 .intro { display: grid; gap: 10px; }
 .proposals { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
+.howto { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 80ch; }
+summary { cursor: pointer; color: var(--accent); }
+.look { font-size: 13px; padding: 8px 10px; border-radius: 6px; border: 1px dashed var(--line); margin-top: 8px; }
+.look.ready { border: 1px solid var(--accent); background: var(--accent-soft); }
+.proposals { margin-top: 10px !important; }
 .proposals li { font-size: 13px; color: var(--muted); }
 .proposals b { color: var(--fg); font-weight: 600; }
 .main { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
@@ -70,8 +75,22 @@ th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
 <div class="wrap">
   <section class="panel intro">
     <h1>cph event log: prototype</h1>
-    <p><b>Question:</b> can one append-only log of events record every Ticket, Attempt, Route, Router pick, cost part, outcome signal and Grader verdict, so that the Grade and every report are <em>computed</em> from it, and a later replay backtest has what it needs? Press buttons on the left; the right shows the raw JSONL lines written and the Tickets and Attempts computed from them. Throwaway: example data, illustrative prices.</p>
-    <h2 style="margin-top:6px">What this proposes (react to these)</h2>
+    <p>A clickable check of the proposed event log for the Router. The question is whether one append-only log can record everything about Tickets and Attempts, so that Grades, costs and reports can all be <em>computed</em> from it. You don't need to read the code or the JSON.</p>
+    <h2 style="margin-top:6px">How to use it</h2>
+    <ol class="howto">
+      <li><b>Pick a walkthrough</b> on the left. Each one is a real situation: a Ticket that goes well, one that escalates, a closed tab, and so on.</li>
+      <li><b>Press the highlighted step</b>, one at a time. "What just happened" says what each press did.</li>
+      <li><b>Watch the table on the right.</b> When a walkthrough ends, check the "Look for" line against the table. Ask yourself whether the row says what really happened, and whether anything you'd want to know later is missing.</li>
+    </ol>
+    <h2 style="margin-top:6px">What I need from you</h2>
+    <ol class="howto">
+      <li>Did any walkthrough end with a row that looked wrong, or with something missing?</li>
+      <li>Is it OK that "done" in the end menu doesn't ask whether the PR merged? The merge is read later from GitHub.</li>
+      <li>Is it OK that you never type follow-ups, hand commits or costs, and that they only appear after the collector runs?</li>
+    </ol>
+    <p class="legend">Reply in the Claude Code session. Example data and illustrative prices throughout.</p>
+    <details>
+      <summary>The 10 schema choices behind this (optional detail)</summary>
     <ul class="proposals">
       <li><b>1. Events, not rows.</b> One JSONL file, one line per fact, never edited. A Ticket has no record of its own: it is just the key <code>owner/repo#N</code> that Attempts share.</li>
       <li><b>2. Six event types.</b> <code>attempt.started</code>, <code>attempt.ended</code>, <code>attempt.observed</code>, <code>attempt.annotated</code>, <code>grader.run</code>, <code>grader.verdict</code>.</li>
@@ -84,44 +103,42 @@ th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
       <li><b>9. Quota samples live elsewhere.</b> The status-line script writes its own <code>quota.jsonl</code>. An Attempt copies its start Headroom in; the collector computes % used and finds overlapping sessions.</li>
       <li><b>10. For replay:</b> each start records the base SHA, the spec's hash and <code>updatedAt</code>, the exact prompt's hash, and the previous Attempt. Spec and prompt text go in a content-addressed <code>blobs/</code> folder next to the log.</li>
     </ul>
+    </details>
   </section>
 
   <div class="main">
     <aside class="controls">
       <section class="panel">
-        <h2>Guided walkthroughs</h2>
+        <h2>Step 1: pick a walkthrough</h2>
         <div class="tabs" id="tabs"></div>
         <div class="scenario" id="scenario"></div>
       </section>
       <section class="panel">
-        <h2>Router said</h2>
-        <div id="msg" class="msg">Nothing yet. Start a Ticket.</div>
+        <h2>What just happened</h2>
+        <div id="msg" class="msg">Nothing yet. Press step 1 above.</div>
       </section>
-      <section class="panel">
-        <h2>Free play: Router commands</h2>
-        <div class="btns" id="cmds"></div>
-      </section>
-      <section class="panel">
-        <h2>Free play: inside the Harness</h2>
-        <p class="legend" style="margin-bottom:8px">These don't write events. They change what the transcript and branch show, which the collector reads later.</p>
-        <div class="btns" id="harness"></div>
-        <div class="reality" id="reality" style="margin-top:8px"></div>
-      </section>
-      <section class="panel">
-        <h2>Free play: after the fact</h2>
-        <div class="btns" id="after"></div>
-        <div style="margin-top:10px"><button id="reset">Clear the log</button></div>
-      </section>
+      <details class="panel">
+        <summary><b>Free play (optional)</b>: press anything, in any order</summary>
+        <div class="controls" style="margin-top:12px">
+          <div><h2>Router commands</h2><div class="btns" id="cmds"></div></div>
+          <div><h2>Inside the Harness</h2>
+            <p class="legend" style="margin-bottom:8px">These write nothing to the log. They change what the transcript and branch show, which the collector reads later.</p>
+            <div class="btns" id="harness"></div>
+            <div class="reality" id="reality" style="margin-top:8px"></div></div>
+          <div><h2>After the fact</h2><div class="btns" id="after"></div>
+            <div style="margin-top:10px"><button id="reset">Clear the log</button></div></div>
+        </div>
+      </details>
     </aside>
 
     <div class="right">
       <section class="panel">
-        <h2>Computed from the log</h2>
+        <h2>What the log says happened</h2>
         <div id="tickets"></div>
         <p class="legend" style="margin-top:10px">Grade is computed by the provisional v1 rule (failed if escalated or abandoned; assisted if any hand commit or more than 2 follow-up turns; otherwise clean). <span class="inferred">Italic</span> Blame was inferred by the grader because mine was empty. DeepSeek dollars use an illustrative price table, applied at report time.</p>
       </section>
       <section class="panel">
-        <h2>Raw log: events.jsonl <span class="tag" id="count">0 lines</span></h2>
+        <h2>Raw log lines (for detail only): events.jsonl <span class="tag" id="count">0 lines</span></h2>
         <div class="log" id="log"><div class="empty">Empty.</div></div>
       </section>
     </div>
@@ -451,7 +468,9 @@ function renderTabs() {
   const tabs = $('tabs'); tabs.innerHTML = '';
   SCENARIOS.forEach((sc, i) => { const b = document.createElement('button'); b.textContent = sc.name; if (i === activeScenario) b.className = 'on'; b.onclick = () => { activeScenario = i; S = freshSim(); stepIdx = 0; render(); }; tabs.appendChild(b); });
   const sc = SCENARIOS[activeScenario], box = $('scenario');
-  box.innerHTML = `<p>${sc.desc} Picking a tab clears the log.</p><div class="steps"></div>`;
+  const [situation, look] = sc.desc.split(' Watch: ');
+  const finished = stepIdx >= sc.steps.length;
+  box.innerHTML = `<p>${situation} Picking a tab starts it over.</p><h2>Step 2: press the highlighted step</h2><div class="steps"></div><div class="look${finished ? ' ready' : ''}"><b>${finished ? 'Done. Now look for:' : 'When finished, look for:'}</b> ${look}</div>`;
   const steps = box.querySelector('.steps');
   sc.steps.forEach(([label, act], i) => {
     const b = document.createElement('button'); b.textContent = `${i + 1}. ${label}`;
