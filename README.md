@@ -12,7 +12,16 @@ linked issue, `cph-claude` picks the starting Tier, starts Claude Code with its 
 effort and session ID, and appends `attempt.started` to the event store. Launches with no
 linked issue, and non-interactive calls, pass straight through to the real `claude`.
 
-Still to come: the countdown and Override menu, the end menu, the dsh wrapper, `cph start`,
+When Claude exits, a one-key end menu asks done / abandon, then the optional "route again?"
+and Blame questions (any other key skips), and appends `attempt.ended`. Closing the tab records
+the end with no reason. From a worktree's shell:
+
+- `cph done` and `cph abandon [--blame route|spec|environment]` end that worktree's Attempt
+  (the end menu is then skipped);
+- `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]` appends a
+  correction (`attempt.annotated`) afterwards.
+
+Still to come: the countdown and Override menu, Escalation, the dsh wrapper, `cph start`,
 collection, grading and reports. Until the dsh wrapper lands, a Route that needs `dsh-tui`
 (such as S + Verifiable) refuses with a clear error rather than running unlogged.
 

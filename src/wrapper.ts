@@ -1,8 +1,11 @@
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
 import { DEFAULT_CONFIG_PATH, loadConfig, routeForTier, type Route } from './config.js';
+import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
 import { spawnInherited } from './exec.js';
 import { readGitContext } from './git.js';
@@ -155,10 +158,62 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     ...stripPinnedFlags(argv),
   ];
 
-  return spawnInherited(realClaude, launchArgs, {
-    cwd,
-    env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: pick.effort },
-  });
+  return runAttempt(store, event.attempt, (onSpawn) =>
+    spawnInherited(realClaude, launchArgs, {
+      cwd,
+      env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: pick.effort },
+      onSpawn,
+    }),
+  );
+}
+
+/** Exit code for a process ended by SIGHUP, as a shell would report it. */
+const SIGHUP_EXIT = 129;
+
+/**
+ * Runs the Harness, then the end menu. Closing the tab (SIGHUP) at any point still records
+ * that the Attempt ended, with no reason. An Attempt already ended from the shell
+ * (`cph done`, `cph abandon`) skips the menu.
+ */
+async function runAttempt(
+  store: EventStore,
+  attempt: string,
+  launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
+): Promise<number> {
+  let harness: ChildProcess | null = null;
+
+  const hangUp = (): never => {
+    recordEnd(store, attempt, 'sighup', NO_ANSWERS);
+    if (harness !== null && harness.exitCode === null && harness.signalCode === null) {
+      harness.kill('SIGHUP');
+    }
+    process.exit(SIGHUP_EXIT);
+  };
+  // The Harness owns Ctrl-C while it runs; the wrapper must survive it to show the menu.
+  const ignoreInterrupt = (): void => {};
+
+  process.on('SIGHUP', hangUp);
+  process.on('SIGINT', ignoreInterrupt);
+  try {
+    const code = await launch((child) => {
+      harness = child;
+    });
+    process.off('SIGINT', ignoreInterrupt);
+
+    if (findEnd(store.readEvents(), attempt) !== null) {
+      return code;
+    }
+
+    const answers = await askEndMenu();
+    if (answers === HANGUP) {
+      return hangUp();
+    }
+    recordEnd(store, attempt, 'menu', answers);
+    return code;
+  } finally {
+    process.off('SIGHUP', hangUp);
+    process.off('SIGINT', ignoreInterrupt);
+  }
 }
 
 /** Orca passes the composer's text as `--prefill <text>` (or `--prefill=<text>`). */

@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -48,9 +49,12 @@ export interface TestEnv {
   mainSha: string;
   env(): NodeJS.ProcessEnv;
   runWrapper(options?: RunOptions): Promise<ProcessResult>;
+  startWrapper(options?: RunOptions): PtySession;
   runCli(args: string[], options?: RunOptions): Promise<ProcessResult>;
   logs(name: string): StubCall[];
   events(): Array<Record<string, unknown>>;
+  /** Appends a raw line to the event log, as an earlier `cph` run would have. */
+  appendEvent(event: Record<string, unknown>): void;
   readBlob(hash: string): string;
   setWorktree(patch: Record<string, unknown>): void;
   setIssue(patch: Record<string, unknown>): void;
@@ -63,7 +67,23 @@ export interface RunOptions {
   cwd?: string;
   tty?: boolean;
   wrapperInstalledAsClaude?: boolean;
+  /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to done, then skips. */
+  endMenuKeys?: string[];
 }
+
+/** A wrapper running in a pseudo-terminal that the test drives key by key. */
+export interface PtySession {
+  pid: number;
+  output(): string;
+  /** Resolves once the output written since the last `waitFor` matches. */
+  waitFor(pattern: RegExp): Promise<void>;
+  type(keys: string): void;
+  signal(name: NodeJS.Signals): void;
+  exited: Promise<ProcessResult>;
+}
+
+/** The questions the end menu asks, in order. */
+export const END_MENU_PROMPTS = [/\[d\]one/, /Route again\?/, /Blame\?/];
 
 export function createTestEnv(): TestEnv {
   if (!existsSync(WRAPPER_PATH) || !existsSync(CLI_PATH)) {
@@ -189,9 +209,24 @@ export function createTestEnv(): TestEnv {
       symlinkSync(WRAPPER_PATH, join(bin, 'claude'));
     }
 
-    return (options.tty ?? true)
-      ? runInPty(WRAPPER_PATH, args, cwd, env)
-      : runWithPipes(WRAPPER_PATH, args, cwd, env);
+    if (options.tty === false) {
+      return runWithPipes(WRAPPER_PATH, args, cwd, env);
+    }
+
+    // Routed launches end at the end menu; answer it so the run can finish.
+    const session = startPty(WRAPPER_PATH, args, cwd, env);
+    const keys = options.endMenuKeys ?? ['d', 'x', 'x'];
+    void (async () => {
+      for (const [index, key] of keys.entries()) {
+        await session.waitFor(END_MENU_PROMPTS[index] ?? /$^/);
+        session.type(key);
+      }
+    })().catch(() => {});
+    return session.exited;
+  }
+
+  function startWrapper(options: RunOptions = {}): PtySession {
+    return startPty(WRAPPER_PATH, options.args ?? [], options.cwd ?? worktree, environment(options.env));
   }
 
   async function runCli(args: string[], options: RunOptions = {}): Promise<ProcessResult> {
@@ -212,6 +247,7 @@ export function createTestEnv(): TestEnv {
     mainSha,
     env: baseEnv,
     runWrapper,
+    startWrapper,
     runCli,
     logs(name: string): StubCall[] {
       const path = join(logs, `${name}.jsonl`);
@@ -232,6 +268,9 @@ export function createTestEnv(): TestEnv {
         .split('\n')
         .filter((line) => line.trim() !== '')
         .map((line) => JSON.parse(line) as Record<string, unknown>);
+    },
+    appendEvent(event: Record<string, unknown>): void {
+      appendFileSync(join(cphHome, 'events.jsonl'), `${JSON.stringify(event)}\n`);
     },
     readBlob(hash: string): string {
       return zstdDecompressSync(readFileSync(join(cphHome, 'blobs', `${hash}.zst`))).toString('utf8');
@@ -262,12 +301,12 @@ function writeExecutable(directory: string, name: string): void {
   chmodSync(path, 0o755);
 }
 
-async function runInPty(
+function startPty(
   script: string,
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
-): Promise<ProcessResult> {
+): PtySession {
   const child = pty.spawn(process.execPath, [script, ...args], {
     name: 'xterm-color',
     cols: 120,
@@ -277,11 +316,29 @@ async function runInPty(
   });
 
   let output = '';
+  let cursor = 0;
+  const waiters: Array<{ pattern: RegExp; resolve: () => void }> = [];
+
+  const check = (): void => {
+    const waiter = waiters[0];
+    if (waiter === undefined) {
+      return;
+    }
+    const match = waiter.pattern.exec(output.slice(cursor));
+    if (match) {
+      cursor += match.index + match[0].length;
+      waiters.shift();
+      waiter.resolve();
+      check();
+    }
+  };
+
   child.onData((data) => {
     output += data;
+    check();
   });
 
-  return new Promise((resolve, reject) => {
+  const exited = new Promise<ProcessResult>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`PTY run timed out; output so far:\n${output}`));
@@ -292,6 +349,32 @@ async function runInPty(
       resolve({ code: exitCode, signal: signal ?? null, output });
     });
   });
+
+  return {
+    pid: child.pid,
+    output: () => output,
+    waitFor(pattern: RegExp): Promise<void> {
+      return new Promise((resolve, reject) => {
+        waiters.push({ pattern, resolve });
+        check();
+        void exited.then(
+          () => {
+            if (waiters.some((waiter) => waiter.resolve === resolve)) {
+              reject(new Error(`exited before ${String(pattern)}; output:\n${output}`));
+            }
+          },
+          reject,
+        );
+      });
+    },
+    type(keys: string): void {
+      child.write(keys);
+    },
+    signal(name: NodeJS.Signals): void {
+      process.kill(child.pid, name);
+    },
+    exited,
+  };
 }
 
 async function runWithPipes(
@@ -358,6 +441,24 @@ if (name === 'claude') {
   if (args.includes('--version')) {
     process.stdout.write(read('version.txt'));
     process.exit(0);
+  }
+  if (process.env.STUB_CLAUDE_UNTIL_FILE) {
+    // Stay running until the test creates the file, like a Harness the human later quits.
+    process.stdout.write('claude stub running\\n');
+    setInterval(() => {
+      if (fs.existsSync(process.env.STUB_CLAUDE_UNTIL_FILE)) process.exit(0);
+    }, 25);
+    return;
+  }
+  if (process.env.STUB_CLAUDE_HANG) {
+    // Stay running like an interactive Harness until a signal ends it.
+    process.stdout.write('claude stub running\\n');
+    setInterval(() => {}, 1000);
+    process.on('SIGHUP', () => {
+      fs.appendFileSync(path.join(logDir, 'claude-signals.jsonl'), JSON.stringify({ signal: 'SIGHUP' }) + '\\n');
+      process.exit(129);
+    });
+    return;
   }
   process.exit(Number(process.env.STUB_CLAUDE_EXIT || 0));
 } else if (name === 'gh') {
