@@ -52,6 +52,10 @@ _Avoid_: Retry, upgrade, fallback
 A change of model or settings partway through an Attempt, which breaks the rule that one Attempt runs one Route.
 _Avoid_: Model switch
 
+**Headroom**:
+The Claude subscription quota left before the next reset. Quota left over at a reset is wasted, so a Claude Attempt costs little when Headroom is high and a lot when it is low.
+_Avoid_: Budget, allowance
+
 **Router**:
 The part that picks the Route for a Ticket's first Attempt.
 _Avoid_: Classifier, dispatcher
