@@ -40,6 +40,28 @@ _Avoid_: Model (when the Harness matters too), config
 A named Route with a fixed place in the escalation order.
 _Avoid_: Level, rank
 
+**Ladder**:
+The ordered set of Tiers an Attempt can escalate through. Cheap Routes whose strength is unproven sit lowest, so they get a fair chance; the order is not a claim about strength.
+_Avoid_: Active set, chain
+
 **Router**:
 The part that picks the Route for a Ticket's first Attempt.
 _Avoid_: Classifier, dispatcher
+
+### Outcomes
+
+**Grade**:
+The verdict on one Attempt, judged by how much of the human it took: clean, assisted, or failed. Computed from recorded signals, never stored as fact.
+_Avoid_: Success, score, result
+
+**Follow-up turn**:
+A message the human sends to an Attempt after the first one that asks for real work, not just a routine command.
+_Avoid_: Retry, correction
+
+**Hand commit**:
+A commit on an Attempt's branch that the Harness did not make.
+_Avoid_: Manual fix, human commit
+
+**Blame**:
+The human's optional judgement of why they had to step into an Attempt: the Route, the spec, or the environment.
+_Avoid_: Fault, cause
