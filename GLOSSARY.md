@@ -60,6 +60,14 @@ _Avoid_: Budget, allowance
 The part that picks the Route for a Ticket's first Attempt.
 _Avoid_: Classifier, dispatcher
 
+**Override**:
+The human choosing a first Attempt's Route instead of the Router. The Router's own pick is still recorded next to what ran.
+_Avoid_: Manual route, force
+
+**Off-Ladder Route**:
+A Route that is not one of the Ladder's Tiers, run only by Override. Its Attempts are kept apart from Tier results.
+_Avoid_: Custom route, experimental tier
+
 ### Outcomes
 
 **Grade**:
