@@ -134,6 +134,7 @@ th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
     <div class="right">
       <section class="panel">
         <h2>What the log says happened</h2>
+        <p class="legend" style="margin-bottom:10px">Nothing here runs by itself. Rows only change when you press a step on the left.</p>
         <div id="tickets"></div>
         <p class="legend" style="margin-top:10px">Grade is computed by the provisional v1 rule (failed if escalated or abandoned; assisted if any hand commit or more than 2 follow-up turns; otherwise clean). <span class="inferred">Italic</span> Blame was inferred by the grader because mine was empty. DeepSeek dollars use an illustrative price table, applied at report time.</p>
       </section>
@@ -158,9 +159,9 @@ const EventLog = (() => {
 
   function gradeV1(a) {
     if (a.endReason === 'escalated' || a.endReason === 'abandoned') return 'failed';
-    if (!a.ended) return 'in progress';
+    if (!a.ended) return 'not ended yet';
     if (!a.endReason) return 'needs end reason';
-    if (!a.observed) return 'awaiting collection';
+    if (!a.observed) return 'needs collector run';
     const o = a.observed;
     if (o.commits.hand.length > 0 || o.followUpTurns > 2) return 'assisted';
     return 'clean';
@@ -505,7 +506,7 @@ function render() {
         <td>${st.tier ?? '<i>off-ladder</i>'}<br><span class="legend">${routeStr(st.route)} · v${st.ladderVersion}</span></td>
         <td>${st.router.pick.tier}<br><span class="legend">${st.router.size ?? '–'}/${st.router.verifiable == null ? '–' : st.router.verifiable ? 'yes' : 'no'} · ${st.router.source}</span></td>
         <td>${st.tags.map(x => `<span class="tag">${x}</span>`).join(' ') || '–'}${a.drift ? ' <span class="tag" style="color:var(--bad)">drift</span>' : ''}</td>
-        <td>${a.ended ? (a.endReason ?? '<i>ended without menu</i>') : '<i>running</i>'}${a.ended ? `<br><span class="legend">via ${a.ended.via}${a.annotations.endReason ? ' + mark' : ''}</span>` : ''}${a.merged ? '<br><span class="tag" style="color:var(--ok)">merged</span>' : ''}</td>
+        <td>${a.ended ? (a.endReason ?? '<i>ended without menu</i>') : '<i>Attempt still open</i><br><span class="legend">waiting for your next step</span>'}${a.ended ? `<br><span class="legend">via ${a.ended.via}${a.annotations.endReason ? ' + mark' : ''}</span>` : ''}${a.merged ? '<br><span class="tag" style="color:var(--ok)">merged</span>' : ''}</td>
         <td>${o ? o.followUpTurns : '–'}</td>
         <td>${o ? o.commits.hand.length : '–'}</td>
         <td class="grade ${gClass}">${a.grade}</td>
@@ -518,7 +519,7 @@ function render() {
     const tc = t.cost, wc = t.winnerCost;
     return `<div class="ticket">
       <h3>${esc(t.key)} ${t.shipped ? '<span class="tag" style="color:var(--ok)">shipped</span>' : t.winner ? '<span class="tag">done, PR open</span>' : ''}</h3>
-      <div class="tsum"><span>Attempts <b>${t.attemptIds.length}</b></span><span>Ticket cost: <b>${money(tc.dshUSD)}</b> DeepSeek · <b>${tc.quota7dPct}%</b> of 7-day quota · notional <b>${money(tc.notionalUSD)}</b></span>${wc ? `<span>Winning Attempt alone: ${money(wc.dshUSD)} · ${wc.quota7dPct}% · ${money(wc.notionalUSD)}</span>` : ''}</div>
+      <div class="tsum"><span>Attempts <b>${t.attemptIds.length}</b></span>${t.attemptIds.some(id => !p.attempts[id].observed) ? '<span>Cost so far counts only Attempts the collector has read.</span>' : ''}<span>Ticket cost: <b>${money(tc.dshUSD)}</b> DeepSeek · <b>${tc.quota7dPct}%</b> of 7-day quota · notional <b>${money(tc.notionalUSD)}</b></span>${wc ? `<span>Winning Attempt alone: ${money(wc.dshUSD)} · ${wc.quota7dPct}% · ${money(wc.notionalUSD)}</span>` : ''}</div>
       <div class="scroll"><table>
         <thead><tr><th>Attempt</th><th>Tier ran</th><th>Router pick</th><th>Tags</th><th>End</th><th>Follow-ups</th><th>Hand commits</th><th>Grade (computed)</th><th>Route again?</th><th>Blame</th><th>Grader verdict</th><th>Cost parts</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
