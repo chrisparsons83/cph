@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 import { runCollect } from './collector.js';
-import { DEFAULT_CONFIG_PATH, loadConfig } from './config.js';
+import { configFromEnv } from './config.js';
 import { runAbandon, runDone, runMark, type CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
 import { runStart } from './start.js';
 import { resolveCphHome, storePaths } from './store.js';
+import { runUi } from './ui.js';
 
 const HELP = `cph — a model router for an AI coding workflow
 
 Usage:
+  cph ui [--port N] [--no-open]
+                        serve the page on localhost (default port 4747) and open it
   cph start <issue> [--kind implement|diagnose] [--size s|m|l]
             [--verifiable yes|no] [--tier name]
             [--route harness:model:effort] [--note text]
@@ -53,8 +56,7 @@ runMain(() => {
       return 0;
 
     case 'config': {
-      const path = process.env['CPH_CONFIG'] || DEFAULT_CONFIG_PATH;
-      const config = loadConfig(path);
+      const config = configFromEnv(process.env);
       process.stdout.write(`${JSON.stringify(config, null, rest.includes('--json') ? 0 : 2)}\n`);
       return 0;
     }
@@ -64,6 +66,9 @@ runMain(() => {
       process.stdout.write(`${JSON.stringify(paths, null, rest.includes('--json') ? 0 : 2)}\n`);
       return 0;
     }
+
+    case 'ui':
+      return runUi(rest, context);
 
     case 'start':
       return runStart(rest, context);

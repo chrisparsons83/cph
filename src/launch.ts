@@ -1,13 +1,7 @@
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
-import { readIssue } from './orca.js';
-import {
-  loadConfig,
-  tierByName,
-  type Config,
-  type RouteChoice,
-  type Tier,
-} from './config.js';
+import { orcaCommand, readIssue } from './orca.js';
+import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
   writePendingLaunch,
   pendingLaunchKey,
@@ -53,7 +47,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     throw new CphError('give either --tier or --route, not both');
   }
 
-  const config = loadConfig(options.env['CPH_CONFIG']);
+  const config = configFromEnv(options.env);
   const store = new EventStore({ env: options.env });
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
@@ -155,10 +149,3 @@ function mergeScore(labels: readonly string[], request: LaunchRequest): TicketSc
   return { size, verifiable, source };
 }
 
-function routeChoice(tier: Tier): RouteChoice {
-  return { harness: tier.harness, model: tier.model, effort: tier.effort };
-}
-
-function orcaCommand(env: NodeJS.ProcessEnv): string {
-  return env['ORCA_CLI_COMMAND']?.trim() || 'orca-ide';
-}

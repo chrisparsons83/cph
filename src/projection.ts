@@ -1,5 +1,6 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
+import { BUILD_KINDS, type BuildKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 
 export type Grade = 'clean' | 'assisted' | 'failed';
@@ -15,6 +16,13 @@ export const MAX_CLEAN_FOLLOW_UPS = 2;
 export interface ProjectedAttempt {
   id: string;
   ticket: string;
+  /** `owner/repo` and issue number of the Ticket, when the start event names them. */
+  repo: string | null;
+  issue: number | null;
+  /** Implement or diagnose, as the launch planner started it. */
+  kind: BuildKind | null;
+  /** The worktree path the Attempt runs in. */
+  worktree: string | null;
   started: StoredEvent;
   /** The Tier that ran, or null for an Off-Ladder Route. */
   tier: string | null;
@@ -77,9 +85,15 @@ export function project(events: readonly StoredEvent[]): Projection {
       const key = ticketKey(event['ticket']);
       const tags = Array.isArray(event['tags']) ? (event['tags'] as unknown[]) : [];
       const tier = typeof event['tier'] === 'string' ? event['tier'] : null;
+      const ticketFields = (event['ticket'] ?? {}) as { repo?: unknown; issue?: unknown };
+      const kind = event['kind'];
       attempts.set(id, {
         id,
         ticket: key,
+        repo: typeof ticketFields.repo === 'string' ? ticketFields.repo : null,
+        issue: typeof ticketFields.issue === 'number' ? ticketFields.issue : null,
+        kind: (BUILD_KINDS as readonly unknown[]).includes(kind) ? (kind as BuildKind) : null,
+        worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
         started: event,
         tier,
         route: event['route'] as Route,

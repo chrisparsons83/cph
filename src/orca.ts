@@ -1,5 +1,6 @@
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
+import { parseJsonOutput, record, stringOrNull } from './json.js';
 
 export interface WorktreeInfo {
   id: string | null;
@@ -30,20 +31,13 @@ export function readWorktree(
     return null;
   }
 
-  const cli = env['ORCA_CLI_COMMAND']?.trim() || 'orca-ide';
+  const cli = orcaCommand(env);
   const result = runCommand(cli, ['worktree', 'show', '--worktree', `id:${worktreeId}`, '--json'], {
     cwd,
     env,
   });
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(result.stdout);
-  } catch {
-    throw new CphError(`${cli} worktree show did not return JSON`);
-  }
-
-  const root = record(parsed);
+  const root = record(parseJsonOutput(result.stdout, `${cli} worktree show`));
   const resultRecord = record(root['result']);
   const worktree = record(resultRecord['worktree'] ?? root['worktree'] ?? root);
 
@@ -55,6 +49,49 @@ export function readWorktree(
     projectId: stringOrNull(worktree['projectId']),
     linkedIssue: issueNumber(worktree['linkedIssue']),
   };
+}
+
+/** An Orca repo whose remote is on GitHub: a project the page can show. */
+export interface Project {
+  /** Orca's repo id. */
+  id: string;
+  name: string;
+  /** `owner/repo` on GitHub. */
+  repo: string;
+}
+
+/** `orca-ide repo list`, keeping only repos with a GitHub remote. */
+export function listProjects(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): Project[] {
+  const cli = orcaCommand(env);
+  const result = runCommand(cli, ['repo', 'list', '--json'], { cwd, env });
+  const repos = record(record(parseJsonOutput(result.stdout, `${cli} repo list`))['result'])['repos'];
+  if (!Array.isArray(repos)) {
+    return [];
+  }
+
+  const projects: Project[] = [];
+  for (const entry of repos) {
+    const repo = record(entry);
+    const id = stringOrNull(repo['id']);
+    const slug = githubSlug(record(repo['gitRemoteIdentity']));
+    if (id === null || slug === null) {
+      continue;
+    }
+    projects.push({ id, name: stringOrNull(repo['displayName']) ?? slug, repo: slug });
+  }
+  return projects;
+}
+
+/** `owner/repo` from Orca's remote identity, or null when the remote isn't GitHub. */
+function githubSlug(identity: Record<string, unknown>): string | null {
+  const key = stringOrNull(identity['canonicalKey']);
+  const fromKey = key?.match(/^github\.com\/([^/\s]+\/[^/\s]+)$/)?.[1];
+  if (fromKey !== undefined) {
+    return fromKey;
+  }
+  const url = stringOrNull(identity['remoteUrl']);
+  const fromUrl = url?.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1];
+  return fromUrl ?? null;
 }
 
 /** `github:owner/repo` from Orca, falling back to `gh repo view` from the worktree. */
@@ -93,28 +130,31 @@ export function readIssue(
     { cwd, env },
   );
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(result.stdout);
-  } catch {
-    throw new CphError(`gh issue view ${number} did not return JSON`);
-  }
-
-  const issue = record(parsed);
+  const issue = record(parseJsonOutput(result.stdout, `gh issue view ${number}`));
   const title = typeof issue['title'] === 'string' ? issue['title'] : '';
   const body = typeof issue['body'] === 'string' ? issue['body'] : '';
   const updatedAt = typeof issue['updatedAt'] === 'string' ? issue['updatedAt'] : '';
-  const labels = Array.isArray(issue['labels'])
-    ? issue['labels'].map((label) =>
-        typeof label === 'string' ? label : String(record(label)['name'] ?? ''),
-      )
-    : [];
-
-  return { title, body, updatedAt, labels: labels.filter((label) => label !== '') };
+  return { title, body, updatedAt, labels: labelNames(issue['labels']) };
 }
 
-function isRepoSlug(value: string): boolean {
-  return /^[^/\s]+\/[^/\s]+$/.test(value);
+/** Label names from `gh --json labels`, which gives objects with a `name`. */
+export function labelNames(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((label) => (typeof label === 'string' ? label : String(record(label)['name'] ?? '')))
+    .filter((label) => label !== '');
+}
+
+/** The Orca CLI, which Orca names in `ORCA_CLI_COMMAND` inside its terminals. */
+export function orcaCommand(env: NodeJS.ProcessEnv): string {
+  return env['ORCA_CLI_COMMAND']?.trim() || 'orca-ide';
+}
+
+/** A GitHub `owner/repo`. */
+export function isRepoSlug(value: string): boolean {
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 }
 
 function issueNumber(value: unknown): number | null {
@@ -125,14 +165,4 @@ function issueNumber(value: unknown): number | null {
     return Number(value);
   }
   return null;
-}
-
-function stringOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value !== '' ? value : null;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
