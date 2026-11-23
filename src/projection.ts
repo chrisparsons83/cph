@@ -1,0 +1,154 @@
+import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
+import type { Route } from './config.js';
+import type { StoredEvent } from './store.js';
+
+/**
+ * Pure: turns the append-only event list into Attempts, Tickets and grader runs. Every
+ * derived value is worked out here and never stored, so changing a rule re-judges old Attempts.
+ */
+
+export interface ProjectedAttempt {
+  id: string;
+  ticket: string;
+  started: StoredEvent;
+  /** The Tier that ran, or null for an Off-Ladder Route. */
+  tier: string | null;
+  route: Route;
+  /** Run by Override on a Route that is not one of the Ladder's Tiers. */
+  offLadder: boolean;
+  override: boolean;
+  /** Started by Escalation from a lower Tier. */
+  viaEscalation: boolean;
+  ended: StoredEvent | null;
+  /** Not ended yet. */
+  open: boolean;
+  /** Ended by closing the tab, so the end menu never ran. */
+  closedTab: boolean;
+  /** Ended with no end reason, even after annotations: it needs `cph mark`. */
+  unmarked: boolean;
+  /** The newest `attempt.observed` snapshot, by its own timestamp. */
+  observed: StoredEvent | null;
+  annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
+  verdicts: StoredEvent[];
+  endReason: EndReason | null;
+  routeAgain: boolean | null;
+  blame: Blame | null;
+  note: string | null;
+}
+
+export interface ProjectedTicket {
+  key: string;
+  attemptIds: string[];
+}
+
+export interface Projection {
+  /** In the order the Attempts started. */
+  attempts: ProjectedAttempt[];
+  tickets: ProjectedTicket[];
+  graderRuns: StoredEvent[];
+}
+
+const ANNOTATED_FIELDS = ['endReason', 'routeAgain', 'blame', 'note'] as const;
+
+export function project(events: readonly StoredEvent[]): Projection {
+  const attempts = new Map<string, ProjectedAttempt>();
+  const tickets = new Map<string, ProjectedTicket>();
+  const graderRuns = new Map<string, StoredEvent>();
+
+  for (const event of events) {
+    if (event.type === 'grader.run') {
+      graderRuns.set(String(event['run']), event);
+      continue;
+    }
+    if (event.type === 'attempt.started') {
+      const id = String(event['attempt']);
+      const key = ticketKey(event['ticket']);
+      const tags = Array.isArray(event['tags']) ? (event['tags'] as unknown[]) : [];
+      const tier = typeof event['tier'] === 'string' ? event['tier'] : null;
+      attempts.set(id, {
+        id,
+        ticket: key,
+        started: event,
+        tier,
+        route: event['route'] as Route,
+        offLadder: tier === null || tags.includes('off-ladder'),
+        override: tags.includes('override'),
+        viaEscalation: event['escalation'] != null,
+        ended: null,
+        open: true,
+        closedTab: false,
+        unmarked: false,
+        observed: null,
+        annotations: {},
+        verdicts: [],
+        endReason: null,
+        routeAgain: null,
+        blame: null,
+        note: null,
+      });
+      let ticket = tickets.get(key);
+      if (ticket === undefined) {
+        ticket = { key, attemptIds: [] };
+        tickets.set(key, ticket);
+      }
+      ticket.attemptIds.push(id);
+      continue;
+    }
+
+    // Events for an Attempt the log never started are ignored rather than fatal.
+    const attempt = attempts.get(String(event['attempt']));
+    if (attempt === undefined) {
+      continue;
+    }
+    switch (event.type) {
+      case 'attempt.ended':
+        attempt.ended ??= event;
+        break;
+      case 'attempt.observed':
+        if (attempt.observed === null || event.ts >= attempt.observed.ts) {
+          attempt.observed = event;
+        }
+        break;
+      case 'attempt.annotated':
+        for (const field of ANNOTATED_FIELDS) {
+          if (field in event) {
+            (attempt.annotations as Record<string, unknown>)[field] = event[field];
+          }
+        }
+        break;
+      case 'grader.verdict':
+        attempt.verdicts.push(event);
+        break;
+    }
+  }
+
+  for (const attempt of attempts.values()) {
+    const { annotations } = attempt;
+    const end: Record<string, unknown> = attempt.ended ?? {};
+    attempt.endReason = annotations.endReason ?? (end['reason'] as EndReason | null | undefined) ?? null;
+    attempt.routeAgain =
+      annotations.routeAgain ?? (end['routeAgain'] as boolean | null | undefined) ?? null;
+    attempt.blame = annotations.blame ?? (end['blame'] as Blame | null | undefined) ?? null;
+    attempt.note = annotations.note ?? null;
+    attempt.open = attempt.ended === null;
+    attempt.closedTab = attempt.ended?.['via'] === 'sighup';
+    attempt.unmarked = !attempt.open && attempt.endReason === null;
+  }
+
+  return {
+    attempts: [...attempts.values()],
+    tickets: [...tickets.values()],
+    graderRuns: [...graderRuns.values()],
+  };
+}
+
+function ticketKey(ticket: unknown): string {
+  if (typeof ticket === 'object' && ticket !== null) {
+    const { key, repo, issue } = ticket as { key?: unknown; repo?: unknown; issue?: unknown };
+    if (typeof key === 'string') {
+      return key;
+    }
+    return `${String(repo)}#${String(issue)}`;
+  }
+  return 'unknown';
+}
