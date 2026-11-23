@@ -22,6 +22,12 @@ const HARNESS_RULES: Record<
   },
 };
 
+/** The effort levels each Harness accepts, for choosing an Off-Ladder Route. */
+export const HARNESS_EFFORTS: Record<Harness, readonly Effort[]> = {
+  'claude-code': HARNESS_RULES['claude-code'].efforts,
+  'dsh-tui': HARNESS_RULES['dsh-tui'].efforts,
+};
+
 const MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'fable', 'best', 'opusplan', 'default']);
 
 /** Short names accepted for `--route`, alongside the Harness IDs the config uses. */
@@ -192,7 +198,8 @@ function validateRules(
   return result;
 }
 
-function validateRouteChoice(value: unknown, where: string): RouteChoice {
+/** Checks a Route given as an object, such as an Off-Ladder Route chosen on the page. */
+export function validateRouteChoice(value: unknown, where: string): RouteChoice {
   const route = asObject(value, where);
   const harness = route['harness'];
   if (typeof harness !== 'string' || !HARNESSES.includes(harness as Harness)) {

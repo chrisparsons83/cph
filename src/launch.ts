@@ -1,6 +1,6 @@
 import { CphError } from './errors.js';
-import { runCommand } from './exec.js';
-import { orcaCommand, readIssue } from './orca.js';
+import { runCommand, tryRunCommand } from './exec.js';
+import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
   writePendingLaunch,
@@ -9,7 +9,7 @@ import {
   type BuildKind,
   type PendingLaunch,
 } from './pending.js';
-import { pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
+import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
 import { EventStore } from './store.js';
 
 export interface LaunchRequest {
@@ -31,6 +31,28 @@ export interface LaunchRequest {
 export interface LaunchOptions {
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /**
+   * The project's Orca repo, for a launch made outside the project's own checkout (the page).
+   * Orca is then told which repo to create the worktree in, and to show it.
+   */
+  orcaRepoId?: string;
+  /** Write a Size or Verifiable value given for a missing label back to the issue as a label. */
+  writeBackLabels?: boolean;
+}
+
+/** What the Router makes of an issue, and what a launch would run, without launching. */
+export interface LaunchPreview {
+  issue: IssueSpec;
+  score: TicketScore;
+  pick: Tier;
+  chosen: ChosenRoute;
+}
+
+interface ChosenRoute {
+  route: RouteChoice;
+  tier: string | null;
+  tags: string[];
+  override: boolean;
 }
 
 export interface LaunchResult {
@@ -43,16 +65,13 @@ export interface LaunchResult {
  * only routes a launch when that record is waiting for it.
  */
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
-  if (request.tier != null && request.route != null) {
-    throw new CphError('give either --tier or --route, not both');
-  }
-
   const config = configFromEnv(options.env);
   const store = new EventStore({ env: options.env });
-  const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
-  const score = mergeScore(issue.labels, request);
-  const pick = pickTier(config, score);
-  const chosen = chooseRoute(config, request, pick, score);
+  const { issue, score, pick, chosen } = previewLaunch(request, options, config);
+
+  if (options.writeBackLabels === true) {
+    writeBackScore(request, issue.labels, options);
+  }
 
   const key = pendingLaunchKey(request.repo, request.issue);
   const prompt = promptFor(request.kind, request.issue);
@@ -83,12 +102,14 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     prompt,
   });
 
+  const where = options.orcaRepoId === undefined ? [] : ['--repo', `id:${options.orcaRepoId}`, '--activate'];
   try {
     runCommand(
       orcaCommand(options.env),
       [
         'worktree',
         'create',
+        ...where,
         '--issue',
         String(request.issue),
         '--agent',
@@ -107,6 +128,53 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   return { launch };
 }
 
+/** Reads the issue and works out the Router's pick and the Route a launch would run. */
+export function previewLaunch(
+  request: LaunchRequest,
+  options: LaunchOptions,
+  config: Config,
+): LaunchPreview {
+  if (request.tier != null && request.route != null) {
+    throw new CphError('give either --tier or --route, not both');
+  }
+  const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
+  const score = mergeScore(issue.labels, request);
+  const pick = pickTier(config, score);
+  return { issue, score, pick, chosen: chooseRoute(config, request, pick, score) };
+}
+
+/** Which of Size and Verifiable the issue has no label for. */
+export function missingScore(labels: readonly string[]): { size: boolean; verifiable: boolean } {
+  const fromLabels = scoreFromLabels(labels);
+  return { size: fromLabels.size === null, verifiable: fromLabels.verifiable === null };
+}
+
+/** Adds `size:*` and `verifiable:*` labels for values given where the issue had none. */
+function writeBackScore(request: LaunchRequest, labels: readonly string[], options: LaunchOptions): void {
+  const missing = missingScore(labels);
+  const add: string[] = [];
+  if (missing.size && request.size != null) {
+    add.push(`size:${request.size.toLowerCase()}`);
+  }
+  if (missing.verifiable && request.verifiable != null) {
+    add.push(`verifiable:${request.verifiable ? 'yes' : 'no'}`);
+  }
+  if (add.length === 0) {
+    return;
+  }
+  // `--add-label` fails on a label the repo doesn't have yet, so make sure each exists. gh
+  // refuses to create one that already exists, which is fine.
+  const ghOptions = { cwd: options.cwd, env: options.env, timeoutMs: 60_000 };
+  for (const label of add) {
+    tryRunCommand('gh', ['label', 'create', label, '--repo', request.repo], ghOptions);
+  }
+  runCommand(
+    'gh',
+    ['issue', 'edit', String(request.issue), '--repo', request.repo, '--add-label', add.join(',')],
+    ghOptions,
+  );
+}
+
 /** The skill command the session starts on, which is also the prompt Orca passes to the wrapper. */
 export function promptFor(kind: BuildKind, issue: number): string {
   return kind === 'implement' ? `/implement ${issue}` : `/diagnosing-bugs ${issue}`;
@@ -122,8 +190,8 @@ function chooseRoute(
   request: LaunchRequest,
   pick: Tier,
   score: TicketScore,
-): { route: RouteChoice; tier: string | null; tags: string[]; override: boolean } {
-  const unscored = score.size === null || score.verifiable === null;
+): ChosenRoute {
+  const unscored = isUnscored(score);
   const tags = (base: string[]): string[] => (unscored ? [...base, 'unscored'] : base);
 
   if (request.route != null) {

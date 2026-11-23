@@ -18,11 +18,21 @@ hidden) to see its open issues, read through your `gh` login, in three groups:
 - **Wayfinder maps** (`wayfinder:map`).
 
 `ready-for-human` and `wontfix` issues are left off. Attempts still in flight are listed at the
-top. The page is read-only for now: start sessions with `cph start`.
+top.
 
-The page reads everything through a small JSON API on the same server: `GET /api/projects`,
-`GET /api/issues?repo=owner/repo` and `GET /api/in-flight`. Requests whose `Host` isn't
-localhost are refused.
+Each ready issue has **Implement** and **Diagnose** buttons (Diagnose first on a `bug`). Either
+opens a launch view showing the Router's pick, with a Tier dropdown for an Override and an
+Off-Ladder option that takes a harness, model and effort. A missing Size or Verifiable is asked
+for there; values entered are recorded with source `flag` and written back to the issue as
+`size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left blank launches unscored on the default Tier.
+Launching goes through the launch planner, which asks Orca to create the worktree in that
+project's repo (`--repo id:<orca repo> --activate`).
+
+The page talks to a small JSON API on the same server: `GET /api/projects`,
+`GET /api/issues?repo=owner/repo`, `GET /api/in-flight`,
+`GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]` and `POST /api/launch`. Requests
+whose `Host` isn't localhost are refused, and a POST must be `application/json` with no foreign
+`Origin`.
 
 Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
 Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
@@ -68,7 +78,7 @@ closed tabs (with their `cph mark` command), then a Tier table in Ladder order f
 days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
 prints the same report model.
 
-Still to come: the page's start, end and mark buttons and its Report view, Escalation, the dsh wrapper, commit, PR and
+Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation, the dsh wrapper, commit, PR and
 quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui` (such
 as S + Verifiable) works — Orca is asked for the dsh agent and never a model — but running it
 under cph waits for the dsh wrapper.

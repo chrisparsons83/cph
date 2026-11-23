@@ -78,6 +78,7 @@ export interface UiServer {
   url: string;
   output(): string;
   getJson(path: string): Promise<{ status: number; body: unknown }>;
+  postJson(path: string, body: unknown): Promise<{ status: number; body: unknown }>;
   stop(): Promise<void>;
 }
 
@@ -393,15 +394,16 @@ function startUiServer(args: string[], cwd: string, env: NodeJS.ProcessEnv): Sta
           url,
           output: () => output,
           async getJson(path: string) {
-            const response = await fetch(new URL(path, url));
-            const text = await response.text();
-            let body: unknown = text;
-            try {
-              body = JSON.parse(text);
-            } catch {
-              // Leave non-JSON bodies as text so a failing test shows them.
-            }
-            return { status: response.status, body };
+            return readJsonResponse(await fetch(new URL(path, url)));
+          },
+          async postJson(path: string, body: unknown) {
+            return readJsonResponse(
+              await fetch(new URL(path, url), {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+              }),
+            );
           },
           async stop() {
             child.kill();
@@ -419,6 +421,17 @@ function startUiServer(args: string[], cwd: string, env: NodeJS.ProcessEnv): Sta
   });
 
   return { ready, kill: () => child.kill() };
+}
+
+async function readJsonResponse(response: Response): Promise<{ status: number; body: unknown }> {
+  const text = await response.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Leave non-JSON bodies as text so a failing test shows them.
+  }
+  return { status: response.status, body };
 }
 
 function writeExecutable(directory: string, name: string): void {
@@ -590,6 +603,15 @@ if (name === 'claude') {
 } else if (name === 'gh') {
   if (args[0] === 'issue' && args[1] === 'view') {
     process.stdout.write(read('issue.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'label' && args[1] === 'create') {
+    // Like gh, refuse a label the repo already has; cph must not mind.
+    if (process.env.STUB_GH_LABELS_EXIST) fail("label with name '" + args[2] + "' already exists");
+    process.exit(0);
+  }
+  if (args[0] === 'issue' && args[1] === 'edit') {
+    if (process.env.STUB_GH_EDIT_FAIL) fail("could not add label: '" + args[args.indexOf('--add-label') + 1] + "' not found");
     process.exit(0);
   }
   if (args[0] === 'issue' && args[1] === 'list') {

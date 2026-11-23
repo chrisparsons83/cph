@@ -3,7 +3,8 @@ import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
 import { parseJsonOutput, record } from './json.js';
 import { labelNames } from './orca.js';
-import { pickTier, scoreFromLabels, type Size } from './router.js';
+import type { BuildKind } from './pending.js';
+import { isUnscored, pickTier, scoreFromLabels, type Size } from './router.js';
 
 /** The page's columns: what an open issue needs next. */
 export interface IssueGroups {
@@ -27,6 +28,8 @@ export interface IssueSummary {
 export interface ReadyTicket extends IssueSummary {
   /** From the `size:*` and `verifiable:*` labels; Unscored unless both are present. */
   score: { size: Size | null; verifiable: boolean | null; unscored: boolean };
+  /** The Build kinds the page offers, in button order: Diagnose leads on a `bug`. */
+  kinds: BuildKind[];
   /** The Router's Starting Tier for an Implement Attempt. */
   startingTier: { name: string; route: RouteChoice };
   blockers: {
@@ -46,6 +49,7 @@ const ISSUE_LIMIT = 500;
 const LABELS = {
   map: 'wayfinder:map',
   ready: 'ready-for-agent',
+  bug: 'bug',
   triage: ['needs-triage', 'needs-info'],
   /** Issues with these need nothing from the page, so they are left off it. */
   hidden: ['ready-for-human', 'wontfix'],
@@ -95,7 +99,10 @@ function readyTicket(summary: IssueSummary, issue: OpenIssue, config: Config): R
   const complete = issue.blockedBy.totalCount <= issue.blockedBy.nodes.length;
   return {
     ...summary,
-    score: { size: score.size, verifiable: score.verifiable, unscored: score.source === 'default' },
+    score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
+    kinds: issue.labels.some((label) => label.toLowerCase() === LABELS.bug)
+      ? ['diagnose', 'implement']
+      : ['implement', 'diagnose'],
     startingTier: { name: tier.name, route: routeChoice(tier) },
     blockers: { allClosed: complete && open.length === 0, open },
   };

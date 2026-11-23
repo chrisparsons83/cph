@@ -7,7 +7,34 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 
 const BUILT_INDEX = fileURLToPath(new URL('../../dist/web/index.html', import.meta.url));
 
+const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
+const FLASH = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' };
+const LADDER = [
+  { name: 'flash-high', route: FLASH },
+  { name: 'haiku-high', route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' } },
+  { name: 'sonnet-high', route: SONNET },
+  { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
+  { name: 'opus-high', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'high' } },
+];
+const EFFORTS = { 'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'], 'dsh-tui': ['off', 'low', 'high', 'max'] };
+
+function stubPick(size: string | null, verifiable: boolean | null, pick: { name: string; route: unknown }) {
+  return {
+    score: { size, verifiable, source: size === null && verifiable === null ? 'default' : 'flag', unscored: size === null || verifiable === null },
+    missing: { size: true, verifiable: true },
+    pick,
+    ladder: LADDER,
+    efforts: EFFORTS,
+  };
+}
+
+/** Bodies the page POSTed, in order. */
+const posted: Array<{ path: string; body: unknown }> = [];
+
 const STUB_API: Record<string, unknown> = {
+  '/api/pick?repo=acme%2Fwidgets&issue=6': stubPick(null, null, { name: 'sonnet-high', route: SONNET }),
+  '/api/pick?repo=acme%2Fwidgets&issue=6&size=s': stubPick('S', null, { name: 'sonnet-high', route: SONNET }),
+  '/api/pick?repo=acme%2Fwidgets&issue=6&size=s&verifiable=yes': stubPick('S', true, { name: 'flash-high', route: FLASH }),
   '/api/projects': {
     projects: [
       { id: 'r1', name: 'widgets', repo: 'acme/widgets' },
@@ -39,8 +66,19 @@ const STUB_API: Record<string, unknown> = {
         url: 'https://github.com/acme/widgets/issues/4',
         labels: ['ready-for-agent'],
         score: { size: 'S', verifiable: true, unscored: false },
+        kinds: ['implement', 'diagnose'],
         startingTier: { name: 'flash-high', route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' } },
         blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
+      },
+      {
+        number: 6,
+        title: 'Knob falls off',
+        url: 'https://github.com/acme/widgets/issues/6',
+        labels: ['ready-for-agent', 'bug'],
+        score: { size: null, verifiable: null, unscored: true },
+        kinds: ['diagnose', 'implement'],
+        startingTier: { name: 'sonnet-high', route: SONNET },
+        blockers: { allClosed: true, open: [] },
       },
     ],
     maps: [{ number: 5, title: 'Widget roadmap', url: 'https://github.com/acme/widgets/issues/5', labels: ['wayfinder:map'] }],
@@ -49,8 +87,14 @@ const STUB_API: Record<string, unknown> = {
 
 before(() => {
   GlobalRegistrator.register({ url: 'http://127.0.0.1:4747/' });
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname + input.search : input.url;
+    if (init?.method === 'POST') {
+      const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posted.push({ path, body: sent });
+      const reply = { key: `acme/widgets#${String(sent['issue'])}`, kind: sent['kind'], tier: 'flash-high', route: FLASH, tags: [], prompt: `/diagnosing-bugs ${String(sent['issue'])}` };
+      return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     const body = STUB_API[path];
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
@@ -103,4 +147,109 @@ test('the page renders the project picker, grouped issues and in-flight list fro
   assert.equal(document.querySelector<HTMLSelectElement>('select[aria-label="Project"]')?.value, 'acme/widgets');
 
   await act(async () => root.unmount());
+});
+
+async function renderProject() {
+  const { QueryClient } = await import('@tanstack/react-query');
+  const { createMemoryHistory } = await import('@tanstack/react-router');
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { App, createAppRouter } = await import('../src/app.tsx');
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/projects/acme/widgets'] }));
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<App router={router} queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
+  });
+  await waitForText('#6 Knob falls off');
+  return {
+    container,
+    async act(action: () => void) {
+      await act(async () => action());
+    },
+    async unmount() {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function rowButtons(container: HTMLElement, issue: number): string[] {
+  const row = container.querySelector(`tr[data-issue="${issue}"]`);
+  return [...(row?.querySelectorAll('button') ?? [])].map((button) => button.textContent ?? '');
+}
+
+function button(container: HTMLElement, issue: number, label: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll<HTMLButtonElement>(`tr[data-issue="${issue}"] button`)].find((candidate) => candidate.textContent === label);
+  assert.ok(found, `issue ${issue} has a ${label} button`);
+  return found;
+}
+
+function control<T extends HTMLElement>(container: HTMLElement, label: string): T {
+  const found = container.querySelector<T>(`[aria-label="${label}"]`);
+  assert.ok(found, `the launch panel has a ${label} control`);
+  return found;
+}
+
+function choose(element: HTMLSelectElement | HTMLInputElement, value: string): void {
+  const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(element, value);
+  element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+
+test('ready issues offer Implement and Diagnose, Diagnose first on a bug', async () => {
+  const page = await renderProject();
+  assert.deepEqual(rowButtons(page.container, 4), ['Implement', 'Diagnose']);
+  assert.deepEqual(rowButtons(page.container, 6), ['Diagnose', 'Implement']);
+  await page.unmount();
+});
+
+test('the launch view asks for missing scores, follows the pick and launches', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+
+  await page.act(() => button(page.container, 6, 'Diagnose').click());
+  await waitForText('Router picks sonnet-high');
+  await page.act(() => choose(control(page.container, 'Size'), 's'));
+  await page.act(() => choose(control(page.container, 'Verifiable'), 'yes'));
+  await waitForText('Router picks flash-high');
+  assert.equal(control<HTMLSelectElement>(page.container, 'Route').value, 'flash-high', 'the Route follows the pick');
+
+  await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
+  await waitForText('Opening in Orca');
+  assert.deepEqual(posted, [
+    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'diagnose', size: 'S', verifiable: true, tier: null, route: null } },
+  ]);
+  await page.unmount();
+});
+
+test('the launch view sends an Override Tier or an Off-Ladder Route', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+
+  await page.act(() => button(page.container, 6, 'Implement').click());
+  await waitForText('Router picks sonnet-high');
+  await page.act(() => choose(control(page.container, 'Route'), 'opus-medium'));
+  await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
+  await waitForText('Opening in Orca');
+
+  await page.act(() => button(page.container, 6, 'Implement').click());
+  await waitForText('Router picks sonnet-high');
+  await page.act(() => choose(control(page.container, 'Route'), 'off-ladder'));
+  await page.act(() => choose(control(page.container, 'Harness'), 'dsh-tui'));
+  await page.act(() => choose(control(page.container, 'Model'), 'deepseek-flash'));
+  await page.act(() => choose(control(page.container, 'Effort'), 'max'));
+  await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
+  await waitForText('Opening in Orca');
+
+  assert.deepEqual(
+    posted.map((entry) => entry.body),
+    [
+      { repo: 'acme/widgets', issue: 6, kind: 'implement', size: null, verifiable: null, tier: 'opus-medium', route: null },
+      { repo: 'acme/widgets', issue: 6, kind: 'implement', size: null, verifiable: null, tier: null, route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'max' } },
+    ],
+  );
+  await page.unmount();
 });
