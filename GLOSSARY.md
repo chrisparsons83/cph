@@ -11,8 +11,12 @@ One stage of the workflow, either Planning or Build. A Route is chosen when a Ph
 _Avoid_: Stage, step
 
 **Planning**:
-The Phase that turns a problem into Tickets: grilling, spec writing and ticket writing, held in one conversation. A Planning session is not a Ticket.
+The Phase that turns a problem into Tickets: grilling, spec writing, ticket writing and triage. A Planning session is not a Ticket.
 _Avoid_: Design phase, spec phase
+
+**Planning session**:
+One conversation in the Planning Phase, such as a grilling or a triage. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt.
+_Avoid_: Planning attempt, grill run
 
 **Build**:
 The Phase that turns one Ticket into a PR, through one or more Attempts.
