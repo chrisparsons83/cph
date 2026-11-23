@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
-import { DEFAULT_CONFIG_PATH, loadConfig, type Config } from './config.js';
+import { configFromEnv, type Config } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { project, type ProjectedAttempt, type Projection } from './projection.js';
@@ -150,7 +150,7 @@ export function runReport(args: string[], context: CommandContext): number {
     throw new CphError(`--days must be a positive number, not "${String(values.days)}"`);
   }
 
-  const config = loadConfig(context.env['CPH_CONFIG'] || DEFAULT_CONFIG_PATH);
+  const config = configFromEnv(context.env);
   const store = new EventStore({ env: context.env });
   // What the report shows is never staler than the transcripts on disk.
   sweep(store, context.env);

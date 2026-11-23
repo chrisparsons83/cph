@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { test } from 'node:test';
+
+import { createTestEnv } from './helpers/harness.js';
+
+async function eventually<T>(read: () => T, done: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 5_000;
+  let value = read();
+  while (!done(value) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    value = read();
+  }
+  return value;
+}
+
+function orcaRepo(id: string, displayName: string, remote: Record<string, unknown> | null): Record<string, unknown> {
+  return { id, displayName, path: `/projects/${displayName}`, kind: 'git', gitRemoteIdentity: remote };
+}
+
+test('cph ui listens on localhost only and opens the browser at the page', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi();
+  assert.match(ui.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+
+  const opened = await eventually(() => env.logs('browser'), (calls) => calls.length > 0);
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0]!.argv, [ui.url]);
+
+  const projects = await ui.getJson('api/projects');
+  assert.equal(projects.status, 200);
+
+  // A page on another site that rebinds its own name to 127.0.0.1 still sends its own Host.
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const url = new URL('api/projects', ui.url);
+    request({ host: url.hostname, port: url.port, path: url.pathname, headers: { host: 'evil.example:80' } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    })
+      .once('error', reject)
+      .end();
+  });
+  assert.equal(status, 403);
+});
+
+test('the projects API lists Orca repos with a GitHub remote and hides the rest', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setRepos([
+    orcaRepo('r1', 'widgets', {
+      canonicalKey: 'github.com/acme/widgets',
+      remoteName: 'origin',
+      remoteUrl: 'git@github.com:acme/widgets.git',
+    }),
+    orcaRepo('r2', 'scratch', null),
+    orcaRepo('r3', 'mirror', {
+      canonicalKey: 'gitlab.com/acme/mirror',
+      remoteName: 'origin',
+      remoteUrl: 'git@gitlab.com:acme/mirror.git',
+    }),
+    orcaRepo('r4', 'gadgets', {
+      canonicalKey: 'github.com/acme/gadgets',
+      remoteName: 'origin',
+      remoteUrl: 'https://github.com/acme/gadgets.git',
+    }),
+  ]);
+
+  const ui = await env.startUi();
+  const projects = await ui.getJson('api/projects');
+
+  assert.equal(projects.status, 200);
+  assert.deepEqual(projects.body, {
+    projects: [
+      { id: 'r1', name: 'widgets', repo: 'acme/widgets' },
+      { id: 'r4', name: 'gadgets', repo: 'acme/gadgets' },
+    ],
+  });
+  assert.ok(
+    env.logs('orca-ide').some((call) => call.argv.join(' ') === 'repo list --json'),
+    'reads the repos from orca-ide repo list',
+  );
+});
+
+function ghIssue(number: number, labels: string[], blockedBy: Array<{ number: number; state: string }> = []): Record<string, unknown> {
+  return {
+    number,
+    title: `Issue ${number}`,
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    labels: labels.map((name) => ({ name })),
+    blockedBy: {
+      nodes: blockedBy.map((blocker) => ({ ...blocker, title: `Issue ${blocker.number}` })),
+      totalCount: blockedBy.length,
+    },
+  };
+}
+
+function numbers(issues: unknown): number[] {
+  return (issues as Array<{ number: number }>).map((issue) => issue.number);
+}
+
+test('the issues API groups open issues into needs triage, ready to build and wayfinder maps', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setIssues([
+    ghIssue(1, []),
+    ghIssue(2, ['needs-triage']),
+    ghIssue(3, ['needs-info', 'bug']),
+    ghIssue(4, ['ready-for-agent', 'size:s', 'verifiable:yes']),
+    ghIssue(5, ['wayfinder:map']),
+    ghIssue(6, ['ready-for-human']),
+    ghIssue(7, ['wontfix']),
+    ghIssue(8, ['bug']),
+  ]);
+
+  const ui = await env.startUi();
+  const issues = await ui.getJson('api/issues?repo=acme/widgets');
+
+  assert.equal(issues.status, 200, JSON.stringify(issues.body));
+  const body = issues.body as Record<string, unknown>;
+  assert.equal(body['repo'], 'acme/widgets');
+  assert.deepEqual(numbers(body['triage']), [1, 2, 3, 8]);
+  assert.deepEqual(numbers(body['ready']), [4]);
+  assert.deepEqual(numbers(body['maps']), [5]);
+  assert.deepEqual((body['triage'] as Array<Record<string, unknown>>)[2], {
+    number: 3,
+    title: 'Issue 3',
+    url: 'https://github.com/acme/widgets/issues/3',
+    labels: ['needs-info', 'bug'],
+  });
+
+  const list = env.logs('gh').find((call) => call.argv[0] === 'issue' && call.argv[1] === 'list');
+  assert.ok(list, 'reads issues through gh');
+  assert.deepEqual(list.argv.slice(0, 6), ['issue', 'list', '--repo', 'acme/widgets', '--state', 'open']);
+});
+
+test('the issues API refuses a missing or malformed repo', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi();
+  assert.equal((await ui.getJson('api/issues')).status, 400);
+  assert.equal((await ui.getJson('api/issues?repo=--help')).status, 400);
+});
+
+test('each ready Ticket carries its score, the Starting Tier and whether its blockers are closed', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setIssues([
+    ghIssue(10, ['ready-for-agent', 'size:s', 'verifiable:yes'], [{ number: 3, state: 'CLOSED' }]),
+    ghIssue(11, ['ready-for-agent', 'size:l'], [
+      { number: 3, state: 'CLOSED' },
+      { number: 4, state: 'OPEN' },
+    ]),
+    ghIssue(12, ['ready-for-agent', 'size:m', 'verifiable:no']),
+  ]);
+
+  const ui = await env.startUi();
+  const issues = await ui.getJson('api/issues?repo=acme/widgets');
+  assert.equal(issues.status, 200, JSON.stringify(issues.body));
+  const [scored, unscored, unblocked] = (issues.body as { ready: Array<Record<string, unknown>> }).ready;
+
+  assert.deepEqual(scored!['score'], { size: 'S', verifiable: true, unscored: false });
+  assert.deepEqual(scored!['startingTier'], {
+    name: 'flash-high',
+    route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' },
+  });
+  assert.deepEqual(scored!['blockers'], { allClosed: true, open: [] });
+
+  // Size without Verifiable is unscored: the Router falls back to the unscored rule.
+  assert.deepEqual(unscored!['score'], { size: 'L', verifiable: null, unscored: true });
+  assert.deepEqual(unscored!['startingTier'], {
+    name: 'sonnet-high',
+    route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+  });
+  assert.deepEqual(unscored!['blockers'], { allClosed: false, open: [{ number: 4, title: 'Issue 4' }] });
+
+  assert.equal((unblocked!['startingTier'] as { name: string }).name, 'sonnet-high');
+  assert.deepEqual(unblocked!['blockers'], { allClosed: true, open: [] });
+});
+
+test('a ready Ticket with more blockers than gh returned is not shown as unblocked', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const issue = ghIssue(13, ['ready-for-agent'], [{ number: 3, state: 'CLOSED' }]);
+  (issue['blockedBy'] as { totalCount: number }).totalCount = 2;
+  env.setIssues([issue]);
+
+  const ui = await env.startUi();
+  const issues = await ui.getJson('api/issues?repo=acme/widgets');
+  const [ready] = (issues.body as { ready: Array<Record<string, unknown>> }).ready;
+  assert.equal((ready!['blockers'] as { allClosed: boolean }).allClosed, false);
+});
+
+function started(attempt: string, issue: number, ts: string): Record<string, unknown> {
+  return {
+    v: 1,
+    id: `evt_${attempt}`,
+    ts,
+    type: 'attempt.started',
+    attempt,
+    ticket: { repo: 'acme/widgets', issue, key: `acme/widgets#${issue}` },
+    phase: 'build',
+    kind: 'implement',
+    worktree: `/worktrees/issue-${issue}`,
+    branch: `issue-${issue}`,
+    route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high', harnessVersion: '2.1.328' },
+    tier: 'haiku-high',
+    tags: [],
+  };
+}
+
+test('the in-flight API lists Attempts that have not ended', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.appendEvent(started('att_done', 1, '2026-11-20T10:00:00.000Z'));
+  env.appendEvent(started('att_open', 2, '2026-11-21T10:00:00.000Z'));
+  env.appendEvent({
+    v: 1,
+    id: 'evt_end',
+    ts: '2026-11-20T11:00:00.000Z',
+    type: 'attempt.ended',
+    attempt: 'att_done',
+    via: 'menu',
+    reason: 'done',
+  });
+
+  const ui = await env.startUi();
+  const inFlight = await ui.getJson('api/in-flight');
+
+  assert.equal(inFlight.status, 200, JSON.stringify(inFlight.body));
+  assert.deepEqual(inFlight.body, {
+    attempts: [
+      {
+        id: 'att_open',
+        ticket: 'acme/widgets#2',
+        repo: 'acme/widgets',
+        issue: 2,
+        kind: 'implement',
+        tier: 'haiku-high',
+        route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+        startedAt: '2026-11-21T10:00:00.000Z',
+        worktree: '/worktrees/issue-2',
+      },
+    ],
+  });
+});
+
+test('cph ui serves the built page at the root and at deep links', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi();
+  for (const path of ['', 'projects/acme/widgets']) {
+    const response = await fetch(new URL(path, ui.url));
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /text\/html/);
+    assert.match(await response.text(), /<div id="root">/);
+  }
+  assert.equal((await ui.getJson('api/nothing-here')).status, 404);
+});

@@ -72,6 +72,16 @@ export interface Config {
 
 export const DEFAULT_CONFIG_PATH = fileURLToPath(new URL('../config/cph.json', import.meta.url));
 
+/** The config at `$CPH_CONFIG`, or the one shipped with cph. */
+export function configFromEnv(env: NodeJS.ProcessEnv): Config {
+  return loadConfig(env['CPH_CONFIG'] || DEFAULT_CONFIG_PATH);
+}
+
+/** Just the Route a Tier or logged Route names, without its name or Harness version. */
+export function routeChoice(route: RouteChoice): RouteChoice {
+  return { harness: route.harness, model: route.model, effort: route.effort };
+}
+
 export function loadConfig(path = process.env.CPH_CONFIG || DEFAULT_CONFIG_PATH): Config {
   let raw: string;
   try {

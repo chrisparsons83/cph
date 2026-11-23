@@ -64,7 +64,21 @@ export interface TestEnv {
   readBlob(hash: string): string;
   setWorktree(patch: Record<string, unknown>): void;
   setIssue(patch: Record<string, unknown>): void;
+  /** What the stub \`orca-ide repo list --json\` returns as \`result.repos\`. */
+  setRepos(repos: Array<Record<string, unknown>>): void;
+  /** What the stub \`gh issue list\` returns. */
+  setIssues(issues: Array<Record<string, unknown>>): void;
+  /** Starts \`cph ui\` on a free port and resolves once it is listening. */
+  startUi(options?: RunOptions): Promise<UiServer>;
   cleanup(): void;
+}
+
+export interface UiServer {
+  /** The page's URL as \`cph ui\` printed it, ending in \`/\`. */
+  url: string;
+  output(): string;
+  getJson(path: string): Promise<{ status: number; body: unknown }>;
+  stop(): Promise<void>;
 }
 
 export interface PlanOptions {
@@ -105,6 +119,7 @@ export function createTestEnv(): TestEnv {
   }
 
   const root = mkdtempSync(join(tmpdir(), 'cph-test-'));
+  const servers: StartedUi[] = [];
   const home = join(root, 'home');
   const bin = join(root, 'bin');
   const realBin = join(root, 'real-bin');
@@ -125,6 +140,7 @@ export function createTestEnv(): TestEnv {
   writeExecutable(bin, 'gh');
   writeExecutable(bin, 'git');
   writeExecutable(realBin, 'claude');
+  writeExecutable(bin, 'browser');
 
   function execGit(args: string[], cwd: string): string {
     return execFileSync(REAL_GIT, args, {
@@ -167,6 +183,8 @@ export function createTestEnv(): TestEnv {
     }),
   );
   writeFileSync(join(fixtures, 'repo.json'), JSON.stringify({ nameWithOwner: 'acme/widgets' }));
+  writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos: [] } }));
+  writeFileSync(join(fixtures, 'issues.json'), JSON.stringify([]));
 
   execGit(['init', '-b', 'main'], worktree);
   execGit(['config', 'user.email', 'cph@example.test'], worktree);
@@ -330,10 +348,77 @@ export function createTestEnv(): TestEnv {
       Object.assign(parsed, patch);
       writeFileSync(path, JSON.stringify(parsed));
     },
+    setRepos(repos: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos } }));
+    },
+    setIssues(issues: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'issues.json'), JSON.stringify(issues));
+    },
+    startUi(options: RunOptions = {}): Promise<UiServer> {
+      const server = startUiServer(['ui', '--port', '0', ...(options.args ?? [])], options.cwd ?? worktree, environment({ BROWSER: 'browser', ...options.env }));
+      servers.push(server);
+      return server.ready;
+    },
     cleanup(): void {
+      for (const server of servers) {
+        server.kill();
+      }
       rmSync(root, { recursive: true, force: true });
     },
   };
+}
+
+interface StartedUi {
+  ready: Promise<UiServer>;
+  kill(): void;
+}
+
+function startUiServer(args: string[], cwd: string, env: NodeJS.ProcessEnv): StartedUi {
+  const child = spawn(process.execPath, [CLI_PATH, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
+
+  const ready = new Promise<UiServer>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`cph ui did not start; output so far:\n${output}`));
+    }, 10_000);
+    const onData = (data: Buffer): void => {
+      output += data.toString();
+      const match = /(http:\/\/[^\s]+\/)/.exec(output);
+      if (match) {
+        clearTimeout(timer);
+        const url = match[1]!;
+        resolve({
+          url,
+          output: () => output,
+          async getJson(path: string) {
+            const response = await fetch(new URL(path, url));
+            const text = await response.text();
+            let body: unknown = text;
+            try {
+              body = JSON.parse(text);
+            } catch {
+              // Leave non-JSON bodies as text so a failing test shows them.
+            }
+            return { status: response.status, body };
+          },
+          async stop() {
+            child.kill();
+            await exited;
+          },
+        });
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`cph ui exited (${String(code)}) before listening:\n${output}`));
+    });
+  });
+
+  return { ready, kill: () => child.kill() };
 }
 
 function writeExecutable(directory: string, name: string): void {
@@ -507,6 +592,10 @@ if (name === 'claude') {
     process.stdout.write(read('issue.json'));
     process.exit(0);
   }
+  if (args[0] === 'issue' && args[1] === 'list') {
+    process.stdout.write(read('issues.json'));
+    process.exit(0);
+  }
   if (args[0] === 'repo' && args[1] === 'view') {
     const repo = JSON.parse(read('repo.json'));
     if (args.includes('--jq')) {
@@ -518,6 +607,10 @@ if (name === 'claude') {
   }
   fail('gh stub: unexpected ' + args.join(' '));
 } else if (name === 'orca-ide') {
+  if (args[0] === 'repo' && args[1] === 'list') {
+    process.stdout.write(read('repos.json'));
+    process.exit(0);
+  }
   if (args[0] === 'worktree' && args[1] === 'show') {
     process.stdout.write(read('worktree.json'));
     process.exit(0);
@@ -534,6 +627,8 @@ if (name === 'claude') {
 } else if (name === 'git') {
   const result = childProcess.spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' });
   process.exit(result.status === null ? 1 : result.status);
+} else if (name === 'browser') {
+  process.exit(0);
 } else {
   fail('unknown stub ' + name);
 }

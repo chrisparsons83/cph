@@ -7,6 +7,23 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
 ## Current state
 
+`cph ui [--port N] [--no-open]` serves the page on `127.0.0.1` only (port 4747 by default) and
+opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise `xdg-open` or
+`open`). It runs until Ctrl-C. Pick a project (an Orca repo with a GitHub remote; others are
+hidden) to see its open issues, read through your `gh` login, in three groups:
+
+- **Ready to build** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the
+  Router's pick and whether all of its blockers are closed;
+- **Needs triage** (no triage label, `needs-triage` or `needs-info`);
+- **Wayfinder maps** (`wayfinder:map`).
+
+`ready-for-human` and `wontfix` issues are left off. Attempts still in flight are listed at the
+top. The page is read-only for now: start sessions with `cph start`.
+
+The page reads everything through a small JSON API on the same server: `GET /api/projects`,
+`GET /api/issues?repo=owner/repo` and `GET /api/in-flight`. Requests whose `Host` isn't
+localhost are refused.
+
 Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
 Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
 a pending-launch record into the store, then calls
@@ -51,7 +68,7 @@ closed tabs (with their `cph mark` command), then a Tier table in Ladder order f
 days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
 prints the same report model.
 
-Still to come: the page and its start buttons, Escalation, the dsh wrapper, commit, PR and
+Still to come: the page's start, end and mark buttons and its Report view, Escalation, the dsh wrapper, commit, PR and
 quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui` (such
 as S + Verifiable) works — Orca is asked for the dsh agent and never a model — but running it
 under cph waits for the dsh wrapper.
@@ -105,10 +122,18 @@ into project repos. `cph paths` prints the resolved locations.
 ## Tests
 
 ```sh
-pnpm test        # builds, then runs the CLI suite
+pnpm test        # builds, then runs the CLI suite and the front-end smoke test
 pnpm typecheck
 ```
+
+The front end (`web/`, Vite + React with TanStack Router and Query) builds into `dist/web`,
+which `cph ui` serves. For front-end work, run `cph ui --no-open` for the API and
+`pnpm exec vite --config web/vite.config.ts`, which proxies `/api` to port 4747.
 
 The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME`, stub
 `orca-ide`/`claude`/`gh`/`git` programs on `PATH` that record argv and env, fixture folders
 through `CLAUDE_CONFIG_DIR`/`DSH_HOME`, and a pseudo-terminal (`node-pty`) for TTY runs.
+
+The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
+store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end gets only
+a smoke test: it builds, and renders against a stub API in happy-dom.

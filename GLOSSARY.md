@@ -22,6 +22,14 @@ _Avoid_: Planning attempt, grill run
 The Phase that turns one Ticket into a PR, through one or more Attempts.
 _Avoid_: Implementation phase, execution
 
+**Project**:
+One of Orca's repos with a GitHub remote, whose issues are the Tickets and Wayfinder maps worked on from the page.
+_Avoid_: Repo (when meaning the Project), workspace
+
+**Wayfinder map**:
+An issue that maps a larger problem out into Tickets and is worked through Planning, not Build. It is not itself a Ticket. Written as a `wayfinder:map` label.
+_Avoid_: Epic, roadmap, parent issue
+
 **Ticket**:
 One PR's worth of coding work with a spec, usually produced by Planning. A small problem sent straight to Build is also a Ticket.
 _Avoid_: Task, job, issue (when meaning the work itself)
@@ -37,6 +45,10 @@ _Avoid_: Testable, checked
 **Attempt**:
 One run of one Route against a Ticket, in its own worktree. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
+
+**In flight**:
+Said of an Attempt that has started and not yet ended.
+_Avoid_: Running, active
 
 **Launch planner**:
 The one path a routed launch starts through: it works out the Route and the skill-command
