@@ -59,6 +59,8 @@ export interface TestEnv {
   /** The pending-launch records currently waiting in the store. */
   readPendingLaunches(): Array<Record<string, unknown>>;
   logs(name: string): StubCall[];
+  /** How many times the stub \`gh\` was asked about an issue. */
+  issueCalls(): number;
   events(): Array<Record<string, unknown>>;
   /** Appends a raw line to the event log, as an earlier `cph` run would have. */
   appendEvent(event: Record<string, unknown>): void;
@@ -69,6 +71,8 @@ export interface TestEnv {
   setRepos(repos: Array<Record<string, unknown>>): void;
   /** What the stub \`gh issue list\` returns. */
   setIssues(issues: Array<Record<string, unknown>>): void;
+  /** What the stub \`gh pr list\` and \`gh pr view\` return. */
+  setPrs(prs: Array<Record<string, unknown>>): void;
   /** Starts \`cph ui\` on a free port and resolves once it is listening. */
   startUi(options?: RunOptions): Promise<UiServer>;
   cleanup(): void;
@@ -192,6 +196,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'repo.json'), JSON.stringify({ nameWithOwner: 'acme/widgets' }));
   writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos: [] } }));
   writeFileSync(join(fixtures, 'issues.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
 
   execGit(['init', '-b', 'main'], worktree);
   execGit(['config', 'user.email', 'cph@example.test'], worktree);
@@ -292,6 +297,17 @@ export function createTestEnv(): TestEnv {
     }
   }
 
+  function readLog(name: string): StubCall[] {
+    const path = join(logs, `${name}.jsonl`);
+    if (!existsSync(path)) {
+      return [];
+    }
+    return readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as StubCall);
+  }
+
   function readPendingLaunches(): Array<Record<string, unknown>> {
     if (!existsSync(pendingDir)) {
       return [];
@@ -320,15 +336,9 @@ export function createTestEnv(): TestEnv {
     runCli,
     planLaunch,
     readPendingLaunches,
-    logs(name: string): StubCall[] {
-      const path = join(logs, `${name}.jsonl`);
-      if (!existsSync(path)) {
-        return [];
-      }
-      return readFileSync(path, 'utf8')
-        .split('\n')
-        .filter((line) => line.trim() !== '')
-        .map((line) => JSON.parse(line) as StubCall);
+    logs: readLog,
+    issueCalls(): number {
+      return readLog('gh').filter((call) => call.argv[0] === 'issue').length;
     },
     events(): Array<Record<string, unknown>> {
       const path = join(cphHome, 'events.jsonl');
@@ -365,6 +375,9 @@ export function createTestEnv(): TestEnv {
     },
     setIssues(issues: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'issues.json'), JSON.stringify(issues));
+    },
+    setPrs(prs: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
     },
     startUi(options: RunOptions = {}): Promise<UiServer> {
       const server = startUiServer(['ui', '--port', '0', ...(options.args ?? [])], options.cwd ?? worktree, environment({ BROWSER: 'browser', ...options.env }));
@@ -628,6 +641,18 @@ if (name === 'claude') {
   }
   process.exit(Number(process.env.STUB_DSH_EXIT || 0));
 } else if (name === 'gh') {
+  if (args[0] === 'pr' && args[1] === 'list') {
+    process.stdout.write(read('prs.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'pr' && args[1] === 'view') {
+    const prs = JSON.parse(read('prs.json'));
+    const number = Number(args[2]);
+    const pr = prs.find((entry) => entry.number === number);
+    if (!pr) fail('no pull requests found for branch');
+    process.stdout.write(JSON.stringify(pr));
+    process.exit(0);
+  }
   if (args[0] === 'issue' && args[1] === 'view') {
     process.stdout.write(read('issue.json'));
     process.exit(0);

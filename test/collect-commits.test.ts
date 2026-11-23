@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { SessionFixture } from './helpers/claude-transcript.js';
+import { DshSessionFixture } from './helpers/dsh-session.js';
+import { createTestEnv, type TestEnv } from './helpers/harness.js';
+
+const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
+const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
+
+let seq = 0;
+function append(env: TestEnv, type: string, ts: string, body: Record<string, unknown>): void {
+  seq += 1;
+  env.appendEvent({ v: 1, id: `evt_${seq}`, ts, type, ...body });
+}
+
+function start(env: TestEnv, attempt: string, ts: string, patch: Record<string, unknown> = {}): void {
+  append(env, 'attempt.started', ts, {
+    attempt,
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    phase: 'build',
+    worktree: env.worktree,
+    branch: 'issue-42',
+    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: 'pinned' },
+    route: SONNET,
+    tier: 'sonnet-high',
+    ladderVersion: 1,
+    tags: [],
+    prevAttempt: null,
+    escalation: null,
+    ...patch,
+  });
+}
+
+function end(env: TestEnv, attempt: string, ts: string, reason: string | null = 'done'): void {
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason, routeAgain: null, blame: null });
+}
+
+const T0 = Date.parse('2026-11-20T10:05:00.000Z');
+function at(minutes: number): string {
+  return new Date(T0 + minutes * 60 * 1000).toISOString();
+}
+
+function observed(env: TestEnv, attempt = 'att_1'): Record<string, unknown> {
+  const snapshots = env.events().filter((event) => event['type'] === 'attempt.observed' && event['attempt'] === attempt);
+  const latest = snapshots.at(-1);
+  assert.ok(latest, `no attempt.observed for ${attempt}`);
+  return latest;
+}
+
+function git(env: TestEnv, args: string[]): string {
+  return execFileSync('git', args, { cwd: env.worktree, encoding: 'utf8' }).trim();
+}
+
+/** Writes a file and commits it in the worktree, as the Harness or the human would. */
+function commit(env: TestEnv, file: string, content: string, message: string): string {
+  writeFileSync(join(env.worktree, file), content);
+  git(env, ['add', file]);
+  git(env, ['commit', '-m', message]);
+  return git(env, ['rev-parse', 'HEAD']);
+}
+
+test('cph collect tells Harness commits from Hand commits on the local branch when there is no PR', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  const harnessSha = commit(env, 'harness.txt', 'harness\n', 'add the widget');
+  const handSha = commit(env, 'hand.txt', 'hand\n', 'fix the widget by hand');
+
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -m "add the widget"' })
+    .toolResult(
+      at(2),
+      'toolu_1',
+      `[issue-42 ${harnessSha.slice(0, 7)}] add the widget\n 1 file changed, 1 insertion(+)\n`,
+    )
+    .write();
+
+  const result = await env.runCli(['collect']);
+  assert.equal(result.code, 0, result.output);
+
+  const snapshot = observed(env);
+  assert.deepEqual(snapshot['commits'], { harness: [harnessSha], hand: [handSha], uncertain: false });
+  assert.equal(snapshot['pr'], null);
+});
+
+test('cph collect marks an Attempt uncertain when a rebase leaves only commit messages to match', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  // The branch was rebased, so the SHA in the transcript's output is no longer the one on the branch.
+  const harnessSha = commit(env, 'harness.txt', 'harness\n', 'add the widget');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -m "add the widget"' })
+    .toolResult(at(2), 'toolu_1', '[issue-42 0123abc] add the widget\n 1 file changed, 1 insertion(+)\n')
+    .write();
+
+  await env.runCli(['collect']);
+  const snapshot = observed(env);
+  assert.deepEqual(snapshot['commits'], { harness: [harnessSha], hand: [], uncertain: true });
+});
+
+test('cph collect reads dsh git commit calls and matches them by their output', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), {
+    base: { branch: 'main', sha: base },
+    route: FLASH,
+    tier: 'flash-high',
+  });
+  end(env, 'att_1', at(30));
+
+  const harnessSha = commit(env, 'harness.txt', 'harness\n', 'add the widget');
+  new DshSessionFixture(env.dshHome, env.worktree)
+    .selection(at(1), 'deepseek-flash', 'high')
+    .human(at(1), 'build it')
+    .toolCall(
+      at(2),
+      'bash',
+      '{"command":"git commit -m \\"add the widget\\""}',
+      `commit ${harnessSha.slice(0, 7)} add the widget\n`,
+    )
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [harnessSha], hand: [], uncertain: false });
+});
+
+test('cph collect takes the PR from the transcript pr-link, records its state and settles once merged', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  const prSha = 'a'.repeat(40);
+  const mergeSha = 'f'.repeat(40);
+  const url = 'https://github.com/acme/widgets/pull/7';
+  env.setPrs([
+    {
+      number: 7,
+      url,
+      state: 'MERGED',
+      mergedAt: '2026-11-21T12:00:00Z',
+      mergeCommit: { oid: mergeSha },
+      commits: [{ oid: prSha, messageHeadline: 'add the widget', messageBody: '' }],
+    },
+  ]);
+
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -m "add the widget"' })
+    .toolResult(at(2), 'toolu_1', `[issue-42 ${prSha.slice(0, 7)}] add the widget\n 1 file changed\n`)
+    .prLink(at(10), 7, url, 'acme/widgets')
+    .write();
+
+  const result = await env.runCli(['collect']);
+  assert.equal(result.code, 0, result.output);
+
+  const snapshot = observed(env);
+  assert.deepEqual(snapshot['pr'], {
+    url,
+    number: 7,
+    state: 'merged',
+    mergedAt: '2026-11-21T12:00:00Z',
+    mergeSha,
+  });
+  assert.deepEqual(snapshot['commits'], { harness: [prSha], hand: [], uncertain: false });
+
+  const prCalls = env.logs('gh').filter((call) => call.argv[0] === 'pr');
+  assert.ok(prCalls.some((call) => call.argv[1] === 'view' && call.argv[2] === '7'), result.output);
+  assert.ok(!prCalls.some((call) => call.argv[1] === 'list'), 'the pr-link record wins over gh pr list');
+
+  // The merged PR makes the Attempt Settled, so a later sweep writes nothing more.
+  const snapshots = (): number =>
+    env.events().filter((event) => event['type'] === 'attempt.observed' && event['attempt'] === 'att_1').length;
+  assert.equal(snapshots(), 1);
+  await env.runCli(['collect']);
+  assert.equal(snapshots(), 1);
+});
+
+test('cph collect finds the PR through gh pr list and refreshes its state on each sweep', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  const handSha = 'b'.repeat(40);
+  const mergeSha = 'c'.repeat(40);
+  const url = 'https://github.com/acme/widgets/pull/8';
+  const commits = [{ oid: handSha, messageHeadline: 'hand fix', messageBody: '' }];
+  env.setPrs([{ number: 8, url, state: 'OPEN', mergedAt: null, mergeCommit: null, commits }]);
+
+  await env.runCli(['collect']);
+  const first = observed(env);
+  assert.deepEqual(first['pr'], { url, number: 8, state: 'open', mergedAt: null, mergeSha: null });
+  // The PR's commit list is used, not the local branch (which has its own setup commit).
+  assert.deepEqual(first['commits'], { harness: [], hand: [handSha], uncertain: false });
+
+  const listCall = env.logs('gh').find((call) => call.argv[0] === 'pr' && call.argv[1] === 'list');
+  assert.ok(listCall);
+  assert.deepEqual(listCall.argv.slice(2, 6), ['--head', 'issue-42', '--state', 'all']);
+
+  env.setPrs([
+    { number: 8, url, state: 'MERGED', mergedAt: '2026-11-22T12:00:00Z', mergeCommit: { oid: mergeSha }, commits },
+  ]);
+  await env.runCli(['collect']);
+
+  const snapshots = env.events().filter(
+    (event) => event['type'] === 'attempt.observed' && event['attempt'] === 'att_1',
+  );
+  assert.equal(snapshots.length, 2, 'the refreshed PR state is a new snapshot');
+  assert.deepEqual(snapshots.at(-1)?.['pr'], {
+    url,
+    number: 8,
+    state: 'merged',
+    mergedAt: '2026-11-22T12:00:00Z',
+    mergeSha,
+  });
+
+  // Merged is Settled, so nothing more is collected.
+  await env.runCli(['collect']);
+  assert.equal(
+    env.events().filter((event) => event['type'] === 'attempt.observed' && event['attempt'] === 'att_1').length,
+    2,
+  );
+});

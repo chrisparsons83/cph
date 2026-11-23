@@ -1,9 +1,11 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 import { claudeConfigDir, readClaudeActivity } from './claude-transcripts.js';
+import { classifyCommits, localCommits, readGitCommitOutputs, type Commit, type ObservedCommits } from './commits.js';
 import type { Harness } from './config.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
+import { findPr, type PrSnapshot } from './prs.js';
 import { project, type ProjectedAttempt } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ActivityWindow, HarnessActivity, RouteDrift, TokenBucket } from './transcripts.js';
@@ -15,7 +17,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 1;
+export const COLLECTOR_VERSION = 2;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -30,6 +32,10 @@ export interface ObservedEvent {
   humanTurns: number;
   commandTurns: number;
   followUpTurns: number;
+  /** The Attempt branch's commits, split into Harness commits and Hand commits. */
+  commits: ObservedCommits;
+  /** The PR linked to the Attempt, or null while none is open. */
+  pr: PrSnapshot | null;
   tokens: TokenBucket[];
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
@@ -99,12 +105,17 @@ function collectAttempt(
           route: attempt.route,
         }, env)
       : null;
+  const files = activity?.files ?? [];
+  const path = typeof worktree === 'string' ? worktree : null;
+  const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : null;
+  const lookup = findPr({ repo: attempt.repo, branch, files, cwd: path ?? process.cwd(), env });
+  const commits = classifyCommits(lookup?.commits ?? localCommitsFor(attempt, path, env), readGitCommitOutputs(files));
 
   const snapshot: ObservedEvent = {
     type: 'attempt.observed',
     attempt: attempt.id,
-    collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
-    transcripts: (activity?.files ?? []).map((file) => {
+    collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness], 'git', 'github'] },
+    transcripts: files.map((file) => {
       const sha256 = store.putBlob(file.content);
       return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
     }),
@@ -113,6 +124,8 @@ function collectAttempt(
     humanTurns: activity?.humanTurns ?? 0,
     commandTurns: activity?.commandTurns ?? 0,
     followUpTurns: activity?.followUpTurns ?? 0,
+    commits,
+    pr: lookup?.pr ?? null,
     tokens: activity?.tokens ?? [],
     notionalCostUSD: activity?.notionalCostUSD ?? 0,
     routeDrift: activity?.routeDrift ?? [],
@@ -168,6 +181,27 @@ function nextStartOnPath(
 function lastActivity(attempt: ProjectedAttempt): string {
   const observed = attempt.observed?.['lastActivityAt'];
   return typeof observed === 'string' ? observed : attempt.started.ts;
+}
+
+/**
+ * The Attempt's commits from its branch against the recorded base. Used when there is no PR,
+ * or when GitHub didn't return the PR's commit list.
+ */
+function localCommitsFor(
+  attempt: ProjectedAttempt,
+  worktree: string | null,
+  env: NodeJS.ProcessEnv,
+): Commit[] {
+  const base = attempt.started['base'];
+  const baseSha =
+    typeof base === 'object' && base !== null && typeof (base as { sha?: unknown }).sha === 'string'
+      ? (base as { sha: string }).sha
+      : null;
+  if (baseSha === null || worktree === null) {
+    return [];
+  }
+  const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : 'HEAD';
+  return localCommits({ cwd: worktree, env, baseSha, branch });
 }
 
 function withoutEnvelope(event: StoredEvent): Record<string, unknown> {
