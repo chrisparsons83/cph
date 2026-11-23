@@ -1,14 +1,18 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
-import {
-  claudeConfigDir,
-  readClaudeActivity,
-  type RouteDrift,
-  type TokenBucket,
-} from './claude-transcripts.js';
+import { claudeConfigDir, readClaudeActivity } from './claude-transcripts.js';
+import type { Harness } from './config.js';
+import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { project, type ProjectedAttempt } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
+import type { ActivityWindow, HarnessActivity, RouteDrift, TokenBucket } from './transcripts.js';
+
+/** The collector source each Harness's snapshot names. */
+const HARNESS_SOURCE: Record<Harness, string> = {
+  'claude-code': 'claude-transcripts',
+  'dsh-tui': 'dsh-sessions',
+};
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
 export const COLLECTOR_VERSION = 1;
@@ -40,7 +44,7 @@ export interface SweepResult {
 
 /**
  * Collects every Attempt that isn't Settled (or every Attempt with `all`), then lists the
- * open Attempts that have gone quiet. Only Claude Code Attempts have a collector so far.
+ * open Attempts that have gone quiet. Claude Code and dsh-tui Attempts both have a collector.
  */
 export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?: boolean } = {}): SweepResult {
   const now = new Date();
@@ -81,28 +85,25 @@ function collectAttempt(
   attempt: ProjectedAttempt,
   env: NodeJS.ProcessEnv,
 ): { snapshot: ObservedEvent; written: boolean } | null {
-  if (attempt.route?.harness !== 'claude-code') {
+  const harness = attempt.route?.harness;
+  if (harness !== 'claude-code' && harness !== 'dsh-tui') {
     return null;
   }
   const worktree = attempt.started['worktree'];
-  const launch = (attempt.started['launch'] ?? {}) as { claudeConfigDir?: unknown };
-  const configDir = typeof launch.claudeConfigDir === 'string' ? launch.claudeConfigDir : claudeConfigDir(env);
-
   const activity =
     typeof worktree === 'string'
-      ? readClaudeActivity({
-          configDir,
+      ? readActivity(harness, attempt, {
           worktree,
           from: new Date(attempt.started.ts),
           until: nextStartOnPath(attempts, attempt, worktree),
           route: attempt.route,
-        })
+        }, env)
       : null;
 
   const snapshot: ObservedEvent = {
     type: 'attempt.observed',
     attempt: attempt.id,
-    collector: { version: COLLECTOR_VERSION, sources: ['claude-transcripts'] },
+    collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
     transcripts: (activity?.files ?? []).map((file) => {
       const sha256 = store.putBlob(file.content);
       return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
@@ -122,6 +123,30 @@ function collectAttempt(
     store.append(snapshot);
   }
   return { snapshot, written: !unchanged };
+}
+
+/** Reads the Attempt's Harness logs; each Harness decides where its home is. */
+function readActivity(
+  harness: Harness,
+  attempt: ProjectedAttempt,
+  window: Omit<ActivityWindow, 'home'>,
+  env: NodeJS.ProcessEnv,
+): HarnessActivity {
+  switch (harness) {
+    case 'claude-code':
+      return readClaudeActivity({ ...window, home: claudeConfigDirFor(attempt, env) });
+    case 'dsh-tui':
+      return readDshActivity({ ...window, home: dshHome(env) });
+  }
+}
+
+/**
+ * Where a Claude Attempt's transcripts landed: the config dir recorded at launch, since a
+ * profile can move it away from the environment's default.
+ */
+function claudeConfigDirFor(attempt: ProjectedAttempt, env: NodeJS.ProcessEnv): string {
+  const launch = (attempt.started['launch'] ?? {}) as { claudeConfigDir?: unknown };
+  return typeof launch.claudeConfigDir === 'string' ? launch.claudeConfigDir : claudeConfigDir(env);
 }
 
 /** The next Attempt that started in the same worktree path ends this one's window. */

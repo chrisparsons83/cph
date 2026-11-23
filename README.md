@@ -73,13 +73,16 @@ the end with no reason. From a worktree's shell:
 - `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]` appends a
   correction (`attempt.annotated`) afterwards.
 
-After the end menu, the wrapper collects the Attempt: it reads every Claude transcript in the
-worktree's project folder (and subagent files) from the Attempt's start up to the next Attempt
-on the same path, copies them into `blobs/`, and appends an `attempt.observed` snapshot with
-turn counts, hourly tokens per model, notional cost and Route drift. `cph collect` sweeps every
-Attempt that isn't Settled (`--all` re-collects those too) and lists open Attempts with no
-activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to 365) so a missed sweep
-can't lose a transcript.
+After the end menu, the wrapper collects the Attempt. For Claude Code it reads every transcript
+in the worktree's project folder (and subagent files); for dsh it reads every top-level session
+under `$DSH_HOME/sessions` whose `cwd` is the worktree, plus the subagent sessions attached to
+it through `parentSession`. Both use the window from the Attempt's start up to the next Attempt
+on the same path. The sessions are copied into `blobs/`, and an `attempt.observed` snapshot
+holds turn counts, hourly tokens per model, notional cost and Route drift. A dsh session is
+stored as its decompressed JSONL rather than the zstd file, so its tool calls and results stay
+readable. `cph collect` sweeps every Attempt that isn't Settled (`--all` re-collects those too)
+and lists open Attempts with no activity for 3 days. Raise Claude Code's
+`cleanupPeriodDays` (e.g. to 365) so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly
 closed tabs (with their `cph mark` command), then a Tier table in Ladder order for the last 7
@@ -154,7 +157,8 @@ The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME
 stub `orca-ide`/`claude`/`dsh-tui`/`gh`/`git` programs on `PATH` that record argv and env,
 fixture folders through `CLAUDE_CONFIG_DIR`/`DSH_HOME`, and a pseudo-terminal (`node-pty`) for
 TTY runs. A dsh test reads the preference files under the temporary home and checks the prompt
-on the `dsh-tui` stub.
+on the `dsh-tui` stub. Collection tests write real-shaped session logs: plain JSONL for Claude
+Code and multi-frame zstd for dsh.
 
 The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
 store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end gets only
