@@ -8,7 +8,8 @@
   "type": "module",
   "bin": {
     "cph": "./dist/cli.js",
-    "cph-claude": "./dist/wrapper-claude.js"
+    "cph-claude": "./dist/wrapper-claude.js",
+    "cph-dsh": "./dist/wrapper-dsh.js"
   },
   "files": [
     "dist",
@@ -16,7 +17,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js dist/wrapper-claude.js && vite build --config web/vite.config.ts --logLevel warn",
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js dist/wrapper-claude.js dist/wrapper-dsh.js && vite build --config web/vite.config.ts --logLevel warn",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p web/tsconfig.json",
     "test": "pnpm build && node --import tsx --test test/*.test.ts && pnpm test:web",
     "test:web": "vite build --config web/vite.config.ts --logLevel warn && TSX_TSCONFIG_PATH=web/tsconfig.json node --conditions=browser --import tsx --test web/test/*.test.tsx"

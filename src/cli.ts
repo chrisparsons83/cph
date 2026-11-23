@@ -33,8 +33,8 @@ Usage:
   cph --version         print the cph version
   cph help              print this help
 
-The Orca command override points at \`cph-claude\`, which launches the Route a \`cph start\`
-planned and hands every other launch straight through.
+The Orca command overrides point at \`cph-claude\` and \`cph-dsh\`, which launch the Route a
+\`cph start\` planned and hand every other launch straight through.
 `;
 
 runMain(() => {

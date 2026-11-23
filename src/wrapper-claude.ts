@@ -2,4 +2,4 @@
 import { runMain } from './main.js';
 import { runWrapper } from './wrapper.js';
 
-runMain(() => runWrapper());
+runMain(() => runWrapper({ harness: 'claude-code' }));
