@@ -327,11 +327,11 @@ test('the wrapper runs the planned Route instead of routing the labels again', a
   await env.planLaunch({ args: ['--tier', 'sonnet-high'] });
   // If the wrapper routed again it would pick haiku-high for these labels.
   env.setIssue({ labels: [{ name: 'size:m' }, { name: 'verifiable:yes' }] });
-  const ghCalls = env.logs('gh').length;
+  const before = env.issueCalls();
 
   const result = await env.runWrapper({ args: ORCA_ARGS });
   assert.equal(result.code, 0, result.output);
-  assert.equal(env.logs('gh').length, ghCalls, 'the wrapper reads no issue on a routed launch');
+  assert.equal(env.issueCalls(), before, 'the wrapper reads no issue on a routed launch');
 
   const event = startedEvents(env)[0]!;
   assert.equal(event.tier, 'sonnet-high');

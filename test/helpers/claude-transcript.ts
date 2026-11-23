@@ -107,6 +107,41 @@ export class TranscriptBuilder {
     return this;
   }
 
+  /** An assistant turn's tool call, before its result comes back. */
+  toolCall(at: string, toolUseId: string, name: string, input: Record<string, unknown>): this {
+    this.records.push({
+      ...this.base('assistant', at),
+      message: {
+        model: 'claude-sonnet-5-5',
+        id: `msg_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: toolUseId, name, input }],
+        stop_reason: 'tool_use',
+        usage: {
+          input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 0,
+        },
+      },
+    });
+    return this;
+  }
+
+  /** Claude Code links the session to a GitHub PR once one is opened. */
+  prLink(at: string, number: number, url: string, repository: string): this {
+    this.records.push({
+      type: 'pr-link',
+      sessionId: this.sessionId,
+      prNumber: number,
+      prUrl: url,
+      prRepository: repository,
+      timestamp: at,
+    });
+    return this;
+  }
+
   /** A tool result fed back to the model (not the human). */
   toolResult(at: string, toolUseId: string, content: string): this {
     this.records.push({

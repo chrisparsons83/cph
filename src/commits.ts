@@ -1,0 +1,200 @@
+import { tryRunCommand } from './exec.js';
+import { record, stringOrNull } from './json.js';
+import { parseJsonLines, type TranscriptFile } from './transcripts.js';
+
+/**
+ * Which of an Attempt's commits are Harness commits and which are Hand commits. A commit counts as
+ * the Harness's when its SHA, or its message, appears in the output of a `git commit` call in
+ * the transcript. Matching only by message after a rebase is a guess, so it is flagged.
+ */
+
+export interface Commit {
+  sha: string;
+  message: string;
+}
+
+export interface ObservedCommits {
+  /** Full SHAs, oldest first as the list/git log gave them. */
+  harness: string[];
+  hand: string[];
+  /** At least one commit was matched by message rather than SHA, so the split may be wrong. */
+  uncertain: boolean;
+}
+
+/** A `git commit` call in a shell command, including one inside `cd x && …`. */
+const GIT_COMMIT = /\bgit\s+commit\b/;
+
+/** The text each `git commit` call in the Attempt's transcripts printed. */
+export function readGitCommitOutputs(files: readonly TranscriptFile[]): string[] {
+  const outputs: string[] = [];
+  const callIndex = new Map<string, number>();
+
+  const begin = (callId: string | null, command: unknown): void => {
+    if (typeof command !== 'string' || !GIT_COMMIT.test(command) || callId === null || callIndex.has(callId)) {
+      return;
+    }
+    callIndex.set(callId, outputs.length);
+    outputs.push('');
+  };
+
+  const result = (callId: string | null, text: string): void => {
+    const index = callId === null ? undefined : callIndex.get(callId);
+    if (index === undefined || text === '') return;
+    outputs[index] = outputs[index] === '' ? text : `${outputs[index]}\n${text}`;
+  };
+
+  for (const file of files) {
+    for (const row of parseJsonLines(file.content)) {
+      if (row['type'] === 'assistant') {
+        for (const block of toolUseBlocks(row)) {
+          begin(block.id, block.input['command']);
+        }
+      } else if (row['type'] === 'user') {
+        for (const block of toolResultBlocks(row)) {
+          result(block.toolUseId, block.text);
+        }
+      } else if (row['type'] === 'tool/call') {
+        const data = record(row['data']);
+        const args = parseArguments(data['arguments']);
+        begin(stringOrNull(data['callId']), args?.['command'] ?? data['command']);
+      } else if (row['type'] === 'tool/result') {
+        const data = record(row['data']);
+        const message = record(data['message']);
+        const callId =
+          stringOrNull(data['toolCallId']) ??
+          stringOrNull(message['toolCallId']) ??
+          stringOrNull(record(message['source'])['callId']);
+        result(callId, contentText(message['content']));
+      }
+    }
+  }
+  return outputs;
+}
+
+/** Local commits between the Attempt's base and its branch, newest first as `git log` gives them. */
+export function localCommits(options: {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  baseSha: string;
+  branch: string;
+}): Commit[] {
+  const field = '\x1f';
+  const end = '\x1e';
+  const result = tryRunCommand(
+    'git',
+    ['log', `--format=%H${field}%B${end}`, `${options.baseSha}..${options.branch}`],
+    { cwd: options.cwd, env: options.env },
+  );
+  if (result === null) {
+    return [];
+  }
+
+  const commits: Commit[] = [];
+  for (const chunk of result.stdout.split(end)) {
+    const text = chunk.trim();
+    if (text === '') continue;
+    const split = text.indexOf(field);
+    if (split === -1) continue;
+    const sha = text.slice(0, split).trim();
+    if (sha !== '') {
+      commits.push({ sha, message: text.slice(split + field.length).trim() });
+    }
+  }
+  return commits;
+}
+
+/** Splits a commit list into Harness commits and Hand commits. */
+export function classifyCommits(commits: readonly Commit[], outputs: readonly string[]): ObservedCommits {
+  const harness: string[] = [];
+  const hand: string[] = [];
+  let uncertain = false;
+
+  for (const commit of commits) {
+    const sha = commit.sha.trim();
+    if (sha === '') continue;
+
+    if (outputs.some((output) => namesSha(output, sha))) {
+      harness.push(sha);
+      continue;
+    }
+
+    // A rewritten SHA (after a rebase or amend) still leaves the message in the old output.
+    const subject = subjectOf(commit.message);
+    if (subject !== null && outputs.some((output) => output.includes(subject))) {
+      harness.push(sha);
+      uncertain = true;
+      continue;
+    }
+
+    hand.push(sha);
+  }
+
+  return { harness, hand, uncertain };
+}
+
+/** The output names the commit in full, or by the short SHA `git commit` prints. */
+function namesSha(output: string, sha: string): boolean {
+  if (output.includes(sha)) {
+    return true;
+  }
+  const short = sha.slice(0, 7);
+  return short.length === 7 && new RegExp(`(^|[^0-9a-f])${short}([^0-9a-f]|$)`, 'i').test(output);
+}
+
+/** `git commit` prints the subject line, not the body. */
+function subjectOf(message: string): string | null {
+  const subject = message.split('\n', 1)[0]?.trim() ?? '';
+  return subject === '' ? null : subject;
+}
+
+function toolUseBlocks(row: Record<string, unknown>): Array<{ id: string | null; input: Record<string, unknown> }> {
+  const content = record(row['message'])['content'];
+  if (!Array.isArray(content)) return [];
+  const blocks: Array<{ id: string | null; input: Record<string, unknown> }> = [];
+  for (const item of content) {
+    const block = record(item);
+    if (block['type'] !== 'tool_use') continue;
+    blocks.push({ id: stringOrNull(block['id']), input: record(block['input']) });
+  }
+  return blocks;
+}
+
+function toolResultBlocks(row: Record<string, unknown>): Array<{ toolUseId: string | null; text: string }> {
+  const content = record(row['message'])['content'];
+  if (!Array.isArray(content)) return [];
+  const blocks: Array<{ toolUseId: string | null; text: string }> = [];
+  for (const item of content) {
+    const block = record(item);
+    if (block['type'] !== 'tool_result') continue;
+    blocks.push({ toolUseId: stringOrNull(block['tool_use_id']), text: contentText(block['content']) });
+  }
+  return blocks;
+}
+
+/** A tool result's content: a string, or an array of text blocks. */
+function contentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((item) => {
+      const block = record(item);
+      return typeof block['text'] === 'string' ? block['text'] : '';
+    })
+    .filter((text) => text !== '')
+    .join('\n');
+}
+
+function parseArguments(value: unknown): Record<string, unknown> | null {
+  if (typeof value === 'object' && value !== null) {
+    return record(value);
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === 'object' && parsed !== null ? record(parsed) : null;
+  } catch {
+    return null;
+  }
+}

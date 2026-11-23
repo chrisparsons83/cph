@@ -83,12 +83,12 @@ test('cph start then the wrapper launches the planned Route, logs its kind and d
   t.after(() => env.cleanup());
   await env.planLaunch();
 
-  const ghCalls = env.logs('gh').length;
+  const before = env.issueCalls();
   const result = await env.runWrapper({
     args: ['--prefill', '/implement 42', '--dangerously-skip-permissions'],
   });
   assert.equal(result.code, 0, result.output);
-  assert.equal(env.logs('gh').length, ghCalls, 'the wrapper does not re-read the issue or its labels');
+  assert.equal(env.issueCalls(), before, 'the wrapper does not re-read the issue or its labels');
 
   const started = startedEvent(env);
   assert.equal(started['kind'], 'implement');
@@ -200,10 +200,10 @@ test('--tier logs the override, keeps the Router pick, and the wrapper launches 
 
   // Labels now disagree with the plan; the wrapper must still run the planned Route.
   env.setIssue({ labels: [{ name: 'size:l' }, { name: 'verifiable:no' }] });
-  const ghCalls = env.logs('gh').length;
+  const before = env.issueCalls();
   const result = await env.runWrapper({ args: ['--prefill', '/implement 42'] });
   assert.equal(result.code, 0, result.output);
-  assert.equal(env.logs('gh').length, ghCalls);
+  assert.equal(env.issueCalls(), before);
 
   const started = startedEvent(env);
   assert.equal(started['tier'], 'opus-high');

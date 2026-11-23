@@ -211,6 +211,12 @@ test('Settled: escalated or abandoned, or done with a merged or closed PR; never
     started('att_merged', '2026-11-20T09:00:00Z'),
     ended('att_merged', '2026-11-20T10:00:00Z'),
     observedEvent('att_merged', '2026-11-20T11:00:00Z', { pr: { number: 7, state: 'merged' } }),
+    started('att_closed', '2026-11-20T09:00:00Z'),
+    ended('att_closed', '2026-11-20T10:00:00Z'),
+    observedEvent('att_closed', '2026-11-20T11:00:00Z', { pr: { number: 8, state: 'closed' } }),
+    started('att_pr_open', '2026-11-20T09:00:00Z'),
+    ended('att_pr_open', '2026-11-20T10:00:00Z'),
+    observedEvent('att_pr_open', '2026-11-20T11:00:00Z', { pr: { number: 9, state: 'open' } }),
     started('att_open', '2026-11-20T09:00:00Z'),
     event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_open', note: 'still going' }),
   ]);
@@ -220,6 +226,8 @@ test('Settled: escalated or abandoned, or done with a merged or closed PR; never
       ['att_abandoned', true],
       ['att_done', false],
       ['att_merged', true],
+      ['att_closed', true],
+      ['att_pr_open', false],
       ['att_open', false],
     ],
   );
@@ -243,5 +251,45 @@ test('a done Attempt whose snapshot found no transcript is not graded', () => {
     ended('att_1', '2026-11-20T10:00:00Z'),
     observedEvent('att_1', '2026-11-20T10:01:00Z', { transcripts: [], humanTurns: 0 }),
   ]);
+  assert.equal(attempts[0]?.grade, null);
+});
+
+test('Grade v1 counts a Hand commit as assistance', () => {
+  const { attempts } = project([
+    started('att_hand', '2026-11-20T09:00:00Z'),
+    ended('att_hand', '2026-11-20T10:00:00Z'),
+    observedEvent('att_hand', '2026-11-20T10:01:00Z', {
+      followUpTurns: 0,
+      commits: { harness: ['a'.repeat(40)], hand: ['b'.repeat(40)], uncertain: false },
+    }),
+
+    started('att_harness_only', '2026-11-20T09:00:00Z'),
+    ended('att_harness_only', '2026-11-20T10:00:00Z'),
+    observedEvent('att_harness_only', '2026-11-20T10:01:00Z', {
+      followUpTurns: 0,
+      commits: { harness: ['c'.repeat(40)], hand: [], uncertain: false },
+    }),
+  ]);
+
+  assert.deepEqual(
+    attempts.map((attempt) => [attempt.id, attempt.grade]),
+    [
+      ['att_hand', 'assisted'],
+      ['att_harness_only', 'clean'],
+    ],
+  );
+});
+
+test('an Attempt whose commit split is uncertain is not graded rather than guessed', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T10:01:00Z', {
+      followUpTurns: 0,
+      commits: { harness: ['a'.repeat(40)], hand: [], uncertain: true },
+    }),
+  ]);
+
+  assert.equal(attempts[0]?.commitsUncertain, true);
   assert.equal(attempts[0]?.grade, null);
 });

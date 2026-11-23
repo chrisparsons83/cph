@@ -80,17 +80,24 @@ it through `parentSession`. Both use the window from the Attempt's start up to t
 on the same path. The sessions are copied into `blobs/`, and an `attempt.observed` snapshot
 holds turn counts, hourly tokens per model, notional cost and Route drift. A dsh session is
 stored as its decompressed JSONL rather than the zstd file, so its tool calls and results stay
-readable. `cph collect` sweeps every Attempt that isn't Settled (`--all` re-collects those too)
-and lists open Attempts with no activity for 3 days. Raise Claude Code's
-`cleanupPeriodDays` (e.g. to 365) so a missed sweep can't lose a transcript.
+readable. The snapshot also splits the Attempt branch's commits into Harness commits and
+Hand commits (a commit is a Harness commit when its SHA or message appears in a `git commit` call's
+output; a message-only match, such as after a rebase, marks the split uncertain), and records
+the linked PR's URL, number, state, `mergedAt` and merge SHA. The PR comes from Claude's
+`pr-link` record, or from `gh pr list --head <branch> --state all` otherwise, and its state is
+refreshed on every sweep, so a done Attempt whose PR is merged or closed becomes Settled.
+`cph collect` sweeps every Attempt that isn't Settled (`--all` re-collects those too) and lists
+open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
+365) so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly
 closed tabs (with their `cph mark` command), then a Tier table in Ladder order for the last 7
-days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
+days, with Grade v1 (failed when escalated or abandoned; assisted after a Hand commit or more
+than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. `--json`
 prints the same report model.
 
-Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation, commit,
-PR and quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui`
+Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation,
+quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
 

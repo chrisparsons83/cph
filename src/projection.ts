@@ -41,11 +41,13 @@ export interface ProjectedAttempt {
   unmarked: boolean;
   /**
    * Grade v1, or null while it can't be judged: not ended, no end reason, or done but never
-   * collected. Hand commits aren't collected yet, so they count as none.
+   * collected.
    */
   grade: Grade | null;
   /** Its outcome can no longer change, so nothing more is collected about it. */
   settled: boolean;
+  /** The commit split was matched only by message, so Grade v1 can't be judged from it. */
+  commitsUncertain: boolean;
   /** The newest `attempt.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
@@ -106,6 +108,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         unmarked: false,
         grade: null,
         settled: false,
+        commitsUncertain: false,
         observed: null,
         annotations: {},
         verdicts: [],
@@ -162,6 +165,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.closedTab = attempt.ended?.['via'] === 'sighup';
     attempt.unmarked = !attempt.open && attempt.endReason === null;
     attempt.settled = !attempt.open && isSettled(attempt);
+    attempt.commitsUncertain = commitSplitUncertain(attempt.observed);
     attempt.grade = attempt.open ? null : gradeV1(attempt);
   }
 
@@ -184,8 +188,29 @@ function gradeV1(attempt: ProjectedAttempt): Grade | null {
   if (Array.isArray(transcripts) && transcripts.length === 0) {
     return null;
   }
+  // Guessing which commits are the Harness's would make the Grade itself a guess.
+  if (attempt.commitsUncertain) {
+    return null;
+  }
+  if (handCommitCount(attempt.observed) > 0) {
+    return 'assisted';
+  }
   const followUps = attempt.observed['followUpTurns'];
   return typeof followUps === 'number' && followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
+}
+
+function commitSplitUncertain(observed: StoredEvent | null): boolean {
+  const commits = observed?.['commits'];
+  return typeof commits === 'object' && commits !== null && (commits as { uncertain?: unknown }).uncertain === true;
+}
+
+function handCommitCount(observed: StoredEvent): number {
+  const commits = observed['commits'];
+  if (typeof commits !== 'object' || commits === null) {
+    return 0;
+  }
+  const hand = (commits as { hand?: unknown }).hand;
+  return Array.isArray(hand) ? hand.length : 0;
 }
 
 /** Escalated or abandoned, or done with its PR merged or closed in the newest snapshot. */
