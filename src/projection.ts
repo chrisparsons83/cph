@@ -2,6 +2,11 @@ import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import type { StoredEvent } from './store.js';
 
+export type Grade = 'clean' | 'assisted' | 'failed';
+
+/** More Follow-up turns than this makes a done Attempt assisted. */
+export const MAX_CLEAN_FOLLOW_UPS = 2;
+
 /**
  * Pure: turns the append-only event list into Attempts, Tickets and grader runs. Every
  * derived value is worked out here and never stored, so changing a rule re-judges old Attempts.
@@ -20,12 +25,19 @@ export interface ProjectedAttempt {
   /** Started by Escalation from a lower Tier. */
   viaEscalation: boolean;
   ended: StoredEvent | null;
-  /** Not ended yet. */
+  /** Not ended yet: no `attempt.ended`, and no end reason given later with `cph mark`. */
   open: boolean;
   /** Ended by closing the tab, so the end menu never ran. */
   closedTab: boolean;
   /** Ended with no end reason, even after annotations: it needs `cph mark`. */
   unmarked: boolean;
+  /**
+   * Grade v1, or null while it can't be judged: not ended, no end reason, or done but never
+   * collected. Hand commits aren't collected yet, so they count as none.
+   */
+  grade: Grade | null;
+  /** Its outcome can no longer change, so nothing more is collected about it. */
+  settled: boolean;
   /** The newest `attempt.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
@@ -78,6 +90,8 @@ export function project(events: readonly StoredEvent[]): Projection {
         open: true,
         closedTab: false,
         unmarked: false,
+        grade: null,
+        settled: false,
         observed: null,
         annotations: {},
         verdicts: [],
@@ -130,9 +144,11 @@ export function project(events: readonly StoredEvent[]): Projection {
       annotations.routeAgain ?? (end['routeAgain'] as boolean | null | undefined) ?? null;
     attempt.blame = annotations.blame ?? (end['blame'] as Blame | null | undefined) ?? null;
     attempt.note = annotations.note ?? null;
-    attempt.open = attempt.ended === null;
+    attempt.open = attempt.ended === null && attempt.endReason === null;
     attempt.closedTab = attempt.ended?.['via'] === 'sighup';
     attempt.unmarked = !attempt.open && attempt.endReason === null;
+    attempt.settled = !attempt.open && isSettled(attempt);
+    attempt.grade = attempt.open ? null : gradeV1(attempt);
   }
 
   return {
@@ -140,6 +156,36 @@ export function project(events: readonly StoredEvent[]): Projection {
     tickets: [...tickets.values()],
     graderRuns: [...graderRuns.values()],
   };
+}
+
+function gradeV1(attempt: ProjectedAttempt): Grade | null {
+  if (endedInFailure(attempt)) {
+    return 'failed';
+  }
+  if (attempt.endReason !== 'done' || attempt.observed === null) {
+    return null;
+  }
+  // A snapshot that found no transcript is no evidence of a clean Attempt.
+  const transcripts = attempt.observed['transcripts'];
+  if (Array.isArray(transcripts) && transcripts.length === 0) {
+    return null;
+  }
+  const followUps = attempt.observed['followUpTurns'];
+  return typeof followUps === 'number' && followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
+}
+
+/** Escalated or abandoned, or done with its PR merged or closed in the newest snapshot. */
+function isSettled(attempt: ProjectedAttempt): boolean {
+  if (endedInFailure(attempt)) {
+    return true;
+  }
+  const pr = attempt.observed?.['pr'];
+  const state = typeof pr === 'object' && pr !== null ? (pr as { state?: unknown }).state : null;
+  return attempt.endReason === 'done' && (state === 'merged' || state === 'closed');
+}
+
+function endedInFailure(attempt: ProjectedAttempt): boolean {
+  return attempt.endReason === 'escalated' || attempt.endReason === 'abandoned';
 }
 
 function ticketKey(ticket: unknown): string {

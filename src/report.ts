@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 
 import { END_REASONS } from './attempt.js';
+import { sweep } from './collector.js';
 import { DEFAULT_CONFIG_PATH, loadConfig, type Config } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
@@ -15,6 +16,10 @@ export interface TierRow {
   attempts: number;
   /** How many of those Attempts arrived by Escalation. */
   viaEscalation: number;
+  /** Grade v1 counts; Attempts that can't be graded yet are in none of them. */
+  clean: number;
+  assisted: number;
+  failed: number;
   done: number;
   escalated: number;
   abandoned: number;
@@ -87,6 +92,9 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
 const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name'>, string]> = [
   ['attempts', 'Attempts'],
   ['viaEscalation', 'via Esc'],
+  ['clean', 'clean'],
+  ['assisted', 'assisted'],
+  ['failed', 'failed'],
   ['done', 'done'],
   ['escalated', 'escalated'],
   ['abandoned', 'abandoned'],
@@ -143,19 +151,23 @@ export function runReport(args: string[], context: CommandContext): number {
   }
 
   const config = loadConfig(context.env['CPH_CONFIG'] || DEFAULT_CONFIG_PATH);
-  const projection = project(new EventStore({ env: context.env }).readEvents());
+  const store = new EventStore({ env: context.env });
+  // What the report shows is never staler than the transcripts on disk.
+  sweep(store, context.env);
+  const projection = project(store.readEvents());
   const report = buildReport(projection, config, new Date(), days);
   context.stdout.write(values.json ? `${JSON.stringify(report)}\n` : renderReport(report));
   return 0;
 }
 
 function emptyRow(name: string): TierRow {
-  return { name, attempts: 0, viaEscalation: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0 };
+  return { name, attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0 };
 }
 
 function count(row: TierRow, attempt: ProjectedAttempt): void {
   row.attempts += 1;
   if (attempt.viaEscalation) row.viaEscalation += 1;
+  if (attempt.grade !== null) row[attempt.grade] += 1;
   if (attempt.endReason !== null) row[attempt.endReason] += 1;
   if (attempt.open) row.open += 1;
   if (attempt.unmarked) row.unmarked += 1;

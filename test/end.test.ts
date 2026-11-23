@@ -342,8 +342,9 @@ function seedStarted(env: TestEnv, attempt: string, worktree: string): void {
   });
 }
 
+/** The end and annotation events; collection snapshots are tested in collect.test.ts. */
 function events(env: TestEnv): Event[] {
-  return env.events() as Event[];
+  return (env.events() as Event[]).filter((event) => event.type !== 'attempt.observed');
 }
 
 function endFields(event: Event | undefined): Record<string, unknown> {

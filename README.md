@@ -21,13 +21,21 @@ the end with no reason. From a worktree's shell:
 - `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]` appends a
   correction (`attempt.annotated`) afterwards.
 
-`cph report [--json] [--days N]` lists Attempts ended with no reason, mostly closed tabs (with
-their `cph mark` command), then a Tier table in Ladder order for the last 7 days, with Off-Ladder Routes below a
-divider. `--json` prints the same report model.
+After the end menu, the wrapper collects the Attempt: it reads every Claude transcript in the
+worktree's project folder (and subagent files) from the Attempt's start up to the next Attempt
+on the same path, copies them into `blobs/`, and appends an `attempt.observed` snapshot with
+turn counts, hourly tokens per model, notional cost and Route drift. `cph collect` sweeps every
+Attempt that isn't Settled (`--all` re-collects those too) and lists open Attempts with no
+activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to 365) so a missed sweep
+can't lose a transcript.
+
+`cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly
+closed tabs (with their `cph mark` command), then a Tier table in Ladder order for the last 7
+days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
+prints the same report model.
 
 Still to come: the countdown and Override menu, Escalation, the dsh wrapper, `cph start`,
-collection, grading, and Grades and costs in the
-report. Until the dsh wrapper lands, a Route that needs `dsh-tui`
+commit, PR and quota collection, grading, and costs in the report. Until the dsh wrapper lands, a Route that needs `dsh-tui`
 (such as S + Verifiable) refuses with a clear error rather than running unlogged.
 
 ## Install

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -86,6 +87,9 @@ interface TierRow {
   open: number;
   unmarked: number;
   overrides: number;
+  clean: number;
+  assisted: number;
+  failed: number;
 }
 
 interface ReportModel {
@@ -115,6 +119,9 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
     name,
     attempts: 0,
     viaEscalation: 0,
+    clean: 0,
+    assisted: 0,
+    failed: 0,
     done: 0,
     escalated: 0,
     abandoned: 0,
@@ -125,8 +132,8 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
   });
   assert.deepEqual(report.tiers, [
     row('flash-high', {}),
-    row('haiku-high', { attempts: 1, abandoned: 1, overrides: 1 }),
-    row('sonnet-high', { attempts: 3, escalated: 1, open: 1, unmarked: 1 }),
+    row('haiku-high', { attempts: 1, failed: 1, abandoned: 1, overrides: 1 }),
+    row('sonnet-high', { attempts: 3, failed: 1, escalated: 1, open: 1, unmarked: 1 }),
     row('opus-medium', { attempts: 1, viaEscalation: 1, done: 1 }),
     row('opus-high', {}),
   ]);
@@ -206,4 +213,38 @@ test('cph report with an empty log says nothing needs you', async (t) => {
   assert.equal(result.code, 0, result.output);
   assert.match(result.output, /Needs you: nothing/);
   assert.doesNotMatch(result.output, /---/);
+});
+
+test('cph report collects first, then shows Grade v1 per Tier', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const worktree = (name: string): string => `${env.worktree}-${name}`;
+
+  start(env, 'att_clean', 1, ago(2), { worktree: worktree('clean') });
+  end(env, 'att_clean', ago(1.9));
+  start(env, 'att_assisted', 2, ago(2), { worktree: worktree('assisted') });
+  end(env, 'att_assisted', ago(1.9));
+  start(env, 'att_failed', 3, ago(2), { worktree: worktree('failed') });
+  end(env, 'att_failed', ago(1.9), { reason: 'abandoned' });
+  start(env, 'att_open', 4, ago(1), { worktree: worktree('open') });
+
+  // Grades come only from collected transcripts: one Follow-up turn here, three below.
+  new SessionFixture(env.claudeConfig, worktree('clean'))
+    .human(ago(1.99), 'build it')
+    .human(ago(1.98), 'also the footer')
+    .write();
+  new SessionFixture(env.claudeConfig, worktree('assisted'))
+    .human(ago(1.99), 'build it')
+    .human(ago(1.98), 'no, the other button')
+    .human(ago(1.97), 'add a test')
+    .human(ago(1.96), 'fix the lint error')
+    .write();
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReportModel;
+  const sonnet = report.tiers.find((tier) => tier.name === 'sonnet-high');
+  assert.deepEqual([sonnet?.clean, sonnet?.assisted, sonnet?.failed], [1, 1, 1]);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /clean +assisted +failed/);
+  assert.match(text, /sonnet-high +4 +0 +1 +1 +1\b/);
 });
