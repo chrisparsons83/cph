@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -41,6 +42,7 @@ export interface TestEnv {
   bin: string;
   realBin: string;
   cphHome: string;
+  pendingDir: string;
   worktree: string;
   claudeConfig: string;
   dshHome: string;
@@ -51,6 +53,10 @@ export interface TestEnv {
   runWrapper(options?: RunOptions): Promise<ProcessResult>;
   startWrapper(options?: RunOptions): PtySession;
   runCli(args: string[], options?: RunOptions): Promise<ProcessResult>;
+  /** Runs `cph start` for issue 42 (by default) through the real CLI and stub Orca. */
+  planLaunch(options?: PlanOptions): Promise<void>;
+  /** The pending-launch records currently waiting in the store. */
+  readPendingLaunches(): Array<Record<string, unknown>>;
   logs(name: string): StubCall[];
   events(): Array<Record<string, unknown>>;
   /** Appends a raw line to the event log, as an earlier `cph` run would have. */
@@ -59,6 +65,14 @@ export interface TestEnv {
   setWorktree(patch: Record<string, unknown>): void;
   setIssue(patch: Record<string, unknown>): void;
   cleanup(): void;
+}
+
+export interface PlanOptions {
+  issue?: number;
+  kind?: 'implement' | 'diagnose';
+  /** Extra `cph start` flags. */
+  args?: string[];
+  env?: Record<string, string | undefined>;
 }
 
 export interface RunOptions {
@@ -95,6 +109,7 @@ export function createTestEnv(): TestEnv {
   const bin = join(root, 'bin');
   const realBin = join(root, 'real-bin');
   const cphHome = join(root, 'store');
+  const pendingDir = join(cphHome, 'pending');
   const worktree = join(root, 'worktree');
   const claudeConfig = join(root, 'claude-config');
   const dshHome = join(root, 'dsh-home');
@@ -233,12 +248,36 @@ export function createTestEnv(): TestEnv {
     return runWithPipes(CLI_PATH, args, options.cwd ?? worktree, environment(options.env));
   }
 
+  async function planLaunch(options: PlanOptions = {}): Promise<void> {
+    const args = [
+      'start',
+      String(options.issue ?? 42),
+      '--kind',
+      options.kind ?? 'implement',
+      ...(options.args ?? []),
+    ];
+    const result = await runCli(args, { env: options.env });
+    if (result.code !== 0) {
+      throw new Error(`cph start failed: ${result.output}`);
+    }
+  }
+
+  function readPendingLaunches(): Array<Record<string, unknown>> {
+    if (!existsSync(pendingDir)) {
+      return [];
+    }
+    return readdirSync(pendingDir)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => JSON.parse(readFileSync(join(pendingDir, file), 'utf8')) as Record<string, unknown>);
+  }
+
   return {
     root,
     home,
     bin,
     realBin,
     cphHome,
+    pendingDir,
     worktree,
     claudeConfig,
     dshHome,
@@ -249,6 +288,8 @@ export function createTestEnv(): TestEnv {
     runWrapper,
     startWrapper,
     runCli,
+    planLaunch,
+    readPendingLaunches,
     logs(name: string): StubCall[] {
       const path = join(logs, `${name}.jsonl`);
       if (!existsSync(path)) {
@@ -479,6 +520,10 @@ if (name === 'claude') {
 } else if (name === 'orca-ide') {
   if (args[0] === 'worktree' && args[1] === 'show') {
     process.stdout.write(read('worktree.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'worktree' && args[1] === 'create') {
+    process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new' } } }) + '\\n');
     process.exit(0);
   }
   if (args[0] === 'terminal' && args[1] === 'send') {

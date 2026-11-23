@@ -24,6 +24,9 @@ const HARNESS_RULES: Record<
 
 const MODEL_ALIASES = new Set(['opus', 'sonnet', 'haiku', 'fable', 'best', 'opusplan', 'default']);
 
+/** Short names accepted for `--route`, alongside the Harness IDs the config uses. */
+const HARNESS_ALIASES: Record<string, Harness> = { claude: 'claude-code', dsh: 'dsh-tui' };
+
 export const RULE_KEYS = [
   'S:yes',
   'S:no',
@@ -61,6 +64,8 @@ export interface Config {
   /** Lowest rung first. */
   ladder: Tier[];
   rules: Record<RuleKey, string>;
+  /** The fixed Route for Planning sessions; it is not on the Ladder. */
+  planning: RouteChoice;
   grader: RouteChoice;
   headroom: HeadroomConfig;
 }
@@ -94,22 +99,32 @@ export function validateConfig(value: unknown, source = 'config'): Config {
 
   const ladder = validateLadder(root['ladder'], `${source}: ladder`);
   const rules = validateRules(root['rules'], ladder, `${source}: rules`);
+  const planning = validateRouteChoice(root['planning'], `${source}: planning`);
   const grader = validateRouteChoice(root['grader'], `${source}: grader`);
   const headroom = validateHeadroom(root['headroom'], `${source}: headroom`);
 
-  return { version, ladder, rules, grader, headroom };
+  return { version, ladder, rules, planning, grader, headroom };
 }
 
-export function routeForTier(
-  tier: Tier,
-  harnessVersions: Partial<Record<Harness, string | null>> = {},
-): Route {
-  return {
-    harness: tier.harness,
-    harnessVersion: harnessVersions[tier.harness] ?? null,
-    model: tier.model,
-    effort: tier.effort,
-  };
+/** Looks up a Tier by name, as `--tier` and Escalation do. */
+export function tierByName(config: Config, name: string): Tier {
+  const tier = config.ladder.find((candidate) => candidate.name === name);
+  if (tier === undefined) {
+    const names = config.ladder.map((candidate) => candidate.name).join(', ');
+    throw new CphError(`no Tier "${name}" in the Ladder; one of ${names}`);
+  }
+  return tier;
+}
+
+/** Parses `--route <harness>:<model>:<effort>`, accepting `claude` and `dsh` for the harnesses. */
+export function parseRouteSpec(spec: string): RouteChoice {
+  const parts = spec.split(':');
+  if (parts.length !== 3) {
+    throw new CphError(`--route must be <harness>:<model>:<effort>, not "${spec}"`);
+  }
+  const [harnessName, model, effort] = parts as [string, string, string];
+  const harness = HARNESS_ALIASES[harnessName.toLowerCase()] ?? harnessName;
+  return validateRouteChoice({ harness, model, effort }, '--route');
 }
 
 function validateLadder(value: unknown, where: string): Tier[] {

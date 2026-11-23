@@ -7,10 +7,27 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
 ## Current state
 
-This is the first slice: the **routed Claude launch** from Orca. When Orca starts Build from a
-linked issue, `cph-claude` picks the starting Tier, starts Claude Code with its pinned model,
-effort and session ID, and appends `attempt.started` to the event store. Launches with no
-linked issue, and non-interactive calls, pass straight through to the real `claude`.
+Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
+Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
+a pending-launch record into the store, then calls
+`orca-ide worktree create --issue N --agent <claude|dsh> --prompt <skill command>`. The prompt
+is `/implement N` or `/diagnosing-bugs N`.
+
+The wrapper (`cph-claude`) routes **only** launches cph set up. It finds the pending-launch
+record through the worktree's Orca info, launches that pinned Route with no further routing,
+deletes the record, and appends `attempt.started` with its `kind`. Every other launch — Orca's
+own "create from issue", anything started by hand, and non-interactive calls — passes straight
+through to the real `claude` and is not logged.
+
+`cph start` flags:
+
+- `--size s|m|l` and `--verifiable yes|no` beat the issue's labels and are recorded with
+  source `flag`;
+- `--tier <name>` runs the named Ladder Tier and logs the tag `override`, while the
+  Router's pick is still recorded next to it;
+- `--route <harness>:<model>:<effort>` runs an Off-Ladder Route, logging `tier: null` and the
+  tag `off-ladder`;
+- `--note <text>` is logged on the Attempt.
 
 When Claude exits, a one-key end menu asks done / abandon, then the optional "route again?"
 and Blame questions (any other key skips), and appends `attempt.ended`. Closing the tab records
@@ -34,9 +51,10 @@ closed tabs (with their `cph mark` command), then a Tier table in Ladder order f
 days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
 prints the same report model.
 
-Still to come: the countdown and Override menu, Escalation, the dsh wrapper, `cph start`,
-commit, PR and quota collection, grading, and costs in the report. Until the dsh wrapper lands, a Route that needs `dsh-tui`
-(such as S + Verifiable) refuses with a clear error rather than running unlogged.
+Still to come: the page and its start buttons, Escalation, the dsh wrapper, commit, PR and
+quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui` (such
+as S + Verifiable) works — Orca is asked for the dsh agent and never a model — but running it
+under cph waits for the dsh wrapper.
 
 ## Install
 
@@ -66,8 +84,8 @@ that resolves to `cph-claude`.
 ## Config
 
 The hand-edited config lives at [`config/cph.json`](./config/cph.json). One `version` number
-covers the Ladder, the Size × Verifiable rule table, the grader Route and the Headroom
-thresholds; every Attempt records it as `ladderVersion`. Model IDs are pinned, never aliases.
+covers the Ladder, the Size × Verifiable rule table, the Planning Route, the grader Route and
+the Headroom thresholds; every Attempt records it as `ladderVersion`. Model IDs are pinned, never aliases.
 
 Bump `version` whenever the Ladder or the rule table changes, so old Attempts stay tied to the
 rules they ran under. `cph config` prints the effective config.
@@ -78,7 +96,8 @@ Everything is written to `$CPH_HOME`:
 
 - `events.jsonl` — append-only events;
 - `quota.jsonl` — quota samples;
-- `blobs/` — content-addressed, zstd-compressed spec and prompt text.
+- `blobs/` — content-addressed, zstd-compressed spec and prompt text;
+- `pending/` — pending-launch records waiting for their Orca worktree.
 
 `$CPH_HOME` defaults to `$XDG_DATA_HOME/cph`, then `~/.local/share/cph`. Nothing is written
 into project repos. `cph paths` prints the resolved locations.

@@ -38,6 +38,17 @@ _Avoid_: Testable, checked
 One run of one Route against a Ticket, in its own worktree. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
 
+**Launch planner**:
+The one path a routed launch starts through: it works out the Route and the skill-command
+prompt, writes a pending-launch record, and asks Orca to open the worktree. It does not choose
+the Route; the Router does.
+_Avoid_: Dispatcher, launcher
+
+**Pending launch**:
+A record the launch planner writes just before Orca creates the worktree. Its presence is the
+only reason the wrapper routes a launch; the wrapper deletes it as it starts the Attempt.
+_Avoid_: Launch request, queued launch
+
 ### Routing
 
 **Harness**:

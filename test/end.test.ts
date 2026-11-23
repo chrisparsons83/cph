@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { createTestEnv, END_MENU_PROMPTS, type TestEnv } from './helpers/harness.js';
 
-const ORCA_ARGS = ['--prefill', 'https://github.com/acme/widgets/issues/42'];
+const ORCA_ARGS = ['--prefill', '/implement 42'];
 
 interface Event {
   type: string;
@@ -17,6 +17,7 @@ test('the end menu records the reason, route again and Blame once the Harness ex
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['a', 'n', 's'] });
   assert.equal(result.code, 0, result.output);
 
@@ -37,6 +38,7 @@ test('skipped end-menu questions are recorded as null', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['d', '\r', 'q'] });
   assert.equal(result.code, 0, result.output);
 
@@ -55,6 +57,7 @@ test('the end menu ignores keys that are not an end reason', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS });
   await session.waitFor(END_MENU_PROMPTS[0]!);
   session.type('z');
@@ -76,6 +79,7 @@ test('the wrapper exits with the Harness exit code after the end menu', async (t
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const result = await env.runWrapper({ args: ORCA_ARGS, env: { STUB_CLAUDE_EXIT: '3' } });
   assert.equal(result.code, 3, result.output);
   assert.equal(events(env)[1]?.['reason'], 'done');
@@ -85,6 +89,7 @@ test('closing the tab at the end menu records the end with no reason and asks no
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS });
   await session.waitFor(END_MENU_PROMPTS[0]!);
   session.signal('SIGHUP');
@@ -108,6 +113,7 @@ test('closing the tab while the Harness runs records the end and hangs up the Ha
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS, env: { STUB_CLAUDE_HANG: '1' } });
   await session.waitFor(/claude stub running/);
   session.signal('SIGHUP');
@@ -128,6 +134,7 @@ test('cph done from the worktree ends the running Attempt, and the end menu is s
   t.after(() => env.cleanup());
 
   const quit = join(env.root, 'quit');
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS, env: { STUB_CLAUDE_UNTIL_FILE: quit } });
   await session.waitFor(/claude stub running/);
 
@@ -155,6 +162,7 @@ test('closing the tab after cph done writes nothing more', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS, env: { STUB_CLAUDE_HANG: '1' } });
   await session.waitFor(/claude stub running/);
   assert.equal((await env.runCli(['abandon'])).code, 0);
@@ -253,6 +261,7 @@ test('cph mark appends a correction and leaves earlier lines untouched', async (
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
+  await env.planLaunch();
   const session = env.startWrapper({ args: ORCA_ARGS, env: { STUB_CLAUDE_HANG: '1' } });
   await session.waitFor(/claude stub running/);
   session.signal('SIGHUP');
