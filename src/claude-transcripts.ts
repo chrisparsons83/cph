@@ -1,68 +1,25 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Route } from './config.js';
 import { homeDirectory } from './home.js';
+import {
+  addTokens,
+  emptyActivity,
+  hourOf,
+  parseJsonLines,
+  RouteDriftTracker,
+  sortedTokens,
+  touchActivity,
+  type ActivityWindow,
+  type HarnessActivity,
+  type TokenBucket,
+} from './transcripts.js';
 
 /**
  * Reads what a Claude Code Attempt left in `<config>/projects/<worktree folder>/`: every
  * top-level session file (a `/clear` starts a new one) and its subagent files. Only records
  * inside the Attempt's time window count.
  */
-
-export interface TranscriptFile {
-  path: string;
-  content: string;
-  /** A subagent session, kept in `<session>/subagents/`. */
-  subagent: boolean;
-}
-
-export interface ClaudeActivity {
-  /** Every file with activity inside the window, top-level sessions first. */
-  files: TranscriptFile[];
-  startedAt: string | null;
-  lastActivityAt: string | null;
-  humanTurns: number;
-  commandTurns: number;
-  followUpTurns: number;
-  /** Per hour and model, oldest hour first, each response counted once by `message.id`. */
-  tokens: TokenBucket[];
-  /**
-   * Claude Code's own running `totalCostUSD`: the last one in each session file with activity in
-   * the window, summed. It is whole-session, so a session that spans two Attempts on one path
-   * counts for both. A size measure, never dollars.
-   */
-  notionalCostUSD: number;
-  routeDrift: RouteDrift[];
-}
-
-export interface TokenBucket {
-  /** The start of the hour, as `YYYY-MM-DDTHH:00:00Z`. */
-  hour: string;
-  model: string;
-  inputMiss: number;
-  inputHit: number;
-  cacheWrite: number;
-  output: number;
-}
-
-export interface RouteDrift {
-  at: string;
-  field: 'model' | 'effort';
-  from: string;
-  to: string;
-}
-
-export interface ActivityWindow {
-  configDir: string;
-  worktree: string;
-  /** Records at or after this instant count. */
-  from: Date;
-  /** Records before this instant count; null means no later Attempt used the path. */
-  until: Date | null;
-  /** The pinned Route the Attempt was logged with; drift is measured from it. */
-  route: Pick<Route, 'model' | 'effort'>;
-}
 
 /** `CLAUDE_CONFIG_DIR`, else `~/.claude`. */
 export function claudeConfigDir(env: NodeJS.ProcessEnv): string {
@@ -77,18 +34,8 @@ export function projectFolder(configDir: string, worktree: string): string {
 
 type TranscriptRecord = Record<string, unknown>;
 
-export function readClaudeActivity(window: ActivityWindow): ClaudeActivity {
-  const activity: ClaudeActivity = {
-    files: [],
-    startedAt: null,
-    lastActivityAt: null,
-    humanTurns: 0,
-    commandTurns: 0,
-    followUpTurns: 0,
-    tokens: [],
-    notionalCostUSD: 0,
-    routeDrift: [],
-  };
+export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
+  const activity = emptyActivity();
   const buckets = new Map<string, TokenBucket>();
   const seenMessages = new Set<string>();
   const assistantRecords: TranscriptRecord[] = [];
@@ -97,17 +44,12 @@ export function readClaudeActivity(window: ActivityWindow): ClaudeActivity {
     const message = assistantMessage(record);
     if (message === null || seenMessages.has(message.id)) return;
     seenMessages.add(message.id);
-    const hour = `${(record['timestamp'] as string).slice(0, 13)}:00:00Z`;
-    const key = `${hour} ${message.model}`;
-    let bucket = buckets.get(key);
-    if (bucket === undefined) {
-      bucket = { hour, model: message.model, inputMiss: 0, inputHit: 0, cacheWrite: 0, output: 0 };
-      buckets.set(key, bucket);
-    }
-    bucket.inputMiss += message.usage.input_tokens;
-    bucket.inputHit += message.usage.cache_read_input_tokens;
-    bucket.cacheWrite += message.usage.cache_creation_input_tokens;
-    bucket.output += message.usage.output_tokens;
+    addTokens(buckets, hourOf(Date.parse(record['timestamp'] as string)), message.model, {
+      inputMiss: message.usage.input_tokens,
+      inputHit: message.usage.cache_read_input_tokens,
+      cacheWrite: message.usage.cache_creation_input_tokens,
+      output: message.usage.output_tokens,
+    });
   };
 
   const inWindow = (record: TranscriptRecord): boolean => {
@@ -118,19 +60,13 @@ export function readClaudeActivity(window: ActivityWindow): ClaudeActivity {
     return at >= window.from.getTime() && (window.until === null || at < window.until.getTime());
   };
 
-  const touch = (record: TranscriptRecord): void => {
-    const at = record['timestamp'] as string;
-    if (activity.startedAt === null || at < activity.startedAt) activity.startedAt = at;
-    if (activity.lastActivityAt === null || at > activity.lastActivityAt) activity.lastActivityAt = at;
-  };
-
-  const folder = projectFolder(window.configDir, window.worktree);
+  const folder = projectFolder(window.home, window.worktree);
   for (const session of sessionFiles(folder)) {
     const content = readFileSync(session, 'utf8');
-    const records = parse(content).filter(inWindow);
+    const records = parseJsonLines(content).filter(inWindow);
     const subagents = subagentFiles(session)
       .map((path) => ({ path, content: readFileSync(path, 'utf8') }))
-      .map((file) => ({ ...file, records: parse(file.content).filter(inWindow) }))
+      .map((file) => ({ ...file, records: parseJsonLines(file.content).filter(inWindow) }))
       .filter((file) => file.records.length > 0);
     if (records.length === 0 && subagents.length === 0) {
       continue;
@@ -139,7 +75,7 @@ export function readClaudeActivity(window: ActivityWindow): ClaudeActivity {
     activity.files.push({ path: session, content, subagent: false });
     activity.notionalCostUSD += lastCostState(content);
     for (const record of records) {
-      touch(record);
+      touchActivity(activity, record['timestamp'] as string);
       countTokens(record);
       if (assistantMessage(record) !== null) assistantRecords.push(record);
       if (isHumanTurn(record)) {
@@ -150,44 +86,30 @@ export function readClaudeActivity(window: ActivityWindow): ClaudeActivity {
     for (const file of subagents) {
       activity.files.push({ path: file.path, content: file.content, subagent: true });
       for (const record of file.records) {
-        touch(record);
+        touchActivity(activity, record['timestamp'] as string);
         countTokens(record);
       }
     }
   }
 
-  activity.tokens = [...buckets.values()].sort(
-    (a, b) => a.hour.localeCompare(b.hour) || a.model.localeCompare(b.model),
-  );
+  activity.tokens = sortedTokens(buckets);
   activity.notionalCostUSD = Math.round(activity.notionalCostUSD * 1e6) / 1e6;
-  activity.routeDrift = routeDrift(assistantRecords, window.route);
+
+  const drift = new RouteDriftTracker(window.route);
+  const ordered = [...assistantRecords].sort((a, b) =>
+    String(a['timestamp']).localeCompare(String(b['timestamp'])),
+  );
+  for (const record of ordered) {
+    drift.apply(
+      record['timestamp'] as string,
+      assistantMessage(record)?.model,
+      typeof record['effort'] === 'string' ? record['effort'] : undefined,
+    );
+  }
+  activity.routeDrift = drift.drift;
 
   activity.followUpTurns = Math.max(0, activity.humanTurns - activity.commandTurns - 1);
   return activity;
-}
-
-/**
- * Changes in `(model, effort)` across the top-level sessions' responses, starting from the
- * pinned Route. Subagents run on their own models by design, so they never count.
- */
-function routeDrift(records: TranscriptRecord[], route: Pick<Route, 'model' | 'effort'>): RouteDrift[] {
-  const drift: RouteDrift[] = [];
-  let current: { model: string; effort: string } = { model: route.model, effort: route.effort };
-  const ordered = [...records].sort((a, b) => String(a['timestamp']).localeCompare(String(b['timestamp'])));
-  for (const record of ordered) {
-    const at = record['timestamp'] as string;
-    const model = assistantMessage(record)?.model;
-    const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
-    if (model !== undefined && model !== current.model) {
-      drift.push({ at, field: 'model', from: current.model, to: model });
-      current = { ...current, model };
-    }
-    if (effort !== undefined && effort !== current.effort) {
-      drift.push({ at, field: 'effort', from: current.effort, to: effort });
-      current = { ...current, effort };
-    }
-  }
-  return drift;
 }
 
 interface Usage {
@@ -224,7 +146,7 @@ function assistantMessage(record: TranscriptRecord): { id: string; model: string
 /** `cost-state` records hold the session's running total, so the last one is the session's cost. */
 function lastCostState(content: string): number {
   let total = 0;
-  for (const record of parse(content)) {
+  for (const record of parseJsonLines(content)) {
     if (record['type'] === 'cost-state' && typeof record['totalCostUSD'] === 'number') {
       total = record['totalCostUSD'];
     }
@@ -252,21 +174,6 @@ function subagentFiles(session: string): string[] {
     .filter((name) => name.endsWith('.jsonl'))
     .sort()
     .map((name) => join(directory, name));
-}
-
-/** Lines Claude Code was still writing, or that are otherwise unreadable, are skipped. */
-function parse(content: string): TranscriptRecord[] {
-  const records: TranscriptRecord[] = [];
-  for (const line of content.split('\n')) {
-    if (line.trim() === '') continue;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (typeof parsed === 'object' && parsed !== null) records.push(parsed as TranscriptRecord);
-    } catch {
-      // A partial last line from a live session.
-    }
-  }
-  return records;
 }
 
 function isHumanTurn(record: TranscriptRecord): boolean {

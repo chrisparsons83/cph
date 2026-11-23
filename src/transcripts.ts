@@ -1,0 +1,147 @@
+import type { Route } from './config.js';
+
+/** The parts of a Harness's leftover transcripts that every collector reads the same way. */
+
+export interface TranscriptFile {
+  path: string;
+  content: string;
+  /** A subagent session, rather than one started from the worktree. */
+  subagent: boolean;
+}
+
+export interface TokenBucket {
+  /** The start of the hour, as `YYYY-MM-DDTHH:00:00Z`. */
+  hour: string;
+  model: string;
+  inputMiss: number;
+  inputHit: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export type TokenCounts = Omit<TokenBucket, 'hour' | 'model'>;
+
+export interface RouteDrift {
+  at: string;
+  field: 'model' | 'effort';
+  from: string;
+  to: string;
+}
+
+export interface ActivityWindow {
+  /** The Harness's home directory holding its session logs. */
+  home: string;
+  worktree: string;
+  /** Records at or after this instant count. */
+  from: Date;
+  /** Records before this instant count; null means no later Attempt used the path. */
+  until: Date | null;
+  /** The pinned Route the Attempt was logged with; drift is measured from it. */
+  route: Pick<Route, 'model' | 'effort'>;
+}
+
+export interface HarnessActivity {
+  /** Every file with activity inside the window, top-level sessions first. */
+  files: TranscriptFile[];
+  startedAt: string | null;
+  lastActivityAt: string | null;
+  humanTurns: number;
+  commandTurns: number;
+  followUpTurns: number;
+  /** Per hour and model, oldest hour first, each response counted once. */
+  tokens: TokenBucket[];
+  /**
+   * A size measure, never dollars: Claude Code's own running `totalCostUSD`, summed over its
+   * session files. A Harness that only reports tokens leaves it at 0.
+   */
+  notionalCostUSD: number;
+  routeDrift: RouteDrift[];
+}
+
+export function emptyActivity(): HarnessActivity {
+  return {
+    files: [],
+    startedAt: null,
+    lastActivityAt: null,
+    humanTurns: 0,
+    commandTurns: 0,
+    followUpTurns: 0,
+    tokens: [],
+    notionalCostUSD: 0,
+    routeDrift: [],
+  };
+}
+
+/** The hour a moment falls in, as the bucket key `YYYY-MM-DDTHH:00:00Z`. */
+export function hourOf(at: number): string {
+  return `${new Date(at).toISOString().slice(0, 13)}:00:00Z`;
+}
+
+/** Widen the window to include one record's timestamp. */
+export function touchActivity(activity: HarnessActivity, at: string): void {
+  if (activity.startedAt === null || at < activity.startedAt) activity.startedAt = at;
+  if (activity.lastActivityAt === null || at > activity.lastActivityAt) activity.lastActivityAt = at;
+}
+
+/** Add one response's usage to its hour-and-model bucket, creating the bucket if needed. */
+export function addTokens(
+  buckets: Map<string, TokenBucket>,
+  hour: string,
+  model: string,
+  counts: TokenCounts,
+): void {
+  const key = `${hour} ${model}`;
+  let bucket = buckets.get(key);
+  if (bucket === undefined) {
+    bucket = { hour, model, inputMiss: 0, inputHit: 0, cacheWrite: 0, output: 0 };
+    buckets.set(key, bucket);
+  }
+  bucket.inputMiss += counts.inputMiss;
+  bucket.inputHit += counts.inputHit;
+  bucket.cacheWrite += counts.cacheWrite;
+  bucket.output += counts.output;
+}
+
+export function sortedTokens(buckets: Map<string, TokenBucket>): TokenBucket[] {
+  return [...buckets.values()].sort((a, b) => a.hour.localeCompare(b.hour) || a.model.localeCompare(b.model));
+}
+
+/** Parse JSONL, skipping lines a live session was still writing or that are otherwise unreadable. */
+export function parseJsonLines(content: string): Array<Record<string, unknown>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (typeof parsed === 'object' && parsed !== null) rows.push(parsed as Record<string, unknown>);
+    } catch {
+      // A partial last line; the rest of the file is still worth reading.
+    }
+  }
+  return rows;
+}
+
+/**
+ * Changes in `(model, effort)` from the pinned Route. Callers feed it records in log order;
+ * one tracker spans every top-level session so a `/clear` or overlapping session cannot reset
+ * the Route and report the same change twice.
+ */
+export class RouteDriftTracker {
+  readonly drift: RouteDrift[] = [];
+  private current: { model: string; effort: string };
+
+  constructor(route: Pick<Route, 'model' | 'effort'>) {
+    this.current = { model: route.model, effort: route.effort };
+  }
+
+  apply(at: string, model: unknown, effort: unknown): void {
+    if (typeof model === 'string' && model !== this.current.model) {
+      this.drift.push({ at, field: 'model', from: this.current.model, to: model });
+      this.current.model = model;
+    }
+    if (typeof effort === 'string' && effort !== this.current.effort) {
+      this.drift.push({ at, field: 'effort', from: this.current.effort, to: effort });
+      this.current.effort = effort;
+    }
+  }
+}
