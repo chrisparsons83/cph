@@ -3,6 +3,7 @@ import { DEFAULT_CONFIG_PATH, loadConfig } from './config.js';
 import { runAbandon, runDone, runMark, type CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { runMain, VERSION } from './main.js';
+import { runReport } from './report.js';
 import { resolveCphHome, storePaths } from './store.js';
 
 const HELP = `cph — a model router for an AI coding workflow
@@ -14,6 +15,8 @@ Usage:
   cph mark <id> [--reason done|escalated|abandoned] [--route-again yes|no]
            [--blame route|spec|environment] [--note text]
                         record a correction to an Attempt's end
+  cph report [--json] [--days N]
+                        print what needs you and a Tier table (last 7 days)
   cph config [--json]   print the versioned Ladder and rule table
   cph paths [--json]    print where the event store lives
   cph --version         print the cph version
@@ -61,6 +64,9 @@ runMain(() => {
 
     case 'mark':
       return runMark(rest, context);
+
+    case 'report':
+      return runReport(rest, context);
 
     default:
       throw new CphError(`unknown command "${String(command)}"; run \`cph help\``);
