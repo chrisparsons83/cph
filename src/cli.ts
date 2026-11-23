@@ -5,11 +5,16 @@ import { runAbandon, runDone, runMark, type CommandContext } from './end-command
 import { CphError } from './errors.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
+import { runStart } from './start.js';
 import { resolveCphHome, storePaths } from './store.js';
 
 const HELP = `cph — a model router for an AI coding workflow
 
 Usage:
+  cph start <issue> [--kind implement|diagnose] [--size s|m|l]
+            [--verifiable yes|no] [--tier name]
+            [--route harness:model:effort] [--note text]
+                        plan a session, then create its Orca worktree
   cph done              end this worktree's Attempt as done
   cph abandon [--blame route|spec|environment]
                         end this worktree's Attempt as abandoned
@@ -25,7 +30,8 @@ Usage:
   cph --version         print the cph version
   cph help              print this help
 
-The Orca command override points at \`cph-claude\`, which routes and logs a Build launch.
+The Orca command override points at \`cph-claude\`, which launches the Route a \`cph start\`
+planned and hands every other launch straight through.
 `;
 
 runMain(() => {
@@ -58,6 +64,9 @@ runMain(() => {
       process.stdout.write(`${JSON.stringify(paths, null, rest.includes('--json') ? 0 : 2)}\n`);
       return 0;
     }
+
+    case 'start':
+      return runStart(rest, context);
 
     case 'done':
       return runDone(rest, context);

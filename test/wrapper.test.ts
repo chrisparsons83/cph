@@ -14,6 +14,7 @@ interface StartedEvent {
   attempt: string;
   ticket: { repo: string; issue: number; key: string };
   phase: string;
+  kind: string;
   spec: { title: string; bodySha256: string; issueUpdatedAt: string };
   prompt: { sha256: string; escalationNote: null };
   base: { branch: string; sha: string };
@@ -21,7 +22,7 @@ interface StartedEvent {
   branch: string;
   launch: { via: string; orcaWorktreeId: string | null; sessionId: string };
   route: { harness: string; harnessVersion: string | null; model: string; effort: string };
-  tier: string;
+  tier: string | null;
   ladderVersion: number;
   router: {
     size: string | null;
@@ -39,13 +40,14 @@ interface StartedEvent {
   headroomAtStart: null;
 }
 
-const PREFILL = 'https://github.com/acme/widgets/issues/42';
+const PREFILL = '/implement 42';
 const ORCA_ARGS = ['--prefill', PREFILL, '--dangerously-skip-permissions'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-test('a TTY launch with a linked issue and labels starts Claude on the Tier Route and logs it', async (t) => {
+test('a TTY launch with a pending-launch record starts Claude on the planned Route and logs its kind', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
+  await env.planLaunch();
 
   const result = await env.runWrapper({ args: ORCA_ARGS });
   assert.equal(result.code, 0, result.output);
@@ -69,6 +71,7 @@ test('a TTY launch with a linked issue and labels starts Claude on the Tier Rout
   assert.ok(!Number.isNaN(Date.parse(event.ts)));
   assert.match(event.attempt, /^att_/);
   assert.equal(event.phase, 'build');
+  assert.equal(event.kind, 'implement');
 
   assert.deepEqual(event.ticket, { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' });
   assert.equal(event.spec.title, 'Build the widget');
@@ -128,14 +131,14 @@ test('a TTY launch with a linked issue and labels starts Claude on the Tier Rout
   assert.equal(launch.cwd, env.worktree);
   assert.equal(launch.env['CLAUDE_CODE_EFFORT_LEVEL'], 'high');
   assert.equal(launch.env['CLAUDE_CONFIG_DIR'], env.claudeConfig);
+  assert.deepEqual(env.readPendingLaunches(), [], 'the record is consumed once');
 });
 
-test('a worktree with no linked issue starts plain Claude and logs nothing', async (t) => {
+test('a linked issue with no pending-launch record starts plain Claude and logs nothing', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  env.setWorktree({ linkedIssue: null });
 
-  const args = ['--dangerously-skip-permissions'];
+  const args = ['--prefill', PREFILL, '--dangerously-skip-permissions'];
   const result = await env.runWrapper({ args });
   assert.equal(result.code, 0, result.output);
 
@@ -147,6 +150,23 @@ test('a worktree with no linked issue starts plain Claude and logs nothing', asy
   assert.deepEqual(env.events(), []);
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
   assert.equal(existsSync(join(env.cphHome, 'blobs')), false);
+  assert.deepEqual(env.logs('gh'), [], 'no labels are read on the pass-through path');
+  assert.equal(env.logs('orca-ide').length, 1);
+});
+
+test('a worktree with no linked issue and no pending-launch record starts plain Claude', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setWorktree({ linkedIssue: null });
+
+  const args = ['--prefill', '/grill-with-docs', '--dangerously-skip-permissions'];
+  const result = await env.runWrapper({ args });
+  assert.equal(result.code, 0, result.output);
+
+  const calls = env.logs('claude');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.argv, args);
+  assert.deepEqual(env.events(), []);
   assert.deepEqual(env.logs('gh'), []);
   assert.equal(env.logs('orca-ide').length, 1);
 });
@@ -172,6 +192,7 @@ test('a non-TTY call hands off to the real Claude untouched', async (t) => {
 test('pinned model, effort and session flags replace any choice Orca passed', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
+  await env.planLaunch();
 
   const result = await env.runWrapper({
     args: [
@@ -223,6 +244,7 @@ test('an unreadable Orca worktree fails instead of launching an unlogged Attempt
 test('the wrapper never calls itself when it is installed as claude', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
+  await env.planLaunch();
 
   const result = await env.runWrapper({ args: ORCA_ARGS, wrapperInstalledAsClaude: true });
   assert.equal(result.code, 0, result.output);
@@ -235,6 +257,7 @@ test('the wrapper never calls itself when it is installed as claude', async (t) 
 test('a profile pointer sets CLAUDE_CONFIG_DIR the way Orca\'s shell function would', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
+  await env.planLaunch();
 
   const pointerDirectory = join(env.home, '.local', 'share', 'orca', 'claude-profiles');
   mkdirSync(pointerDirectory, { recursive: true });
@@ -263,10 +286,9 @@ test('an unset CPH_HOME puts the event store under XDG_DATA_HOME', async (t) => 
   t.after(() => env.cleanup());
 
   const xdg = join(env.root, 'xdg');
-  const result = await env.runWrapper({
-    args: ORCA_ARGS,
-    env: { CPH_HOME: undefined, XDG_DATA_HOME: xdg },
-  });
+  const storeEnv = { CPH_HOME: undefined, XDG_DATA_HOME: xdg };
+  await env.planLaunch({ env: storeEnv });
+  const result = await env.runWrapper({ args: ORCA_ARGS, env: storeEnv });
   assert.equal(result.code, 0, result.output);
 
   const eventsPath = join(xdg, 'cph', 'events.jsonl');
@@ -283,10 +305,9 @@ test('an unset CPH_HOME and XDG_DATA_HOME falls back to ~/.local/share/cph', asy
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
-  const result = await env.runWrapper({
-    args: ORCA_ARGS,
-    env: { CPH_HOME: undefined, XDG_DATA_HOME: undefined, HOME: env.home },
-  });
+  const storeEnv = { CPH_HOME: undefined, XDG_DATA_HOME: undefined, HOME: env.home };
+  await env.planLaunch({ env: storeEnv });
+  const result = await env.runWrapper({ args: ORCA_ARGS, env: storeEnv });
   assert.equal(result.code, 0, result.output);
 
   const eventsPath = join(env.home, '.local', 'share', 'cph', 'events.jsonl');
@@ -299,121 +320,30 @@ test('an unset CPH_HOME and XDG_DATA_HOME falls back to ~/.local/share/cph', asy
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
 });
 
-test('the rule table picks every Claude starting Tier and never Opus-high', async (t) => {
-  const cases: Array<{
-    name: string;
-    labels: string[];
-    tier: string;
-    model: string;
-    effort: string;
-    size: string | null;
-    verifiable: boolean | null;
-    source: string;
-    tags: string[];
-  }> = [
-    {
-      name: 'S, verifiable no',
-      labels: ['size:s', 'verifiable:no'],
-      tier: 'haiku-high',
-      model: 'claude-haiku-5-5',
-      effort: 'high',
-      size: 'S',
-      verifiable: false,
-      source: 'label',
-      tags: [],
-    },
-    {
-      name: 'M, verifiable no',
-      labels: ['size:m', 'verifiable:no'],
-      tier: 'sonnet-high',
-      model: 'claude-sonnet-5-5',
-      effort: 'high',
-      size: 'M',
-      verifiable: false,
-      source: 'label',
-      tags: [],
-    },
-    {
-      name: 'L, verifiable yes',
-      labels: ['size:l', 'verifiable:yes'],
-      tier: 'sonnet-high',
-      model: 'claude-sonnet-5-5',
-      effort: 'high',
-      size: 'L',
-      verifiable: true,
-      source: 'label',
-      tags: [],
-    },
-    {
-      name: 'L, verifiable no',
-      labels: ['size:l', 'verifiable:no'],
-      tier: 'opus-medium',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
-      size: 'L',
-      verifiable: false,
-      source: 'label',
-      tags: [],
-    },
-    {
-      name: 'no labels',
-      labels: [],
-      tier: 'sonnet-high',
-      model: 'claude-sonnet-5-5',
-      effort: 'high',
-      size: null,
-      verifiable: null,
-      source: 'default',
-      tags: ['unscored'],
-    },
-    {
-      name: 'size without verifiable',
-      labels: ['size:m'],
-      tier: 'sonnet-high',
-      model: 'claude-sonnet-5-5',
-      effort: 'high',
-      size: 'M',
-      verifiable: null,
-      source: 'default',
-      tags: ['unscored'],
-    },
-  ];
+test('the wrapper runs the planned Route instead of routing the labels again', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
 
-  for (const item of cases) {
-    await t.test(item.name, async () => {
-      const env = createTestEnv();
-      try {
-        env.setIssue({ labels: item.labels.map((name) => ({ name })) });
-        const result = await env.runWrapper({ args: ORCA_ARGS });
-        assert.equal(result.code, 0, result.output);
+  await env.planLaunch({ args: ['--tier', 'sonnet-high'] });
+  // If the wrapper routed again it would pick haiku-high for these labels.
+  env.setIssue({ labels: [{ name: 'size:m' }, { name: 'verifiable:yes' }] });
+  const ghCalls = env.logs('gh').length;
 
-        const event = startedEvents(env)[0]!;
-        assert.equal(event.tier, item.tier);
-        assert.notEqual(event.tier, 'opus-high');
-        assert.deepEqual(event.route, {
-          harness: 'claude-code',
-          harnessVersion: '2.1.328',
-          model: item.model,
-          effort: item.effort,
-        });
-        assert.equal(event.router.size, item.size);
-        assert.equal(event.router.verifiable, item.verifiable);
-        assert.equal(event.router.source, item.source);
-        assert.deepEqual(event.tags, item.tags);
+  const result = await env.runWrapper({ args: ORCA_ARGS });
+  assert.equal(result.code, 0, result.output);
+  assert.equal(env.logs('gh').length, ghCalls, 'the wrapper reads no issue on a routed launch');
 
-        const launch = launchCall(env);
-        assert.ok(launch);
-        assert.deepEqual(launch.argv.slice(0, 4), [
-          '--model',
-          item.model,
-          '--effort',
-          item.effort,
-        ]);
-      } finally {
-        env.cleanup();
-      }
-    });
-  }
+  const event = startedEvents(env)[0]!;
+  assert.equal(event.tier, 'sonnet-high');
+  assert.deepEqual(event.tags, ['override']);
+  const launch = launchCall(env);
+  assert.ok(launch);
+  assert.deepEqual(launch.argv.slice(0, 4), [
+    '--model',
+    'claude-sonnet-5-5',
+    '--effort',
+    'high',
+  ]);
 });
 
 function launchCall(env: TestEnv): StubCall | undefined {

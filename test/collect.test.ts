@@ -242,7 +242,8 @@ test('the wrapper collects the Attempt right after the end menu, from the Claude
     .human(soon(61), 'also handle the empty case')
     .write();
 
-  const result = await env.runWrapper({ args: ['--prefill', 'https://github.com/acme/widgets/issues/42'] });
+  await env.planLaunch();
+  const result = await env.runWrapper({ args: ['--prefill', '/implement 42'] });
   assert.equal(result.code, 0, result.output);
 
   const types = env.events().map((event) => event['type']);

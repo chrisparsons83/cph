@@ -6,19 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
-import { DEFAULT_CONFIG_PATH, loadConfig, routeForTier, type Route } from './config.js';
+import type { Route, RouteChoice } from './config.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
 import { spawnInherited } from './exec.js';
 import { readGitContext } from './git.js';
+import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
+import { readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
 import {
-  applyClaudeProfile,
-  findRealBinary,
-  readHarnessVersion,
-} from './harness.js';
-import { readIssue, readWorktree, resolveRepo } from './orca.js';
-import { pickTier, scoreFromLabels, type ScoreSource, type TicketScore } from './router.js';
-import { EventStore, sha256 } from './store.js';
+  deletePendingLaunch,
+  pendingLaunchKey,
+  readPendingLaunch,
+  type BuildKind,
+  type PendingLaunch,
+} from './pending.js';
+import { EventStore } from './store.js';
 
 export interface WrapperOptions {
   argv?: string[];
@@ -34,6 +36,7 @@ interface StartedEvent {
   attempt: string;
   ticket: { repo: string; issue: number; key: string };
   phase: 'build';
+  kind: BuildKind;
   spec: { title: string; bodySha256: string; issueUpdatedAt: string };
   prompt: { sha256: string; escalationNote: null };
   base: { branch: string; sha: string };
@@ -41,24 +44,25 @@ interface StartedEvent {
   branch: string;
   launch: { via: 'orca-wrapper'; orcaWorktreeId: string | null; sessionId: string; claudeConfigDir: string };
   route: Route;
-  tier: string;
+  tier: string | null;
   ladderVersion: number;
   router: {
-    size: TicketScore['size'];
+    size: PendingLaunch['router']['size'];
     verifiable: boolean | null;
-    source: ScoreSource;
+    source: PendingLaunch['router']['source'];
     pick: { tier: string; route: Route };
   };
   tags: string[];
-  overrideNote: null;
-  prevAttempt: null;
-  escalation: null;
+  overrideNote: string | null;
+  prevAttempt: string | null;
+  escalation: { fromTier: string; toTier: string } | null;
   headroomAtStart: null;
 }
 
 /**
- * The Orca command override for `claude`: pass straight through when Orca calls it
- * non-interactively or the worktree has no Ticket, otherwise route and log the Attempt.
+ * The Orca command override for `claude`. It launches the Route a `cph start` planned, and
+ * passes every other launch straight through untouched: Orca's own "create from issue", and
+ * anything without a pending-launch record, is not cph's to route or log.
  */
 export async function runWrapper(options: WrapperOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
@@ -78,7 +82,6 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
 
   // An override bypasses Orca's `claude` shell function, so apply its profile choice here.
   const launchEnv = applyClaudeProfile(env);
-
   const passThrough = (): Promise<number> =>
     spawnInherited(realClaude, argv, { cwd, env: launchEnv });
 
@@ -87,40 +90,41 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   }
 
   const worktree = readWorktree(env, cwd);
-  if (worktree === null || worktree.linkedIssue === null) {
+  if (worktree === null) {
     return passThrough();
   }
 
-  const config = loadConfig(env['CPH_CONFIG'] || DEFAULT_CONFIG_PATH);
-  const repo = resolveRepo(worktree, env, cwd);
-  const issue = readIssue(repo, worktree.linkedIssue, env, cwd);
-  const score = scoreFromLabels(issue.labels);
-  const pick = pickTier(config, score);
+  const store = new EventStore({ env });
+  const key = pendingKeyFor(worktree, env, cwd);
+  const launch = readPendingLaunch(store, key);
+  if (launch === null) {
+    return passThrough();
+  }
 
-  if (pick.harness !== 'claude-code') {
+  if (launch.route.harness !== 'claude-code') {
     throw new CphError(
-      `the Router picked ${pick.name}, which runs on ${pick.harness}; the dsh launcher is not wired up yet`,
+      `this launch is planned for ${launch.route.harness}; the dsh wrapper is not wired up yet`,
     );
+  }
+
+  const issue = launch.issue;
+  if (issue === null) {
+    throw new CphError(`pending launch ${launch.key} has no issue; only Attempt launches are wired up`);
   }
 
   const harnessVersion = readHarnessVersion(realClaude, env);
   const git = readGitContext(cwd, worktree, env);
-  const store = new EventStore({ env });
   const sessionId = randomUUID();
-  const prompt = extractPrefill(argv);
-
-  const specSha256 = store.putBlob(issue.body);
-  const promptSha256 = prompt === null ? sha256('') : store.putBlob(prompt);
-  const route = routeForTier(pick, { 'claude-code': harnessVersion });
-  const scored = score.size !== null && score.verifiable !== null;
+  const prompt = extractPrefill(argv) ?? launch.prompt;
 
   const event: StartedEvent = {
     type: 'attempt.started',
     attempt: `att_${randomUUID()}`,
-    ticket: { repo, issue: worktree.linkedIssue, key: `${repo}#${worktree.linkedIssue}` },
+    ticket: { repo: launch.project.repo, issue, key: launch.key },
     phase: 'build',
-    spec: { title: issue.title, bodySha256: specSha256, issueUpdatedAt: issue.updatedAt },
-    prompt: { sha256: promptSha256, escalationNote: null },
+    kind: launch.kind,
+    spec: launch.spec,
+    prompt: { sha256: store.putBlob(prompt), escalationNote: null },
     base: git.base,
     worktree: resolve(cwd),
     branch: git.branch,
@@ -131,32 +135,33 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
       // Where this launch's transcripts land, since a profile can move it away from the default.
       claudeConfigDir: claudeConfigDir(launchEnv),
     },
-    route,
-    tier: pick.name,
-    ladderVersion: config.version,
+    route: withVersion(launch.route, launch.route.harness, harnessVersion),
+    tier: launch.tier,
+    ladderVersion: launch.ladderVersion,
     router: {
-      size: score.size,
-      verifiable: score.verifiable,
-      source: score.source,
+      size: launch.router.size,
+      verifiable: launch.router.verifiable,
+      source: launch.router.source,
       pick: {
-        tier: pick.name,
-        route,
+        tier: launch.router.pick.tier,
+        route: withVersion(launch.router.pick.route, launch.route.harness, harnessVersion),
       },
     },
-    tags: scored ? [] : ['unscored'],
-    overrideNote: null,
-    prevAttempt: null,
-    escalation: null,
+    tags: launch.tags,
+    overrideNote: launch.note,
+    prevAttempt: launch.prevAttempt,
+    escalation: launch.escalation,
     headroomAtStart: null,
   };
 
   store.append(event);
+  deletePendingLaunch(store, key);
 
   const launchArgs = [
     '--model',
-    pick.model,
+    launch.route.model,
     '--effort',
-    pick.effort,
+    launch.route.effort,
     '--session-id',
     sessionId,
     ...stripPinnedFlags(argv),
@@ -165,10 +170,35 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   return runAttempt(store, event.attempt, env, (onSpawn) =>
     spawnInherited(realClaude, launchArgs, {
       cwd,
-      env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: pick.effort },
+      env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: launch.route.effort },
       onSpawn,
     }),
   );
+}
+
+/**
+ * The worktree's key into the pending-launch records: the Ticket for an issue launch, or the
+ * worktree path for a launch without one.
+ */
+function pendingKeyFor(worktree: WorktreeInfo, env: NodeJS.ProcessEnv, cwd: string): string {
+  if (worktree.linkedIssue === null) {
+    return `worktree:${resolve(worktree.path ?? cwd)}`;
+  }
+  return pendingLaunchKey(resolveRepo(worktree, env, cwd), worktree.linkedIssue);
+}
+
+/** The logged Route carries the Harness version, but only for the Harness that actually ran. */
+function withVersion(
+  choice: RouteChoice,
+  launchedHarness: RouteChoice['harness'],
+  version: string,
+): Route {
+  return {
+    harness: choice.harness,
+    harnessVersion: choice.harness === launchedHarness ? version : null,
+    model: choice.model,
+    effort: choice.effort,
+  };
 }
 
 /** Exit code for a process ended by SIGHUP, as a shell would report it. */

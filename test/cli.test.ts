@@ -16,6 +16,7 @@ interface ConfigFile {
   version: number;
   ladder: LadderTier[];
   rules: Record<string, string>;
+  planning: { harness: string; model: string; effort: string };
   grader: { harness: string; model: string; effort: string };
   headroom: { hintAbovePct: number; hintWithinHours: number };
 }
@@ -48,6 +49,11 @@ test('cph config holds Ladder v1 and the Size x Verifiable table under one versi
     unscored: 'sonnet-high',
   });
   assert.equal(config.grader.model, 'claude-sonnet-5-5');
+  assert.deepEqual(config.planning, {
+    harness: 'claude-code',
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+  });
   assert.ok(!Object.values(config.rules).includes('opus-high'));
 });
 
@@ -90,6 +96,13 @@ test('cph config rejects aliases, unknown Tiers and bad efforts', async (t) => {
         config.ladder[2] = { ...config.ladder[2]!, effort: 'off' };
       },
       message: /effort must be one of/,
+    },
+    {
+      name: 'Planning Route effort not supported by Claude',
+      mutate: (config) => {
+        config.planning = { ...config.planning, effort: 'off' };
+      },
+      message: /planning\.effort must be one of/,
     },
   ];
 

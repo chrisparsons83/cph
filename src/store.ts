@@ -31,6 +31,7 @@ export interface StorePaths {
   events: string;
   quota: string;
   blobs: string;
+  pending: string;
 }
 
 export interface EventStoreOptions {
@@ -62,6 +63,7 @@ export function storePaths(home = resolveCphHome()): StorePaths {
     events: join(home, 'events.jsonl'),
     quota: join(home, 'quota.jsonl'),
     blobs: join(home, 'blobs'),
+    pending: join(home, 'pending'),
   };
 }
 
