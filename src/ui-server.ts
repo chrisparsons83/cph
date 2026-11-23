@@ -4,11 +4,12 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configFromEnv } from './config.js';
-import { CphError, messageOf } from './errors.js';
+import { messageOf } from './errors.js';
 import { listInFlight } from './in-flight.js';
 import { readIssueGroups } from './issues.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { EventStore } from './store.js';
+import { BadRequest, launchFromPage, readPick } from './ui-launch.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
 const WEB_ROOT = fileURLToPath(new URL('./web/', import.meta.url));
@@ -19,6 +20,10 @@ export interface UiServerOptions {
 }
 
 type ApiHandler = (url: URL) => unknown;
+type ActionHandler = (body: unknown) => unknown;
+
+/** Launch requests are tiny; anything bigger is not from the page. */
+const MAX_BODY_BYTES = 64 * 1024;
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -27,8 +32,8 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 /**
- * The page server: the built front end plus a small read-only JSON API. It holds no state of
- * its own; every request reads Orca, `gh` and the store afresh.
+ * The page server: the built front end plus a small JSON API, read with GET and acted on with
+ * POST. It holds no state of its own; every request reads Orca, `gh` and the store afresh.
  */
 export function createUiServer(options: UiServerOptions): Server {
   const { env, cwd } = options;
@@ -43,6 +48,10 @@ export function createUiServer(options: UiServerOptions): Server {
       }
       return readIssueGroups(repo, configFromEnv(env), env, cwd);
     },
+    '/api/pick': (url) => readPick(url, { env, cwd }),
+  };
+  const actions: Record<string, ActionHandler> = {
+    '/api/launch': (body) => launchFromPage(body, { env, cwd }),
   };
 
   return createServer((request, response) => {
@@ -52,12 +61,16 @@ export function createUiServer(options: UiServerOptions): Server {
       sendJson(response, 403, { error: 'cph ui only answers requests for localhost' });
       return;
     }
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    if (request.method === 'POST') {
+      void handleAction(actions[url.pathname], url, request, response);
+      return;
+    }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       sendJson(response, 405, { error: `${String(request.method)} is not allowed` });
       return;
     }
 
-    const url = new URL(request.url ?? '/', 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
       const handler = api[url.pathname];
       if (handler === undefined) {
@@ -67,8 +80,7 @@ export function createUiServer(options: UiServerOptions): Server {
       try {
         sendJson(response, 200, handler(url));
       } catch (error) {
-        const status = error instanceof BadRequest ? 400 : 502;
-        sendJson(response, status, { error: messageOf(error) });
+        sendError(response, error);
       }
       return;
     }
@@ -77,8 +89,70 @@ export function createUiServer(options: UiServerOptions): Server {
   });
 }
 
-/** A request the API can't answer as asked, reported as a 400. */
-export class BadRequest extends CphError {}
+/**
+ * A POST from the page. A cross-site form can't send `application/json` without a CORS
+ * preflight this server never grants, and a browser names the page it came from in `Origin`,
+ * so both are checked before anything runs.
+ */
+async function handleAction(
+  handler: ActionHandler | undefined,
+  url: URL,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  if (handler === undefined) {
+    sendJson(response, 404, { error: `no action at ${url.pathname}` });
+    return;
+  }
+  const origin = request.headers.origin;
+  if (origin !== undefined && !isLocalOrigin(origin, request.headers.host)) {
+    sendJson(response, 403, { error: 'cph ui only takes actions from its own page' });
+    return;
+  }
+  if (!/^application\/json(;|$)/i.test(request.headers['content-type'] ?? '')) {
+    sendJson(response, 415, { error: 'send the action as application/json' });
+    return;
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(await readBody(request));
+  } catch (error) {
+    sendJson(response, 400, { error: `the action is not valid JSON: ${messageOf(error)}` });
+    return;
+  }
+  try {
+    sendJson(response, 200, handler(body));
+  } catch (error) {
+    sendError(response, error);
+  }
+}
+
+async function readBody(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      throw new Error('the action is too large');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function isLocalOrigin(origin: string, host: string | undefined): boolean {
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function sendError(response: ServerResponse, error: unknown): void {
+  const status = error instanceof BadRequest ? 400 : 502;
+  sendJson(response, status, { error: messageOf(error) });
+}
 
 function serveStatic(root: string, pathname: string, request: IncomingMessage, response: ServerResponse): void {
   const index = join(root, 'index.html');

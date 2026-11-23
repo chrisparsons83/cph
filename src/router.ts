@@ -33,8 +33,13 @@ export function scoreFromLabels(labels: readonly string[]): TicketScore {
   };
 }
 
+/** Unscored: missing Size or Verifiable, so the rule table's default Tier is used. */
+export function isUnscored(score: TicketScore): boolean {
+  return score.size === null || score.verifiable === null;
+}
+
 export function ruleKeyFor(score: TicketScore): RuleKey {
-  if (score.size === null || score.verifiable === null) {
+  if (isUnscored(score)) {
     return 'unscored';
   }
   return `${score.size}:${score.verifiable ? 'yes' : 'no'}` as RuleKey;

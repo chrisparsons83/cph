@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
+
+const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
+const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
+const FLASH = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' };
+
+function withWidgetsProject(env: TestEnv): void {
+  env.setRepos([
+    {
+      id: 'r1',
+      displayName: 'widgets',
+      path: '/projects/widgets',
+      kind: 'git',
+      gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets', remoteUrl: 'git@github.com:acme/widgets.git' },
+    },
+  ]);
+}
+
+function orcaCreate(env: TestEnv): StubCall | undefined {
+  return env.logs('orca-ide').find((call) => call.argv[0] === 'worktree' && call.argv[1] === 'create');
+}
+
+function labelEdits(env: TestEnv): string[][] {
+  return env
+    .logs('gh')
+    .filter((call) => call.argv[0] === 'issue' && call.argv[1] === 'edit')
+    .map((call) => call.argv);
+}
+
+test('the pick API shows the Router pick from the labels, the Ladder and what is missing', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi();
+  const pick = await ui.getJson('api/pick?repo=acme/widgets&issue=42');
+
+  assert.equal(pick.status, 200, JSON.stringify(pick.body));
+  const body = pick.body as Record<string, unknown>;
+  assert.deepEqual(body['score'], { size: 'M', verifiable: true, source: 'label', unscored: false });
+  assert.deepEqual(body['missing'], { size: false, verifiable: false });
+  assert.deepEqual(body['pick'], { name: 'haiku-high', route: HAIKU });
+  assert.deepEqual(
+    (body['ladder'] as Array<{ name: string }>).map((tier) => tier.name),
+    ['flash-high', 'haiku-high', 'sonnet-high', 'opus-medium', 'opus-high'],
+  );
+  assert.deepEqual((body['efforts'] as Record<string, string[]>)['dsh-tui'], ['off', 'low', 'high', 'max']);
+});
+
+test('the pick API takes missing scores from the page and stays unscored while one is blank', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
+
+  const ui = await env.startUi();
+  const blank = (await ui.getJson('api/pick?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
+  assert.deepEqual(blank['missing'], { size: true, verifiable: true });
+  assert.deepEqual(blank['score'], { size: null, verifiable: null, source: 'default', unscored: true });
+  assert.deepEqual(blank['pick'], { name: 'sonnet-high', route: SONNET });
+
+  const half = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s')).body as Record<string, unknown>;
+  assert.deepEqual(half['score'], { size: 'S', verifiable: null, source: 'flag', unscored: true });
+  assert.equal((half['pick'] as { name: string }).name, 'sonnet-high');
+
+  const full = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s&verifiable=yes')).body as Record<string, unknown>;
+  assert.deepEqual(full['score'], { size: 'S', verifiable: true, source: 'flag', unscored: false });
+  assert.deepEqual(full['pick'], { name: 'flash-high', route: FLASH });
+  assert.deepEqual(full['missing'], { size: true, verifiable: true }, 'missing describes the issue, not the page');
+});
+
+test('the pick API refuses a bad repo, issue or score', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi();
+  for (const query of ['repo=--x&issue=42', 'repo=acme/widgets', 'repo=acme/widgets&issue=0', 'repo=acme/widgets&issue=42&size=xl', 'repo=acme/widgets&issue=42&verifiable=maybe']) {
+    assert.equal((await ui.getJson(`api/pick?${query}`)).status, 400, query);
+  }
+});
+
+for (const [kind, prompt] of [
+  ['implement', '/implement 42'],
+  ['diagnose', '/diagnosing-bugs 42'],
+] as const) {
+  test(`the launch API starts ${kind} on the Router pick in the project's Orca repo`, async (t) => {
+    const env = createTestEnv();
+    t.after(() => env.cleanup());
+    withWidgetsProject(env);
+
+    const ui = await env.startUi();
+    const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind });
+
+    assert.equal(launched.status, 200, JSON.stringify(launched.body));
+    assert.deepEqual(launched.body, {
+      key: 'acme/widgets#42',
+      kind,
+      tier: 'haiku-high',
+      route: HAIKU,
+      tags: [],
+      prompt,
+    });
+
+    const [launch] = env.readPendingLaunches();
+    assert.ok(launch, 'the planner wrote a pending-launch record');
+    assert.equal(launch['kind'], kind);
+    assert.equal(launch['prompt'], prompt);
+    assert.equal(launch['override'], false);
+
+    assert.deepEqual(orcaCreate(env)?.argv, [
+      'worktree',
+      'create',
+      '--repo',
+      'id:r1',
+      '--activate',
+      '--issue',
+      '42',
+      '--agent',
+      'claude',
+      '--prompt',
+      prompt,
+    ]);
+    assert.deepEqual(labelEdits(env), [], 'a fully labelled issue gets no label edits');
+  });
+}
+
+test('choosing another Tier logs the override and keeps the Router pick', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+
+  const ui = await env.startUi();
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', tier: 'opus-medium' });
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  const [launch] = env.readPendingLaunches();
+  assert.equal(launch!['tier'], 'opus-medium');
+  assert.deepEqual(launch!['tags'], ['override']);
+  assert.equal(launch!['override'], true);
+  assert.deepEqual((launch!['router'] as { pick: unknown }).pick, { tier: 'haiku-high', route: HAIKU });
+});
+
+test('an Off-Ladder Route takes a harness, model and effort and asks Orca for that agent', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+
+  const ui = await env.startUi();
+  const route = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'max' };
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'diagnose', route });
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  const [launch] = env.readPendingLaunches();
+  assert.equal(launch!['tier'], null);
+  assert.deepEqual(launch!['route'], route);
+  assert.deepEqual(launch!['tags'], ['off-ladder']);
+  assert.deepEqual((launch!['router'] as { pick: unknown }).pick, { tier: 'haiku-high', route: HAIKU });
+  const argv = orcaCreate(env)?.argv ?? [];
+  assert.equal(argv[argv.indexOf('--agent') + 1], 'dsh');
+});
+
+test('scores entered for missing labels are recorded as flag and written back as labels', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+  env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
+
+  const ui = await env.startUi();
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', size: 'S', verifiable: false });
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  const [launch] = env.readPendingLaunches();
+  assert.equal(launch!['tier'], 'haiku-high');
+  assert.deepEqual(launch!['tags'], []);
+  const router = launch!['router'] as Record<string, unknown>;
+  assert.equal(router['source'], 'flag');
+  assert.equal(router['size'], 'S');
+  assert.equal(router['verifiable'], false);
+  assert.deepEqual(labelEdits(env), [['issue', 'edit', '42', '--repo', 'acme/widgets', '--add-label', 'size:s,verifiable:no']]);
+  // A repo that has never had score labels gets them, so write-back never blocks a launch.
+  assert.deepEqual(
+    env.logs('gh').filter((call) => call.argv[0] === 'label').map((call) => call.argv),
+    [
+      ['label', 'create', 'size:s', '--repo', 'acme/widgets'],
+      ['label', 'create', 'verifiable:no', '--repo', 'acme/widgets'],
+    ],
+  );
+});
+
+test('only the missing label is written back', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+  env.setIssue({ labels: [{ name: 'size:l' }] });
+
+  const ui = await env.startUi({ env: { STUB_GH_LABELS_EXIST: '1' } });
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', verifiable: true });
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.equal(env.readPendingLaunches()[0]!['tier'], 'sonnet-high');
+  assert.deepEqual(labelEdits(env), [['issue', 'edit', '42', '--repo', 'acme/widgets', '--add-label', 'verifiable:yes']]);
+});
+
+test('a score left blank launches on Sonnet-high tagged unscored, with nothing written back', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+  env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
+
+  const ui = await env.startUi();
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', size: null, verifiable: null });
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.deepEqual(launched.body, {
+    key: 'acme/widgets#42',
+    kind: 'implement',
+    tier: 'sonnet-high',
+    route: SONNET,
+    tags: ['unscored'],
+    prompt: '/implement 42',
+  });
+  assert.deepEqual(labelEdits(env), []);
+});
+
+test('a failed label write stops the launch before any record or worktree', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+  env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
+
+  const ui = await env.startUi({ env: { STUB_GH_EDIT_FAIL: '1' } });
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', size: 'm' });
+
+  assert.equal(launched.status, 502);
+  assert.match((launched.body as { error: string }).error, /size:m/);
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.equal(orcaCreate(env), undefined);
+});
+
+test('the launch API refuses bad launches, foreign pages and non-JSON posts', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+
+  const ui = await env.startUi();
+  const base = { repo: 'acme/widgets', issue: 42, kind: 'implement' };
+  for (const body of [
+    { ...base, kind: 'grill' },
+    { ...base, issue: '42' },
+    { ...base, repo: 'acme/elsewhere' },
+    { ...base, tier: 'nope' },
+    { ...base, route: { harness: 'claude-code', model: 'opus', effort: 'high' } },
+    { ...base, tier: 'opus-high', route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'max' } },
+    { ...base, size: 'xl' },
+    { ...base, verifiable: 'yes' },
+  ]) {
+    assert.equal((await ui.postJson('api/launch', body)).status, 400, JSON.stringify(body));
+  }
+
+  const post = (headers: Record<string, string>) =>
+    fetch(new URL('api/launch', ui.url), { method: 'POST', headers, body: JSON.stringify(base) }).then((response) => response.status);
+  assert.equal(await post({ 'content-type': 'text/plain' }), 415);
+  assert.equal(await post({ 'content-type': 'application/json', origin: 'https://evil.example' }), 403);
+  assert.equal((await ui.postJson('api/nothing', base)).status, 404);
+
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.equal(orcaCreate(env), undefined);
+});
+
+test('ready Tickets list Implement first, and Diagnose first when labelled bug', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const issue = (number: number, labels: string[]) => ({
+    number,
+    title: `Issue ${number}`,
+    url: `https://github.com/acme/widgets/issues/${number}`,
+    labels: labels.map((name) => ({ name })),
+    blockedBy: { nodes: [], totalCount: 0 },
+  });
+  env.setIssues([issue(1, ['ready-for-agent']), issue(2, ['ready-for-agent', 'Bug'])]);
+
+  const ui = await env.startUi();
+  const { ready } = (await ui.getJson('api/issues?repo=acme/widgets')).body as { ready: Array<{ kinds: string[] }> };
+  assert.deepEqual(ready.map((ticket) => ticket.kinds), [
+    ['implement', 'diagnose'],
+    ['diagnose', 'implement'],
+  ]);
+});

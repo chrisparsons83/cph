@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
 import {
   Outlet,
   RouterProvider,
@@ -10,7 +11,23 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 
-import { inFlightQuery, issuesQuery, projectsQuery, type IssueSummary, type ReadyTicket } from './api.ts';
+import {
+  inFlightQuery,
+  issuesQuery,
+  launch,
+  pickQuery,
+  projectsQuery,
+  type BuildKind,
+  type Harness,
+  type IssueSummary,
+  type PageLaunchResult,
+  type ReadyTicket,
+  type RouteChoice,
+  type Size,
+} from './api.ts';
+
+const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
+const OFF_LADDER = 'off-ladder';
 
 const rootRoute = createRootRoute({ component: Layout });
 
@@ -110,12 +127,20 @@ function InFlight() {
 
 function ProjectIssues() {
   const { owner, repo } = projectRoute.useParams();
-  const { data, error, isPending } = useQuery(issuesQuery(`${owner}/${repo}`));
+  const slug = `${owner}/${repo}`;
+  const { data, error, isPending } = useQuery(issuesQuery(slug));
+  const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
+  const [launched, setLaunched] = useState<PageLaunchResult | null>(null);
 
   if (error) return <p className="blocked">{error.message}</p>;
   if (isPending) return <p className="muted">Loading issues…</p>;
   return (
     <>
+      {launched !== null && (
+        <p>
+          {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…
+        </p>
+      )}
       <section>
         <h2>Ready to build</h2>
         {data.ready.length === 0 ? (
@@ -128,11 +153,33 @@ function ProjectIssues() {
                 <th>Score</th>
                 <th>Starting Tier</th>
                 <th>Blockers</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {data.ready.map((issue) => (
-                <ReadyRow key={issue.number} issue={issue} />
+                <ReadyRow
+                  key={issue.number}
+                  issue={issue}
+                  onStart={(kind) => {
+                    setLaunched(null);
+                    setLaunchView({ issue: issue.number, kind });
+                  }}
+                >
+                  {launchView?.issue === issue.number && (
+                    <LaunchView
+                      key={launchView.kind}
+                      repo={slug}
+                      issue={issue.number}
+                      kind={launchView.kind}
+                      onCancel={() => setLaunchView(null)}
+                      onLaunched={(result) => {
+                        setLaunchView(null);
+                        setLaunched(result);
+                      }}
+                    />
+                  )}
+                </ReadyRow>
               ))}
             </tbody>
           </table>
@@ -144,10 +191,19 @@ function ProjectIssues() {
   );
 }
 
-function ReadyRow({ issue }: { issue: ReadyTicket }) {
+function ReadyRow({
+  issue,
+  onStart,
+  children,
+}: {
+  issue: ReadyTicket;
+  onStart: (kind: BuildKind) => void;
+  children: ReactNode;
+}) {
   const { score, startingTier, blockers } = issue;
   return (
-    <tr>
+    <>
+    <tr data-issue={issue.number}>
       <td>
         <IssueLink issue={issue} />
       </td>
@@ -168,8 +224,164 @@ function ReadyRow({ issue }: { issue: ReadyTicket }) {
           </span>
         )}
       </td>
+      <td className="actions">
+        {issue.kinds.map((kind) => (
+          <button key={kind} type="button" onClick={() => onStart(kind)}>
+            {KIND_LABELS[kind]}
+          </button>
+        ))}
+      </td>
     </tr>
+    {children && (
+      <tr>
+        <td colSpan={5}>{children}</td>
+      </tr>
+    )}
+    </>
   );
+}
+
+/**
+ * Before a Build launch: asks for any missing score, shows the Router's pick and takes an
+ * Override, either another Tier or an Off-Ladder Route.
+ */
+function LaunchView({
+  repo,
+  issue,
+  kind,
+  onCancel,
+  onLaunched,
+}: {
+  repo: string;
+  issue: number;
+  kind: BuildKind;
+  onCancel: () => void;
+  onLaunched: (result: PageLaunchResult) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [size, setSize] = useState<Size | null>(null);
+  const [verifiable, setVerifiable] = useState<boolean | null>(null);
+  /** null follows the Router's pick as it changes. */
+  const [overrideTier, setOverrideTier] = useState<string | null>(null);
+  const [offLadderRoute, setOffLadderRoute] = useState<RouteChoice | null>(null);
+  const { data, error } = useQuery({ ...pickQuery(repo, issue, size, verifiable), placeholderData: keepPreviousData });
+  const start = useMutation({
+    mutationFn: launch,
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['issues', repo] });
+      void queryClient.invalidateQueries({ queryKey: ['in-flight'] });
+      onLaunched(result);
+    },
+  });
+
+  if (error) return <p className="blocked">{error.message}</p>;
+  if (data === undefined) return <p className="muted">Asking the Router…</p>;
+
+  const selected = overrideTier ?? data.pick.name;
+  const route = offLadderRoute ?? data.pick.route;
+  return (
+    <form
+      className="launch"
+      onSubmit={(event) => {
+        event.preventDefault();
+        start.mutate({
+          repo,
+          issue,
+          kind,
+          size,
+          verifiable,
+          tier: selected === OFF_LADDER || selected === data.pick.name ? null : selected,
+          route: selected === OFF_LADDER ? route : null,
+        });
+      }}
+    >
+      <strong>
+        {KIND_LABELS[kind]} #{issue}
+      </strong>
+      {data.missing.size && (
+        <select aria-label="Size" value={size ?? ''} onChange={(event) => setSize((event.target.value.toUpperCase() || null) as Size | null)}>
+          <option value="">Size?</option>
+          <option value="s">S</option>
+          <option value="m">M</option>
+          <option value="l">L</option>
+        </select>
+      )}
+      {data.missing.verifiable && (
+        <select
+          aria-label="Verifiable"
+          value={verifiable === null ? '' : verifiable ? 'yes' : 'no'}
+          onChange={(event) => setVerifiable(event.target.value === '' ? null : event.target.value === 'yes')}
+        >
+          <option value="">Verifiable?</option>
+          <option value="yes">verifiable</option>
+          <option value="no">not verifiable</option>
+        </select>
+      )}
+      <span>
+        Router picks {data.pick.name}
+        {data.score.unscored && <span className="muted"> (unscored)</span>}
+      </span>
+      <select
+        aria-label="Route"
+        value={selected}
+        onChange={(event) => {
+          const value = event.target.value;
+          setOverrideTier(value === data.pick.name ? null : value);
+          if (value === OFF_LADDER && offLadderRoute === null) setOffLadderRoute(data.pick.route);
+        }}
+      >
+        {data.ladder.map((tier) => (
+          <option key={tier.name} value={tier.name}>
+            {tier.name}
+          </option>
+        ))}
+        <option value={OFF_LADDER}>Off-Ladder…</option>
+      </select>
+      {selected === OFF_LADDER && (
+        <>
+          <select
+            aria-label="Harness"
+            value={route.harness}
+            onChange={(event) => {
+              const harness = event.target.value as Harness;
+              const efforts = data.efforts[harness];
+              const effort = efforts.includes(route.effort) ? route.effort : (efforts[0] ?? route.effort);
+              setOffLadderRoute({ ...route, harness, effort });
+            }}
+          >
+            {Object.keys(data.efforts).map((harness) => (
+              <option key={harness} value={harness}>
+                {harness}
+              </option>
+            ))}
+          </select>
+          <input aria-label="Model" value={route.model} onChange={(event) => setOffLadderRoute({ ...route, model: event.target.value })} />
+          <select
+            aria-label="Effort"
+            value={route.effort}
+            onChange={(event) => setOffLadderRoute({ ...route, effort: event.target.value as RouteChoice['effort'] })}
+          >
+            {data.efforts[route.harness].map((effort) => (
+              <option key={effort} value={effort}>
+                {effort}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+      <button type="submit" aria-label="Launch" disabled={start.isPending}>
+        {start.isPending ? 'Launching…' : 'Launch'}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      {start.error && <span className="blocked">{start.error.message}</span>}
+    </form>
+  );
+}
+
+function routeName(route: RouteChoice): string {
+  return `${route.harness}:${route.model}:${route.effort}`;
 }
 
 function IssueSection({ title, issues }: { title: string; issues: IssueSummary[] }) {
