@@ -275,7 +275,7 @@ test('an unset CPH_HOME puts the event store under XDG_DATA_HOME', async (t) => 
     .trim()
     .split('\n')
     .map((line) => (JSON.parse(line) as { type: string }).type);
-  assert.deepEqual(types, ['attempt.started', 'attempt.ended']);
+  assert.deepEqual(types, ['attempt.started', 'attempt.ended', 'attempt.observed']);
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
 });
 
@@ -295,7 +295,7 @@ test('an unset CPH_HOME and XDG_DATA_HOME falls back to ~/.local/share/cph', asy
     .trim()
     .split('\n')
     .map((line) => (JSON.parse(line) as { type: string }).type);
-  assert.deepEqual(types, ['attempt.started', 'attempt.ended']);
+  assert.deepEqual(types, ['attempt.started', 'attempt.ended', 'attempt.observed']);
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
 });
 

@@ -144,3 +144,104 @@ test('an Attempt started by Escalation is linked to its Ticket and flagged as ar
   );
   assert.deepEqual(tickets, [{ key: 'acme/widgets#42', attemptIds: ['att_1', 'att_2'] }]);
 });
+
+function observedEvent(attempt: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
+  return event('attempt.observed', ts, { attempt, humanTurns: 1, commandTurns: 0, followUpTurns: 0, ...patch });
+}
+
+test('Grade v1: failed if escalated or abandoned, assisted past 2 Follow-up turns, clean otherwise', () => {
+  const { attempts } = project([
+    started('att_clean', '2026-11-20T09:00:00Z'),
+    ended('att_clean', '2026-11-20T10:00:00Z'),
+    observedEvent('att_clean', '2026-11-20T10:01:00Z', { followUpTurns: 2 }),
+
+    started('att_assisted', '2026-11-20T09:00:00Z'),
+    ended('att_assisted', '2026-11-20T10:00:00Z'),
+    observedEvent('att_assisted', '2026-11-20T10:01:00Z', { followUpTurns: 3 }),
+
+    started('att_escalated', '2026-11-20T09:00:00Z'),
+    ended('att_escalated', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    observedEvent('att_escalated', '2026-11-20T10:01:00Z'),
+
+    started('att_marked', '2026-11-20T09:00:00Z'),
+    ended('att_marked', '2026-11-20T10:00:00Z', { reason: null, via: 'sighup' }),
+    event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_marked', endReason: 'abandoned' }),
+
+    started('att_open', '2026-11-20T09:00:00Z'),
+    observedEvent('att_open', '2026-11-20T10:01:00Z'),
+
+    started('att_unmarked', '2026-11-20T09:00:00Z'),
+    ended('att_unmarked', '2026-11-20T10:00:00Z', { reason: null, via: 'sighup' }),
+    observedEvent('att_unmarked', '2026-11-20T10:01:00Z'),
+
+    started('att_unobserved', '2026-11-20T09:00:00Z'),
+    ended('att_unobserved', '2026-11-20T10:00:00Z'),
+  ]);
+
+  assert.deepEqual(
+    attempts.map((attempt) => [attempt.id, attempt.grade]),
+    [
+      ['att_clean', 'clean'],
+      ['att_assisted', 'assisted'],
+      ['att_escalated', 'failed'],
+      ['att_marked', 'failed'],
+      ['att_open', null],
+      ['att_unmarked', null],
+      ['att_unobserved', null],
+    ],
+  );
+});
+
+test('the newest snapshot decides the Grade', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T12:00:00Z', { followUpTurns: 0 }),
+    observedEvent('att_1', '2026-11-20T11:00:00Z', { followUpTurns: 5 }),
+  ]);
+  assert.equal(attempts[0]?.grade, 'clean');
+});
+
+test('Settled: escalated or abandoned, or done with a merged or closed PR; never while open', () => {
+  const { attempts } = project([
+    started('att_abandoned', '2026-11-20T09:00:00Z'),
+    ended('att_abandoned', '2026-11-20T10:00:00Z', { reason: 'abandoned' }),
+    started('att_done', '2026-11-20T09:00:00Z'),
+    ended('att_done', '2026-11-20T10:00:00Z'),
+    started('att_merged', '2026-11-20T09:00:00Z'),
+    ended('att_merged', '2026-11-20T10:00:00Z'),
+    observedEvent('att_merged', '2026-11-20T11:00:00Z', { pr: { number: 7, state: 'merged' } }),
+    started('att_open', '2026-11-20T09:00:00Z'),
+    event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_open', note: 'still going' }),
+  ]);
+  assert.deepEqual(
+    attempts.map((attempt) => [attempt.id, attempt.settled]),
+    [
+      ['att_abandoned', true],
+      ['att_done', false],
+      ['att_merged', true],
+      ['att_open', false],
+    ],
+  );
+});
+
+test('marking an Attempt that never ended with an end reason ends it, so it can be graded and Settled', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    event('attempt.annotated', '2026-11-24T09:00:00Z', { attempt: 'att_1', endReason: 'abandoned' }),
+  ]);
+  const attempt = attempts[0];
+  assert.equal(attempt?.open, false);
+  assert.equal(attempt?.unmarked, false);
+  assert.equal(attempt?.grade, 'failed');
+  assert.equal(attempt?.settled, true);
+});
+
+test('a done Attempt whose snapshot found no transcript is not graded', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T10:01:00Z', { transcripts: [], humanTurns: 0 }),
+  ]);
+  assert.equal(attempts[0]?.grade, null);
+});

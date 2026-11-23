@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
+import { claudeConfigDir } from './claude-transcripts.js';
+import { collectOne } from './collector.js';
 import { DEFAULT_CONFIG_PATH, loadConfig, routeForTier, type Route } from './config.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
@@ -37,7 +39,7 @@ interface StartedEvent {
   base: { branch: string; sha: string };
   worktree: string;
   branch: string;
-  launch: { via: 'orca-wrapper'; orcaWorktreeId: string | null; sessionId: string };
+  launch: { via: 'orca-wrapper'; orcaWorktreeId: string | null; sessionId: string; claudeConfigDir: string };
   route: Route;
   tier: string;
   ladderVersion: number;
@@ -126,6 +128,8 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
       via: 'orca-wrapper',
       orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
       sessionId,
+      // Where this launch's transcripts land, since a profile can move it away from the default.
+      claudeConfigDir: claudeConfigDir(launchEnv),
     },
     route,
     tier: pick.name,
@@ -158,7 +162,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     ...stripPinnedFlags(argv),
   ];
 
-  return runAttempt(store, event.attempt, (onSpawn) =>
+  return runAttempt(store, event.attempt, env, (onSpawn) =>
     spawnInherited(realClaude, launchArgs, {
       cwd,
       env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: pick.effort },
@@ -178,6 +182,7 @@ const SIGHUP_EXIT = 129;
 async function runAttempt(
   store: EventStore,
   attempt: string,
+  env: NodeJS.ProcessEnv,
   launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
 ): Promise<number> {
   let harness: ChildProcess | null = null;
@@ -200,19 +205,28 @@ async function runAttempt(
     });
     process.off('SIGINT', ignoreInterrupt);
 
-    if (findEnd(store.readEvents(), attempt) !== null) {
-      return code;
+    if (findEnd(store.readEvents(), attempt) === null) {
+      const answers = await askEndMenu();
+      if (answers === HANGUP) {
+        return hangUp();
+      }
+      recordEnd(store, attempt, 'menu', answers);
     }
-
-    const answers = await askEndMenu();
-    if (answers === HANGUP) {
-      return hangUp();
-    }
-    recordEnd(store, attempt, 'menu', answers);
+    collectAfterEnd(store, attempt, env);
     return code;
   } finally {
     process.off('SIGHUP', hangUp);
     process.off('SIGINT', ignoreInterrupt);
+  }
+}
+
+/** A failed collection must not cost the Attempt its exit code; `cph collect` retries it. */
+function collectAfterEnd(store: EventStore, attempt: string, env: NodeJS.ProcessEnv): void {
+  try {
+    collectOne(store, env, attempt);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`cph: could not collect ${attempt} (${message}); run \`cph collect\` later\n`);
   }
 }
 
