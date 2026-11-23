@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 
 import { CphError } from './errors.js';
 
@@ -6,6 +6,11 @@ export interface CommandOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+}
+
+export interface InheritedOptions extends CommandOptions {
+  /** Called once the child exists, so the caller can forward signals to it. */
+  onSpawn?: (child: ChildProcess) => void;
 }
 
 export interface CommandResult {
@@ -40,7 +45,7 @@ export function runCommand(command: string, args: readonly string[], options: Co
 export function spawnInherited(
   command: string,
   args: readonly string[],
-  options: CommandOptions = {},
+  options: InheritedOptions = {},
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -48,6 +53,7 @@ export function spawnInherited(
       env: options.env,
       stdio: 'inherit',
     });
+    options.onSpawn?.(child);
     child.once('error', (error) => {
       reject(new CphError(`cannot start ${command}: ${error.message}`));
     });

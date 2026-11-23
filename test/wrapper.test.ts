@@ -271,9 +271,11 @@ test('an unset CPH_HOME puts the event store under XDG_DATA_HOME', async (t) => 
 
   const eventsPath = join(xdg, 'cph', 'events.jsonl');
   assert.equal(existsSync(eventsPath), true);
-  const lines = readFileSync(eventsPath, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 1);
-  assert.equal((JSON.parse(lines[0]!) as { type: string }).type, 'attempt.started');
+  const types = readFileSync(eventsPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => (JSON.parse(line) as { type: string }).type);
+  assert.deepEqual(types, ['attempt.started', 'attempt.ended']);
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
 });
 
@@ -289,8 +291,11 @@ test('an unset CPH_HOME and XDG_DATA_HOME falls back to ~/.local/share/cph', asy
 
   const eventsPath = join(env.home, '.local', 'share', 'cph', 'events.jsonl');
   assert.equal(existsSync(eventsPath), true);
-  const lines = readFileSync(eventsPath, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 1);
+  const types = readFileSync(eventsPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => (JSON.parse(line) as { type: string }).type);
+  assert.deepEqual(types, ['attempt.started', 'attempt.ended']);
   assert.equal(existsSync(join(env.cphHome, 'events.jsonl')), false);
 });
 
@@ -416,7 +421,7 @@ function launchCall(env: TestEnv): StubCall | undefined {
 }
 
 function startedEvents(env: TestEnv): StartedEvent[] {
-  return env.events() as unknown as StartedEvent[];
+  return env.events().filter((event) => event['type'] === 'attempt.started') as unknown as StartedEvent[];
 }
 
 function hash(text: string): string {

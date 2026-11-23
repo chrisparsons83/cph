@@ -1,0 +1,82 @@
+import { realpathSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+
+import type { EventStore, StoredEvent } from './store.js';
+
+export type EndReason = 'done' | 'escalated' | 'abandoned';
+export type Blame = 'route' | 'spec' | 'environment';
+export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'sighup';
+
+export const BLAMES: readonly Blame[] = ['route', 'spec', 'environment'];
+export const END_REASONS: readonly EndReason[] = ['done', 'escalated', 'abandoned'];
+
+export interface EndAnswers {
+  reason: EndReason | null;
+  routeAgain: boolean | null;
+  blame: Blame | null;
+}
+
+/** Every optional question skipped and no reason given, as a closed tab records it. */
+export const NO_ANSWERS: EndAnswers = { reason: null, routeAgain: null, blame: null };
+
+export interface EndedEvent extends EndAnswers {
+  type: 'attempt.ended';
+  attempt: string;
+  via: EndVia;
+}
+
+/** A correction to an Attempt's end. Only the fields given are present; the last value wins per field. */
+export interface AnnotatedEvent {
+  type: 'attempt.annotated';
+  attempt: string;
+  endReason?: EndReason;
+  routeAgain?: boolean;
+  blame?: Blame;
+  note?: string;
+}
+
+/** Appends `attempt.ended`. Nothing is written if the Attempt has already ended. */
+export function recordEnd(store: EventStore, attempt: string, via: EndVia, answers: EndAnswers): void {
+  if (findEnd(store.readEvents(), attempt) !== null) {
+    return;
+  }
+  const event: EndedEvent = { type: 'attempt.ended', attempt, via, ...answers };
+  store.append(event);
+}
+
+export function findStarted(events: readonly StoredEvent[], attempt: string): StoredEvent | null {
+  return events.find((event) => event.type === 'attempt.started' && event['attempt'] === attempt) ?? null;
+}
+
+export function findEnd(events: readonly StoredEvent[], attempt: string): StoredEvent | null {
+  return events.find((event) => event.type === 'attempt.ended' && event['attempt'] === attempt) ?? null;
+}
+
+/**
+ * The newest Attempt started in this worktree (or a directory inside it, where the Harness
+ * was launched from a subdirectory), whether or not it has ended.
+ */
+export function latestAttemptIn(events: readonly StoredEvent[], worktree: string): string | null {
+  const target = canonical(worktree);
+  const inside = (path: string): boolean => path === target || path.startsWith(`${target}${sep}`);
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (
+      event?.type === 'attempt.started' &&
+      typeof event['worktree'] === 'string' &&
+      typeof event['attempt'] === 'string' &&
+      inside(canonical(event['worktree']))
+    ) {
+      return event['attempt'];
+    }
+  }
+  return null;
+}
+
+function canonical(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
