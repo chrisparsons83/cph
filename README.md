@@ -40,11 +40,19 @@ a pending-launch record into the store, then calls
 `orca-ide worktree create --issue N --agent <claude|dsh> --prompt <skill command>`. The prompt
 is `/implement N` or `/diagnosing-bugs N`.
 
-The wrapper (`cph-claude`) routes **only** launches cph set up. It finds the pending-launch
+The wrapper comes in two entry points, `cph-claude` and `cph-dsh`; each stands in for the Orca
+agent of the same name and routes **only** launches cph set up. It finds the pending-launch
 record through the worktree's Orca info, launches that pinned Route with no further routing,
-deletes the record, and appends `attempt.started` with its `kind`. Every other launch — Orca's
-own "create from issue", anything started by hand, and non-interactive calls — passes straight
-through to the real `claude` and is not logged.
+deletes the record, and appends `attempt.started` with its `kind`. The planned Route decides
+the Harness, not the Orca agent that went through: a `dsh-tui` Route launched through Orca's
+`claude` agent still starts `dsh-tui`, and a Claude Tier through the `dsh` agent still starts
+Claude Code. Every other launch — Orca's own "create from issue", anything started by hand, and
+non-interactive calls — passes straight through to the real binary and is not logged.
+
+For Claude Code that means `--model <pinned id> --effort <level> --session-id <uuid>` plus
+Orca's arguments. For a dsh Route the wrapper writes `~/.dsh-tui/model.json` and
+`~/.dsh-tui/effort.json` with the planned Route (dsh-tui's saved choices outrank its config),
+drops Orca's Claude-only arguments, and starts `dsh-tui . -- <skill command>`.
 
 `cph start` flags:
 
@@ -78,10 +86,10 @@ closed tabs (with their `cph mark` command), then a Tier table in Ladder order f
 days, with Grade v1 (clean / assisted / failed) and Off-Ladder Routes below a divider. `--json`
 prints the same report model.
 
-Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation, the dsh wrapper, commit, PR and
-quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui` (such
-as S + Verifiable) works — Orca is asked for the dsh agent and never a model — but running it
-under cph waits for the dsh wrapper.
+Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation, commit,
+PR and quota collection, grading, and costs in the report. Planning a Route that needs `dsh-tui`
+(such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
+wrapper runs it with the planned Route.
 
 ## Install
 
@@ -93,20 +101,22 @@ pnpm build
 pnpm link --global
 ```
 
-This puts `cph` and `cph-claude` on `PATH`.
+This puts `cph`, `cph-claude` and `cph-dsh` on `PATH`.
 
-Point Orca at the wrapper (Settings → Agents → launch command, or `agentCmdOverrides.claude`):
+Point Orca at both wrappers (Settings → Agents → launch command, or `agentCmdOverrides.claude`
+and `agentCmdOverrides.dsh`):
 
 ```json
 {
   "agentCmdOverrides": {
-    "claude": "/path/to/global/bin/cph-claude"
+    "claude": "/path/to/global/bin/cph-claude",
+    "dsh": "/path/to/global/bin/cph-dsh"
   }
 }
 ```
 
-The wrapper never runs itself: it finds the real `claude` on `PATH`, skipping any candidate
-that resolves to `cph-claude`.
+Each wrapper never runs itself: it finds the real `claude` or `dsh-tui` on `PATH`, skipping any
+candidate that resolves to that wrapper.
 
 ## Config
 
@@ -140,9 +150,11 @@ The front end (`web/`, Vite + React with TanStack Router and Query) builds into 
 which `cph ui` serves. For front-end work, run `cph ui --no-open` for the API and
 `pnpm exec vite --config web/vite.config.ts`, which proxies `/api` to port 4747.
 
-The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME`, stub
-`orca-ide`/`claude`/`gh`/`git` programs on `PATH` that record argv and env, fixture folders
-through `CLAUDE_CONFIG_DIR`/`DSH_HOME`, and a pseudo-terminal (`node-pty`) for TTY runs.
+The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME` and `HOME`,
+stub `orca-ide`/`claude`/`dsh-tui`/`gh`/`git` programs on `PATH` that record argv and env,
+fixture folders through `CLAUDE_CONFIG_DIR`/`DSH_HOME`, and a pseudo-terminal (`node-pty`) for
+TTY runs. A dsh test reads the preference files under the temporary home and checks the prompt
+on the `dsh-tui` stub.
 
 The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
 store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end gets only

@@ -21,6 +21,7 @@ import pty from 'node-pty';
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
 export const WRAPPER_PATH = join(REPO_ROOT, 'dist', 'wrapper-claude.js');
+export const WRAPPER_DSH_PATH = join(REPO_ROOT, 'dist', 'wrapper-dsh.js');
 
 const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
 
@@ -95,7 +96,10 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   cwd?: string;
   tty?: boolean;
+  /** Which Orca command override entry point to run. Defaults to `cph-claude`. */
+  wrapper?: 'claude' | 'dsh';
   wrapperInstalledAsClaude?: boolean;
+  wrapperInstalledAsDsh?: boolean;
   /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to done, then skips. */
   endMenuKeys?: string[];
 }
@@ -115,7 +119,7 @@ export interface PtySession {
 export const END_MENU_PROMPTS = [/\[d\]one/, /Route again\?/, /Blame\?/];
 
 export function createTestEnv(): TestEnv {
-  if (!existsSync(WRAPPER_PATH) || !existsSync(CLI_PATH)) {
+  if (!existsSync(WRAPPER_PATH) || !existsSync(WRAPPER_DSH_PATH) || !existsSync(CLI_PATH)) {
     throw new Error('dist is missing; run `pnpm build` before the CLI tests');
   }
 
@@ -141,6 +145,7 @@ export function createTestEnv(): TestEnv {
   writeExecutable(bin, 'gh');
   writeExecutable(bin, 'git');
   writeExecutable(realBin, 'claude');
+  writeExecutable(realBin, 'dsh-tui');
   writeExecutable(bin, 'browser');
 
   function execGit(args: string[], cwd: string): string {
@@ -173,6 +178,7 @@ export function createTestEnv(): TestEnv {
   writeWorktreeFixture();
 
   writeFileSync(join(fixtures, 'version.txt'), '2.1.328 (Claude Code)\n');
+  writeFileSync(join(fixtures, 'dsh-version.txt'), '@deepseek-harness-tui/dsh-tui 0.20.1 (launcher)\n');
   writeFileSync(
     join(fixtures, 'issue.json'),
     JSON.stringify({
@@ -238,17 +244,21 @@ export function createTestEnv(): TestEnv {
     const env = environment(options.env);
     const cwd = options.cwd ?? worktree;
     const args = options.args ?? [];
+    const script = options.wrapper === 'dsh' ? WRAPPER_DSH_PATH : WRAPPER_PATH;
 
     if (options.wrapperInstalledAsClaude === true) {
       symlinkSync(WRAPPER_PATH, join(bin, 'claude'));
     }
+    if (options.wrapperInstalledAsDsh === true) {
+      symlinkSync(WRAPPER_DSH_PATH, join(bin, 'dsh-tui'));
+    }
 
     if (options.tty === false) {
-      return runWithPipes(WRAPPER_PATH, args, cwd, env);
+      return runWithPipes(script, args, cwd, env);
     }
 
     // Routed launches end at the end menu; answer it so the run can finish.
-    const session = startPty(WRAPPER_PATH, args, cwd, env);
+    const session = startPty(script, args, cwd, env);
     const keys = options.endMenuKeys ?? ['d', 'x', 'x'];
     void (async () => {
       for (const [index, key] of keys.entries()) {
@@ -260,7 +270,8 @@ export function createTestEnv(): TestEnv {
   }
 
   function startWrapper(options: RunOptions = {}): PtySession {
-    return startPty(WRAPPER_PATH, options.args ?? [], options.cwd ?? worktree, environment(options.env));
+    const script = options.wrapper === 'dsh' ? WRAPPER_DSH_PATH : WRAPPER_PATH;
+    return startPty(script, options.args ?? [], options.cwd ?? worktree, environment(options.env));
   }
 
   async function runCli(args: string[], options: RunOptions = {}): Promise<ProcessResult> {
@@ -600,6 +611,22 @@ if (name === 'claude') {
     return;
   }
   process.exit(Number(process.env.STUB_CLAUDE_EXIT || 0));
+} else if (name === 'dsh-tui') {
+  if (args.includes('--version')) {
+    process.stdout.write(read('dsh-version.txt'));
+    process.exit(0);
+  }
+  if (process.env.STUB_DSH_REQUIRE_PREFS) {
+    // Fail the launch unless both saved preferences were already there at boot.
+    const prefs = path.join(process.env.HOME || '', '.dsh-tui');
+    for (const file of ['model.json', 'effort.json']) {
+      if (!fs.existsSync(path.join(prefs, file))) {
+        process.stderr.write('dsh-tui stub: missing ' + file + ' at boot\\n');
+        process.exit(42);
+      }
+    }
+  }
+  process.exit(Number(process.env.STUB_DSH_EXIT || 0));
 } else if (name === 'gh') {
   if (args[0] === 'issue' && args[1] === 'view') {
     process.stdout.write(read('issue.json'));

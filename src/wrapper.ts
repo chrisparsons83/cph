@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
-import type { Route, RouteChoice } from './config.js';
+import type { Harness, Route, RouteChoice } from './config.js';
+import { dshLaunchArgs, writeDshPrefs } from './dsh.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
 import { spawnInherited } from './exec.js';
@@ -29,6 +30,12 @@ export interface WrapperOptions {
   stdinIsTTY?: boolean;
   stdoutIsTTY?: boolean;
   selfPath?: string;
+  /**
+   * The Orca agent this entry point stands in for: `cph-claude` for `claude`, `cph-dsh`
+   * for `dsh`. It only decides which binary Orca's launch would have run; the planned
+   * Route decides which Harness actually launches.
+   */
+  harness?: Harness;
 }
 
 interface StartedEvent {
@@ -42,7 +49,14 @@ interface StartedEvent {
   base: { branch: string; sha: string };
   worktree: string;
   branch: string;
-  launch: { via: 'orca-wrapper'; orcaWorktreeId: string | null; sessionId: string; claudeConfigDir: string };
+  launch: {
+    via: 'orca-wrapper';
+    orcaWorktreeId: string | null;
+    /** Claude Code's own session ID; dsh-tui picks its own, so this is null there. */
+    sessionId: string | null;
+    /** Where a Claude Attempt's transcripts land; null when Claude Code didn't run. */
+    claudeConfigDir: string | null;
+  };
   route: Route;
   tier: string | null;
   ladderVersion: number;
@@ -59,9 +73,16 @@ interface StartedEvent {
   headroomAtStart: null;
 }
 
+/** The binary Orca asks for when it launches each agent. */
+const HARNESS_BINARY: Record<Harness, string> = {
+  'claude-code': 'claude',
+  'dsh-tui': 'dsh-tui',
+};
+
 /**
- * The Orca command override for `claude`. It launches the Route a `cph start` planned, and
- * passes every other launch straight through untouched: Orca's own "create from issue", and
+ * An Orca command override: `cph-claude` stands in for `claude`, `cph-dsh` for `dsh`. It
+ * launches the Route a `cph start` planned, whichever Harness that Route names, and passes
+ * every other launch straight through untouched: Orca's own "create from issue", and
  * anything without a pending-launch record, is not cph's to route or log.
  */
 export async function runWrapper(options: WrapperOptions = {}): Promise<number> {
@@ -71,19 +92,20 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   const selfPath = options.selfPath ?? process.argv[1] ?? fileURLToPath(import.meta.url);
   const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true;
   const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true;
-
-  const realClaude = findRealBinary('claude', selfPath, env);
+  const invokedHarness = options.harness ?? 'claude-code';
+  const realBinary = (harness: Harness): string =>
+    findRealBinary(HARNESS_BINARY[harness], selfPath, env);
 
   // Orca also runs the override for agent detection and commit/PR messages. Those must see
   // the real binary and nothing else.
   if (!stdinIsTTY || !stdoutIsTTY) {
-    return spawnInherited(realClaude, argv, { cwd, env });
+    return spawnInherited(realBinary(invokedHarness), argv, { cwd, env });
   }
 
   // An override bypasses Orca's `claude` shell function, so apply its profile choice here.
-  const launchEnv = applyClaudeProfile(env);
+  const invokedEnv = invokedHarness === 'claude-code' ? applyClaudeProfile(env) : env;
   const passThrough = (): Promise<number> =>
-    spawnInherited(realClaude, argv, { cwd, env: launchEnv });
+    spawnInherited(realBinary(invokedHarness), argv, { cwd, env: invokedEnv });
 
   if (!env['ORCA_WORKTREE_ID']) {
     return passThrough();
@@ -101,21 +123,25 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     return passThrough();
   }
 
-  if (launch.route.harness !== 'claude-code') {
-    throw new CphError(
-      `this launch is planned for ${launch.route.harness}; the dsh wrapper is not wired up yet`,
-    );
-  }
-
   const issue = launch.issue;
   if (issue === null) {
     throw new CphError(`pending launch ${launch.key} has no issue; only Attempt launches are wired up`);
   }
 
-  const harnessVersion = readHarnessVersion(realClaude, env);
+  // The Route decides the Harness, not the override Orca happened to go through.
+  const harness = launch.route.harness;
+  const targetBinary = realBinary(harness);
+  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
+
+  const harnessVersion = readHarnessVersion(targetBinary, env);
   const git = readGitContext(cwd, worktree, env);
-  const sessionId = randomUUID();
+  const sessionId = harness === 'claude-code' ? randomUUID() : null;
   const prompt = extractPrefill(argv) ?? launch.prompt;
+
+  // dsh-tui's saved preferences outrank its config, so write the Route before it boots.
+  if (harness === 'dsh-tui') {
+    writeDshPrefs(launch.route, env);
+  }
 
   const event: StartedEvent = {
     type: 'attempt.started',
@@ -133,9 +159,9 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
       orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
       sessionId,
       // Where this launch's transcripts land, since a profile can move it away from the default.
-      claudeConfigDir: claudeConfigDir(launchEnv),
+      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
     },
-    route: withVersion(launch.route, launch.route.harness, harnessVersion),
+    route: withVersion(launch.route, harness, harnessVersion),
     tier: launch.tier,
     ladderVersion: launch.ladderVersion,
     router: {
@@ -144,7 +170,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
       source: launch.router.source,
       pick: {
         tier: launch.router.pick.tier,
-        route: withVersion(launch.router.pick.route, launch.route.harness, harnessVersion),
+        route: withVersion(launch.router.pick.route, harness, harnessVersion),
       },
     },
     tags: launch.tags,
@@ -157,23 +183,39 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   store.append(event);
   deletePendingLaunch(store, key);
 
-  const launchArgs = [
+  return runAttempt(store, event.attempt, env, (onSpawn) => {
+    if (harness === 'claude-code' && sessionId !== null) {
+      return spawnInherited(targetBinary, claudeLaunchArgs(launch.route, sessionId, prompt, argv, invokedHarness), {
+        cwd,
+        env: { ...targetEnv, CLAUDE_CODE_EFFORT_LEVEL: launch.route.effort },
+        onSpawn,
+      });
+    }
+    return spawnInherited(targetBinary, dshLaunchArgs(prompt), { cwd, env: targetEnv, onSpawn });
+  });
+}
+
+/** Claude Code's pinned Route, keeping only the launch arguments Orca meant for it. */
+function claudeLaunchArgs(
+  route: RouteChoice,
+  sessionId: string,
+  prompt: string,
+  orcaArgs: readonly string[],
+  invokedHarness: Harness,
+): string[] {
+  // A dsh override's arguments (the workspace target) mean nothing to Claude Code, so the
+  // planned prompt is the only thing Claude gets from it.
+  const forwarded =
+    invokedHarness === 'claude-code' ? stripPinnedFlags(orcaArgs) : ['--prefill', prompt];
+  return [
     '--model',
-    launch.route.model,
+    route.model,
     '--effort',
-    launch.route.effort,
+    route.effort,
     '--session-id',
     sessionId,
-    ...stripPinnedFlags(argv),
+    ...forwarded,
   ];
-
-  return runAttempt(store, event.attempt, env, (onSpawn) =>
-    spawnInherited(realClaude, launchArgs, {
-      cwd,
-      env: { ...launchEnv, CLAUDE_CODE_EFFORT_LEVEL: launch.route.effort },
-      onSpawn,
-    }),
-  );
 }
 
 /**
