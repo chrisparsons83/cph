@@ -690,6 +690,11 @@ if (name === 'claude') {
     process.exit(0);
   }
   if (args[0] === 'worktree' && args[1] === 'create') {
+    // Orca 1.4.255+ refuses a create without a name, before it makes anything.
+    if (!args.includes('--name')) {
+      process.stderr.write('Missing required --name\\n');
+      process.exit(1);
+    }
     process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new' } } }) + '\\n');
     process.exit(0);
   }
