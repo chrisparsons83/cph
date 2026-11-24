@@ -6,6 +6,7 @@ import { configFromEnv, type Config, type Route } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { project, type ProjectedAttempt, type Projection } from './projection.js';
+import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import type { ReviewResult } from './transcripts.js';
 
@@ -341,22 +342,13 @@ function count(row: TierRow, attempt: ProjectedAttempt): void {
   if (attempt.open) row.open += 1;
   if (attempt.unmarked) row.unmarked += 1;
   if (attempt.override) row.overrides += 1;
-  const used = sevenDayUsed(attempt);
+  const used = sevenDayUsedPct(attempt.observed);
   if (used !== null) {
     row.sevenDayPct = (row.sevenDayPct ?? 0) + used;
     row.sevenDayMeasured += 1;
   }
 }
 
-/** The 7d quota points an Attempt used, from its newest snapshot; null when unmeasured or its window reset. */
-function sevenDayUsed(attempt: ProjectedAttempt): number | null {
-  const quota = attempt.observed?.['quota'];
-  const window = typeof quota === 'object' && quota !== null ? (quota as { sevenDay?: unknown }).sevenDay : null;
-  if (typeof window !== 'object' || window === null) return null;
-  const { startPct, endPct, rolledOver } = window as { startPct?: unknown; endPct?: unknown; rolledOver?: unknown };
-  if (rolledOver === true || typeof startPct !== 'number' || typeof endPct !== 'number') return null;
-  return Math.max(0, endPct - startPct);
-}
 
 function routeName({ harness, model, effort }: Route): string {
   return `${harness} ${model} ${effort}`;

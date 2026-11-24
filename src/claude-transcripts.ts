@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { homeDirectory } from './home.js';
 import {
@@ -31,6 +31,11 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv): string {
 }
 
 /** Claude Code names a project folder after the cwd with every non-alphanumeric character as `-`. */
+/** Claude names each session's transcript file after its session ID. */
+export function claudeSessionId(transcriptPath: string): string {
+  return basename(transcriptPath, '.jsonl');
+}
+
 export function projectFolder(configDir: string, worktree: string): string {
   return join(configDir, 'projects', worktree.replace(/[^a-zA-Z0-9]/g, '-'));
 }

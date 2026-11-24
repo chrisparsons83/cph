@@ -11,8 +11,7 @@ import type { RateLimitHit, RateLimitWindow } from './transcripts.js';
  * the 5-hour or the 7-day quota, and `usedPct` is how much of it is used (Headroom is what's left).
  */
 
-export const QUOTA_WINDOWS = ['fiveHour', 'sevenDay'] as const;
-export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+type QuotaWindow = 'fiveHour' | 'sevenDay';
 
 export interface WindowReading {
   usedPct: number;
@@ -36,7 +35,7 @@ export interface HeadroomAtStart {
 }
 
 /** A sample at or above this is taken as a rate limit hit when the transcript names none. */
-export const NEAR_LIMIT_PCT = 99;
+const NEAR_LIMIT_PCT = 99;
 
 /**
  * Turns the JSON Claude Code pipes to a status-line command into a sample, or null when it
@@ -287,4 +286,16 @@ function hitsFromSamples(samples: readonly QuotaSample[]): RateLimitHit[] {
     }
   }
   return hits;
+}
+
+/**
+ * The 7d quota points an Attempt used, from its `attempt.observed` snapshot; null when it holds
+ * no 7d observation or the window reset during the Attempt.
+ */
+export function sevenDayUsedPct(observed: Record<string, unknown> | null): number | null {
+  const quota = observed?.['quota'];
+  if (!isRecord(quota) || !isRecord(quota['sevenDay'])) return null;
+  const { startPct, endPct, rolledOver } = quota['sevenDay'];
+  if (rolledOver === true || typeof startPct !== 'number' || typeof endPct !== 'number') return null;
+  return Math.max(0, endPct - startPct);
 }

@@ -157,10 +157,11 @@ export function previewLaunch(
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
   const pick = pickTier(config, score);
-  const carried = carriedTierName(project(new EventStore({ env: options.env }).readEvents()), request);
+  const store = new EventStore({ env: options.env });
+  const carried = carriedTierName(project(store.readEvents()), request);
   const defaultTier = config.ladder.find((tier) => tier.name === carried) ?? pick;
   const chosen = chooseRoute(config, request, defaultTier, score);
-  return { issue, score, pick, defaultTier, chosen, headroom: headroomFor(chosen.route, config, options.env) };
+  return { issue, score, pick, defaultTier, chosen, headroom: headroomFor(chosen.route, config, store) };
 }
 
 /**
@@ -168,11 +169,11 @@ export function previewLaunch(
  * on dsh-tui): the quota is going to waste unless a Claude Tier runs instead. Null for a Claude
  * Route, or while no 7d quota has been sampled.
  */
-function headroomFor(route: RouteChoice, config: Config, env: NodeJS.ProcessEnv): HeadroomNote | null {
+function headroomFor(route: RouteChoice, config: Config, store: EventStore): HeadroomNote | null {
   if (route.harness === 'claude-code') {
     return null;
   }
-  return headroomNote(readSamples(new EventStore({ env })), config.headroom, new Date());
+  return headroomNote(readSamples(store), config.headroom, new Date());
 }
 
 /** Which of Size and Verifiable the issue has no label for. */

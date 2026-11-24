@@ -1,7 +1,6 @@
-import { basename } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
-import { claudeConfigDir, readClaudeActivity } from './claude-transcripts.js';
+import { claudeConfigDir, claudeSessionId, readClaudeActivity } from './claude-transcripts.js';
 import {
   classifyCommits,
   localCommits,
@@ -197,14 +196,10 @@ function quotaFor(
     from: new Date(attempt.started.ts),
     lastActivityAt: activity?.lastActivityAt == null ? null : new Date(activity.lastActivityAt),
     until,
-    // Claude names each session file after its session ID; subagents share their parent's.
-    ownSessions: (activity?.files ?? []).filter((file) => !file.subagent).map((file) => sessionIdOf(file.path)),
+    // Subagents share their parent's session ID.
+    ownSessions: (activity?.files ?? []).filter((file) => !file.subagent).map((file) => claudeSessionId(file.path)),
     transcriptHits: activity?.rateLimitHits ?? [],
   });
-}
-
-function sessionIdOf(path: string): string {
-  return basename(path, '.jsonl');
 }
 
 /**
