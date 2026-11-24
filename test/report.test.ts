@@ -446,3 +446,146 @@ test('cph report sums the 7d quota each Tier used, over the Attempts that were m
   assert.match(text, /sonnet-high .* 6\.5%$/m);
   assert.match(text, /flash-high .* -$/m);
 });
+
+function verdict(env: TestEnv, attempt: string, ts: string, patch: Record<string, unknown> = {}): void {
+  append(env, 'grader.verdict', ts, {
+    attempt,
+    run: 'run_1',
+    grade: 'failed',
+    blame: 'none',
+    reason: 'it gave up',
+    confidence: 'high',
+    promptVersion: 1,
+    transcriptSha256: 'f'.repeat(64),
+    ...patch,
+  });
+}
+
+interface GraderReport {
+  needsYou: unknown[];
+  disagreements: Array<{ attempt: string; ticket: string; grade: string; graderGrade: string; graderReason: string }>;
+  retroCandidates: Array<{ attempt: string; inferred: boolean; graderReason: string | null; transcripts: string[] }>;
+  ungraded: number;
+  grader: {
+    compared: number;
+    agreed: number;
+    agreementRate: number | null;
+    runs: number;
+    notionalCostUSD: number;
+    sevenDayPct: number | null;
+  };
+  tiers: TierRow[];
+}
+
+/** Escalated and abandoned Attempts, graded or not, with verdicts that agree and disagree. */
+function seedGraded(env: TestEnv): void {
+  start(env, 'att_agree', 1, ago(3));
+  end(env, 'att_agree', ago(3), { reason: 'escalated' });
+  verdict(env, 'att_agree', ago(1));
+
+  start(env, 'att_disagree', 2, ago(3));
+  end(env, 'att_disagree', ago(3), { reason: 'abandoned' });
+  verdict(env, 'att_disagree', ago(1), { grade: 'assisted', blame: 'environment', reason: 'the test runner hung' });
+
+  start(env, 'att_mine', 3, ago(2));
+  end(env, 'att_mine', ago(2), { reason: 'abandoned', blame: 'environment' });
+  verdict(env, 'att_mine', ago(1), { blame: 'route' });
+
+  start(env, 'att_ungraded', 4, ago(2));
+  end(env, 'att_ungraded', ago(2), { reason: 'escalated' });
+  start(env, 'att_old_prompt', 5, ago(2));
+  end(env, 'att_old_prompt', ago(2), { reason: 'escalated' });
+  verdict(env, 'att_old_prompt', ago(1), { promptVersion: 0 });
+
+  append(env, 'grader.run', ago(1), {
+    run: 'run_1',
+    route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' },
+    promptVersion: 1,
+    attempts: ['att_agree', 'att_disagree', 'att_mine'],
+    tokens: [],
+    notionalCostUSD: 0.25,
+    quota: { fiveHour: null, sevenDay: { startPct: 40, endPct: 41.5, resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] },
+  });
+  append(env, 'grader.run', ago(20), {
+    run: 'run_old',
+    route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' },
+    promptVersion: 1,
+    attempts: [],
+    tokens: [],
+    notionalCostUSD: 9,
+    quota: { fiveHour: null, sevenDay: null, overlappingSessions: [], rateLimitHits: [] },
+  });
+}
+
+test('cph report --json lists grader disagreements, retro candidates and the ungraded count', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedGraded(env);
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as GraderReport;
+  assert.deepEqual(
+    report.disagreements.map(({ attempt, grade, graderGrade, graderReason }) => ({ attempt, grade, graderGrade, graderReason })),
+    [{ attempt: 'att_disagree', grade: 'failed', graderGrade: 'assisted', graderReason: 'the test runner hung' }],
+  );
+  // My environment Blame wins over the grader's route; the grader's fills in only where I gave none.
+  assert.deepEqual(
+    report.retroCandidates.map(({ attempt, inferred, graderReason }) => ({ attempt, inferred, graderReason })),
+    [
+      { attempt: 'att_disagree', inferred: true, graderReason: 'the test runner hung' },
+      { attempt: 'att_mine', inferred: false, graderReason: 'it gave up' },
+    ],
+  );
+  // One with no verdict, one graded only by an older prompt.
+  assert.equal(report.ungraded, 2);
+});
+
+test('cph report --json gives a Grader line with the agreement rate and spend inside the window', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedGraded(env);
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as GraderReport;
+  // att_old_prompt's verdict still counts: it is the newest verdict that Attempt has.
+  assert.deepEqual(report.grader, {
+    compared: 4,
+    agreed: 3,
+    agreementRate: 0.75,
+    runs: 1,
+    notionalCostUSD: 0.25,
+    sevenDayPct: 1.5,
+  });
+});
+
+test('cph report prints the grader parts of Needs you and a Grader line after the Tier table', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedGraded(env);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /att_disagree .*Grade v1 failed, grader assisted: the test runner hung/);
+  assert.match(text, /retro candidates/);
+  assert.match(text, /att_disagree .*inferred.*the test runner hung/);
+  assert.match(text, /2 Attempts ungraded; run `cph grade`/);
+  const table = text.indexOf('\nTier ');
+  const graderLine = text.search(/^Grader: agreed on 3 of 4 \(75%\)/m);
+  assert.ok(table > 0 && graderLine > table, `Grader line should follow the Tier table:\n${text}`);
+  assert.match(text, /Grader: .*1 run .*7d quota 1\.5% .*~\$0\.25 notional/);
+});
+
+test('cph report keeps grader spend out of the Tier rows', async (t) => {
+  const graded = createTestEnv();
+  const bare = createTestEnv();
+  t.after(() => {
+    graded.cleanup();
+    bare.cleanup();
+  });
+  seedGraded(graded);
+  for (const [attempt, issue, reason] of [['att_agree', 1, 'escalated'], ['att_disagree', 2, 'abandoned'], ['att_mine', 3, 'abandoned'], ['att_ungraded', 4, 'escalated'], ['att_old_prompt', 5, 'escalated']] as const) {
+    start(bare, attempt, issue, ago(attempt === 'att_agree' || attempt === 'att_disagree' ? 3 : 2));
+    end(bare, attempt, ago(2), { reason, ...(attempt === 'att_mine' ? { blame: 'environment' } : {}) });
+  }
+  const a = JSON.parse((await graded.runCli(['report', '--json'])).output) as GraderReport;
+  const b = JSON.parse((await bare.runCli(['report', '--json'])).output) as GraderReport;
+  assert.deepEqual(a.tiers, b.tiers);
+  assert.deepEqual(b.grader, { compared: 0, agreed: 0, agreementRate: null, runs: 0, notionalCostUSD: 0, sevenDayPct: null });
+});

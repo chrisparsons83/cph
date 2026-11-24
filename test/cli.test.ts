@@ -133,6 +133,21 @@ test('cph config rejects aliases, unknown Tiers and bad efforts', async (t) => {
       },
       message: /planning\.effort must be one of/,
     },
+    {
+      name: 'grader Route on the Ladder',
+      mutate: (config) => {
+        const { name: _name, ...route } = config.ladder[2]!;
+        config.grader = route;
+      },
+      message: /grader must be an Off-Ladder Route; it matches the Tier sonnet-high/,
+    },
+    {
+      name: 'grader Route on dsh',
+      mutate: (config) => {
+        config.grader = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' };
+      },
+      message: /grader\.harness must be claude-code/,
+    },
   ];
 
   for (const item of cases) {

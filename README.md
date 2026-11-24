@@ -159,8 +159,27 @@ points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed 
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
 overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.
 
+`cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
+abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
+`claude -p --json-schema` once per Attempt on the grader Route (Sonnet, an Off-Ladder Route in the
+config), from the store directory with no tools and no saved session, feeding it the Ticket's spec,
+the facts a transcript can't show (end reason, PR state, Hand commits) and the Attempt's
+transcripts, condensed and cut in the middle past 150k characters. Each verdict is written as it lands
+as a `grader.verdict` (grade, blame of route/spec/environment/none, a one-line reason, confidence,
+`promptVersion`, and `transcriptSha256`: the SHA-256 of the graded transcripts' hashes, one per
+line), then one `grader.run` holds the batch's route, Attempts, tokens, notional cost and quota.
+A failed call is listed and makes the command exit 1; the verdicts already written stay.
+
+The report uses the verdicts beside Grade v1, never over it. Effective Blame is mine, else the
+grader's (marked inferred; its `none` is no Blame). Needs you adds, for Attempts started in the
+window, grader disagreements (both Grades and the grader's reason) and retro candidates
+(environment Blame, with their transcript paths), plus the count of Attempts still ungraded. A
+Grader line after the Tier table gives the agreement rate (over Attempts with both a Grade v1 and a
+verdict, using the newest verdict) and the window's grader runs, 7d quota and notional spend, which
+never count toward a Tier row or a Ticket's cost.
+
 Still to come: the page's Planning buttons (#43; a Planning session will record its Headroom at
-start the same way an Attempt does), end and mark buttons and its Report view, grading, and costs in the
+start the same way an Attempt does), end and mark buttons and its Report view, and costs in the
 report. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.

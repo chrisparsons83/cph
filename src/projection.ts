@@ -1,4 +1,4 @@
-import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
+import { BLAMES, type AnnotatedEvent, type Blame, type EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { BUILD_KINDS, type BuildKind } from './pending.js';
 import type { StoredEvent } from './store.js';
@@ -53,6 +53,15 @@ export interface ProjectedAttempt {
   observed: StoredEvent | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
   verdicts: StoredEvent[];
+  /** The newest Grader verdict, by its own timestamp, whatever prompt version wrote it. */
+  verdict: StoredEvent | null;
+  /** Mine when I gave one, else the newest Grader verdict's, marked inferred. */
+  effectiveBlame: EffectiveBlame;
+  /**
+   * Ended, and escalated or abandoned, or done with its PR merged: its outcome is known well
+   * enough for the grader to judge.
+   */
+  gradable: boolean;
   endReason: EndReason | null;
   routeAgain: boolean | null;
   blame: Blame | null;
@@ -85,6 +94,12 @@ export interface ProjectedReview {
   grade: Grade | null;
   /** What the Review's summary line reported, or null when its transcript had none. */
   reviewResult: ReviewResult | null;
+}
+
+export interface EffectiveBlame {
+  blame: Blame | null;
+  /** Read from the grader because I gave no Blame. */
+  inferred: boolean;
 }
 
 export interface ProjectedTicket {
@@ -177,6 +192,9 @@ export function project(events: readonly StoredEvent[]): Projection {
         observed: null,
         annotations: {},
         verdicts: [],
+        verdict: null,
+        effectiveBlame: { blame: null, inferred: false },
+        gradable: false,
         endReason: null,
         routeAgain: null,
         blame: null,
@@ -216,6 +234,9 @@ export function project(events: readonly StoredEvent[]): Projection {
         break;
       case 'grader.verdict':
         attempt.verdicts.push(event);
+        if (attempt.verdict === null || event.ts >= attempt.verdict.ts) {
+          attempt.verdict = event;
+        }
         break;
     }
   }
@@ -234,6 +255,8 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.settled = !attempt.open && isSettled(attempt);
     attempt.commitsUncertain = commitSplitUncertain(attempt.observed);
     attempt.grade = attempt.open ? null : gradeV1(attempt);
+    attempt.effectiveBlame = effectiveBlame(attempt);
+    attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 
   for (const review of reviews.values()) {
@@ -297,6 +320,15 @@ export function reviewBlocker(attempt: ProjectedAttempt): string | null {
     return `the Attempt's PR is ${prState(attempt) ?? 'settled'}`;
   }
   return null;
+}
+
+function effectiveBlame(attempt: ProjectedAttempt): EffectiveBlame {
+  if (attempt.blame !== null) {
+    return { blame: attempt.blame, inferred: false };
+  }
+  // The grader's `none` says nobody is to blame, which is no Blame at all.
+  const graded = attempt.verdict?.['blame'];
+  return BLAMES.includes(graded as Blame) ? { blame: graded as Blame, inferred: true } : { blame: null, inferred: false };
 }
 
 function gradeV1(attempt: ProjectedAttempt): Grade | null {

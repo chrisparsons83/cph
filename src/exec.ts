@@ -6,6 +6,8 @@ export interface CommandOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Written to the command's stdin. */
+  input?: string;
 }
 
 export interface InheritedOptions extends CommandOptions {
@@ -25,6 +27,7 @@ export function runCommand(command: string, args: readonly string[], options: Co
     cwd: options.cwd,
     env: options.env,
     encoding: 'utf8',
+    input: options.input,
     timeout: options.timeoutMs ?? 15_000,
     maxBuffer: 16 * 1024 * 1024,
   });
