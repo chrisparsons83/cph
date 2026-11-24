@@ -189,6 +189,25 @@ export class TranscriptBuilder {
     return this;
   }
 
+  /** An assistant turn that says this text, as the Harness's closing summary would. */
+  said(at: string, text: string): this {
+    const id = `msg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    this.records.push({
+      ...this.base('assistant', at),
+      requestId: `req_${id.slice(4)}`,
+      message: {
+        model: 'claude-opus-5-5',
+        id,
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 },
+      },
+    });
+    return this;
+  }
+
   /** The API error record Claude Code writes when a request fails; it has no real usage. */
   syntheticError(at: string): this {
     this.records.push({

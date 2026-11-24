@@ -7,6 +7,7 @@ import {
   emptyActivity,
   hourOf,
   parseJsonLines,
+  ReviewResultTracker,
   RouteDriftTracker,
   sortedTokens,
   touchActivity,
@@ -39,6 +40,7 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
   const buckets = new Map<string, TokenBucket>();
   const seenMessages = new Set<string>();
   const assistantRecords: TranscriptRecord[] = [];
+  const reviewResult = new ReviewResultTracker();
 
   const countTokens = (record: TranscriptRecord): void => {
     const message = assistantMessage(record);
@@ -77,7 +79,10 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
     for (const record of records) {
       touchActivity(activity, record['timestamp'] as string);
       countTokens(record);
-      if (assistantMessage(record) !== null) assistantRecords.push(record);
+      if (assistantMessage(record) !== null) {
+        assistantRecords.push(record);
+        reviewResult.apply(record['timestamp'] as string, messageText(record));
+      }
       if (isHumanTurn(record)) {
         activity.humanTurns += 1;
         if (isCommand(record)) activity.commandTurns += 1;
@@ -107,6 +112,7 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
     );
   }
   activity.routeDrift = drift.drift;
+  activity.reviewResult = reviewResult.result;
 
   activity.followUpTurns = Math.max(0, activity.humanTurns - activity.commandTurns - 1);
   return activity;
@@ -204,7 +210,7 @@ function messageText(record: TranscriptRecord): string {
           ? String((block as { text?: unknown }).text ?? '')
           : '',
       )
-      .join('');
+      .join('\n');
   }
   return '';
 }

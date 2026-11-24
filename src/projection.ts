@@ -2,6 +2,7 @@ import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { BUILD_KINDS, type BuildKind } from './pending.js';
 import type { StoredEvent } from './store.js';
+import type { ReviewResult } from './transcripts.js';
 
 export type Grade = 'clean' | 'assisted' | 'failed';
 
@@ -82,6 +83,8 @@ export interface ProjectedReview {
    * Grade. Null while the Review is open, or when its snapshot is missing or can't be trusted.
    */
   grade: Grade | null;
+  /** What the Review's summary line reported, or null when its transcript had none. */
+  reviewResult: ReviewResult | null;
 }
 
 export interface ProjectedTicket {
@@ -121,6 +124,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         observed: null,
         commitsUncertain: false,
         grade: null,
+        reviewResult: null,
       });
       continue;
     }
@@ -235,6 +239,7 @@ export function project(events: readonly StoredEvent[]): Projection {
   for (const review of reviews.values()) {
     review.commitsUncertain = commitSplitUncertain(review.observed);
     review.grade = review.open ? null : gradeEvidence(review.observed, review.commitsUncertain);
+    review.reviewResult = reviewResultOf(review.observed);
   }
 
   // The first Review started for an Attempt is its Review; there is never meant to be a second.
@@ -302,6 +307,17 @@ function gradeEvidence(observed: StoredEvent | null, commitsUncertain: boolean):
   }
   const followUps = observed['followUpTurns'];
   return typeof followUps === 'number' && followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
+}
+
+function reviewResultOf(observed: StoredEvent | null): ReviewResult | null {
+  const result = observed?.['reviewResult'];
+  if (typeof result !== 'object' || result === null) {
+    return null;
+  }
+  const { fixed, judgementCalls } = result as { fixed?: unknown; judgementCalls?: unknown };
+  return Number.isInteger(fixed) && Number.isInteger(judgementCalls)
+    ? { fixed: fixed as number, judgementCalls: judgementCalls as number }
+    : null;
 }
 
 function commitSplitUncertain(observed: StoredEvent | null): boolean {

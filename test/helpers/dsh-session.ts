@@ -115,14 +115,14 @@ export class DshSessionFixture {
   }
 
   /** One model step's response, with the token accounting dsh attaches to it. */
-  assistant(at: string, usage: Usage, options: { model?: string; messageId?: string } = {}): this {
+  assistant(at: string, usage: Usage, options: { model?: string; messageId?: string; text?: string } = {}): this {
     this.step += 1;
     return this.event(at, 'assistant/message', {
       turn: this.turn,
       step: this.step,
       message: {
         role: 'assistant',
-        content: [{ type: 'text', text: 'done' }],
+        content: [{ type: 'text', text: options.text ?? 'done' }],
         source: { kind: 'model', provider: 'deepseek-official', model: options.model ?? this.model },
         id: options.messageId ?? randomUUID(),
       },

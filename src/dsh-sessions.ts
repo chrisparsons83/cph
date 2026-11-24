@@ -9,6 +9,7 @@ import {
   emptyActivity,
   hourOf,
   parseJsonLines,
+  ReviewResultTracker,
   RouteDriftTracker,
   sortedTokens,
   touchActivity,
@@ -108,6 +109,13 @@ export function readDshActivity(window: ActivityWindow): HarnessActivity {
   // top-level record through one tracker in time order so no change is reset or repeated.
   topLevelRecords.sort((a, b) => a.time - b.time || a.seq - b.seq);
   activity.routeDrift = driftIn(topLevelRecords, window.route);
+  const reviewResult = new ReviewResultTracker();
+  for (const record of topLevelRecords) {
+    if (record.type === 'assistant/message') {
+      reviewResult.apply(new Date(record.time).toISOString(), assistantText(record));
+    }
+  }
+  activity.reviewResult = reviewResult.result;
   activity.tokens = sortedTokens(buckets);
   activity.followUpTurns = Math.max(0, activity.humanTurns - 1);
   return activity;
@@ -338,6 +346,19 @@ function countTokens(
       output: usageNumber(usage, 'outputTokens'),
     });
   }
+}
+
+/** The text blocks of one assistant message, joined. */
+function assistantText(record: DshRecord): string {
+  const content = (record.data?.['message'] as { content?: unknown } | undefined)?.content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((block: unknown) =>
+      typeof block === 'object' && block !== null && typeof (block as { text?: unknown }).text === 'string'
+        ? (block as { text: string }).text
+        : '',
+    )
+    .join('\n');
 }
 
 /** The model an assistant message names, when dsh recorded one. */
