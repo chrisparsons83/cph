@@ -104,7 +104,6 @@ export function runGrade(args: string[], context: CommandContext): number {
   const sessions: string[] = [];
   const buckets = new Map<string, TokenBucket>();
   let notionalCostUSD = 0;
-  let spent = false;
 
   for (const attempt of withTranscript) {
     let output: Record<string, unknown>;
@@ -122,7 +121,6 @@ export function runGrade(args: string[], context: CommandContext): number {
       continue;
     }
 
-    spent = true;
     notionalCostUSD += typeof output['total_cost_usd'] === 'number' ? output['total_cost_usd'] : 0;
     if (typeof output['session_id'] === 'string') sessions.push(output['session_id']);
     for (const [model, usage] of Object.entries(record(output['modelUsage']))) {
@@ -154,25 +152,24 @@ export function runGrade(args: string[], context: CommandContext): number {
     graded.push(attempt.id);
   }
 
-  if (spent) {
-    const runEvent: GraderRunEvent = {
-      type: 'grader.run',
-      run,
-      route: config.grader,
-      promptVersion: GRADER_PROMPT_VERSION,
-      attempts: graded,
-      tokens: sortedTokens(buckets),
-      notionalCostUSD,
-      quota: observeQuota(readSamples(store), {
-        from: startedAt,
-        lastActivityAt: new Date(),
-        until: null,
-        ownSessions: sessions,
-        transcriptHits: [],
-      }),
-    };
-    store.append(runEvent);
-  }
+  // One per batch, even when every call failed: a failed call can still have used quota.
+  const runEvent: GraderRunEvent = {
+    type: 'grader.run',
+    run,
+    route: config.grader,
+    promptVersion: GRADER_PROMPT_VERSION,
+    attempts: graded,
+    tokens: sortedTokens(buckets),
+    notionalCostUSD,
+    quota: observeQuota(readSamples(store), {
+      from: startedAt,
+      lastActivityAt: new Date(),
+      until: null,
+      ownSessions: sessions,
+      transcriptHits: [],
+    }),
+  };
+  store.append(runEvent);
 
   context.stdout.write(`Graded ${plural(graded.length, 'Attempt')} (~$${notionalCostUSD.toFixed(2)} notional)\n`);
   if (skipped > 0) {
@@ -240,7 +237,7 @@ const INSTRUCTIONS = `You grade one Attempt: one run of an AI coding agent again
 Grade:
 - clean: the agent did the work with no real help; routine commands from the human don't count.
 - assisted: it got there, but the human had to steer, correct or finish part of the work.
-- failed: it didn't get there; the Attempt was escalated to a stronger model or abandoned.
+- failed: it didn't get there; the Attempt was escalated to a higher Tier or abandoned.
 
 Blame (why the human had to step in; none when they didn't):
 - route: the model wasn't up to the work.

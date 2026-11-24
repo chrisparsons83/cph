@@ -173,6 +173,19 @@ test('cph grade keeps the verdicts it got when one call fails, and exits non-zer
   assert.deepEqual(run?.['attempts'], ['att_ok']);
 });
 
+test('cph grade writes a grader.run for the batch even when every call fails', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_bad', 1, { reason: 'abandoned' });
+  env.setClaudePrint([{ exit: 1, stderr: 'usage limit reached' }]);
+
+  const result = await env.runCli(['grade']);
+  assert.equal(result.code, 1, result.output);
+  const runs = env.events().filter((event) => event['type'] === 'grader.run');
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0]?.['attempts'], []);
+});
+
 test('cph grade refuses a verdict that does not match the schema', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
