@@ -1,10 +1,17 @@
-import type { InFlightAttempt } from '../../src/in-flight.ts';
+import type { AttemptRow } from '../../src/in-flight.ts';
 import type { IssueGroups } from '../../src/issues.ts';
 import type { Project } from '../../src/orca.ts';
 import type { Size } from '../../src/router.ts';
-import type { LaunchPick, PageLaunchRequest, PageLaunchResult } from '../../src/ui-launch.ts';
+import type {
+  LaunchPick,
+  PageLaunchRequest,
+  PageLaunchResult,
+  PageReviewRequest,
+  PageReviewResult,
+  ReviewPick,
+} from '../../src/ui-launch.ts';
 
-export type { InFlightAttempt, IssueGroups, LaunchPick, PageLaunchRequest, PageLaunchResult, Project };
+export type { AttemptRow, IssueGroups, LaunchPick, PageLaunchRequest, PageLaunchResult, PageReviewRequest, PageReviewResult, Project, ReviewPick };
 export type { IssueSummary, ReadyTicket } from '../../src/issues.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
@@ -38,8 +45,27 @@ export const projectsQuery = {
 
 export const inFlightQuery = {
   queryKey: ['in-flight'],
-  queryFn: () => getJson<{ attempts: InFlightAttempt[] }>('/api/in-flight'),
+  queryFn: () => getJson<{ attempts: AttemptRow[] }>('/api/in-flight'),
 };
+
+/** Ended Attempts that may still need a Review, plus the last week's Settled ones. */
+export const recentQuery = {
+  queryKey: ['recent'],
+  queryFn: () => getJson<{ attempts: AttemptRow[] }>('/api/recent'),
+};
+
+/** The Router's Review pick for an Attempt. */
+export function reviewPickQuery(attempt: string) {
+  return {
+    queryKey: ['review-pick', attempt],
+    queryFn: () => getJson<ReviewPick>(`/api/review-pick?attempt=${encodeURIComponent(attempt)}`),
+  };
+}
+
+/** Starts a Review of an Attempt, in a new tab in its worktree. */
+export function launchReview(request: PageReviewRequest): Promise<PageReviewResult> {
+  return postJson<PageReviewResult>('/api/review', request);
+}
 
 export function issuesQuery(repo: string) {
   return {

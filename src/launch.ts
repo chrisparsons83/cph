@@ -75,7 +75,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
 
   const key = pendingLaunchKey(request.repo, request.issue);
   const prompt = promptFor(request.kind, request.issue);
-  const launch = writePendingLaunch(store, {
+  const launch = writePendingLaunch<PendingLaunch>(store, {
     key,
     kind: request.kind,
     project: { repo: request.repo },

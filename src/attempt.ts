@@ -73,7 +73,8 @@ export function latestAttemptIn(events: readonly StoredEvent[], worktree: string
   return null;
 }
 
-function canonical(path: string): string {
+/** The real path, so a symlinked and a plain spelling of one worktree compare equal. */
+export function canonical(path: string): string {
   try {
     return realpathSync(path);
   } catch {

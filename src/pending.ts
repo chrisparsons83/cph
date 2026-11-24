@@ -62,21 +62,58 @@ export interface PendingLaunch {
   prompt: string;
 }
 
+/**
+ * One planned Review, written before Orca opens its tab in the Attempt's worktree. It names
+ * the Attempt it reviews and is keyed by that worktree, never by the Ticket.
+ */
+export interface PendingReview {
+  v: number;
+  id: string;
+  ts: string;
+  /** `review:<worktree path>`; see `pendingReviewKey`. */
+  key: string;
+  kind: 'review';
+  /** The Attempt this Review reviews. */
+  attempt: string;
+  project: { repo: string };
+  issue: number;
+  worktree: string;
+  route: RouteChoice;
+  /** The Tier that will run. A Review always runs a Ladder Tier. */
+  tier: string;
+  ladderVersion: number;
+  router: PlannedRouter;
+  tags: string[];
+  override: boolean;
+  prompt: string;
+}
+
+/** Any record the wrapper may find waiting: an Attempt's launch or a Review's. */
+export type PendingRecord = PendingLaunch | PendingReview;
+
 export function pendingLaunchKey(repo: string, issue: number): string {
   return `${repo}#${issue}`;
 }
 
+/**
+ * A Review opens in a worktree that already exists, so it is keyed by that worktree's path. A
+ * new Attempt for the same Ticket gets its own worktree, so the two never collide.
+ */
+export function pendingReviewKey(worktree: string): string {
+  return `review:${worktree}`;
+}
+
 /** Writes the record atomically, so a wrapper never reads half a file. */
-export function writePendingLaunch(
+export function writePendingLaunch<T extends PendingRecord>(
   store: EventStore,
-  launch: Omit<PendingLaunch, 'v' | 'id' | 'ts'>,
-): PendingLaunch {
-  const stored: PendingLaunch = {
+  launch: Omit<T, 'v' | 'id' | 'ts'>,
+): T {
+  const stored = {
     ...launch,
     v: PENDING_LAUNCH_VERSION,
     id: `pln_${randomUUID()}`,
     ts: new Date().toISOString(),
-  };
+  } as T;
 
   mkdirSync(store.paths.pending, { recursive: true, mode: 0o700 });
   const target = pendingLaunchPath(store, launch.key);
@@ -86,7 +123,7 @@ export function writePendingLaunch(
   return stored;
 }
 
-export function readPendingLaunch(store: EventStore, key: string): PendingLaunch | null {
+export function readPendingLaunch(store: EventStore, key: string): PendingRecord | null {
   const path = pendingLaunchPath(store, key);
   if (!existsSync(path)) {
     return null;
@@ -121,7 +158,7 @@ function pendingLaunchPath(store: EventStore, key: string): string {
   return join(store.paths.pending, `${Buffer.from(key, 'utf8').toString('base64url')}.json`);
 }
 
-function isPendingLaunch(value: unknown): value is PendingLaunch {
+function isPendingLaunch(value: unknown): value is PendingRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
@@ -129,12 +166,13 @@ function isPendingLaunch(value: unknown): value is PendingLaunch {
   return (
     record['v'] === PENDING_LAUNCH_VERSION &&
     typeof record['key'] === 'string' &&
-    (record['kind'] === 'implement' || record['kind'] === 'diagnose') &&
+    (record['kind'] === 'implement' ||
+      record['kind'] === 'diagnose' ||
+      (record['kind'] === 'review' && typeof record['attempt'] === 'string')) &&
     isRouteChoice(record['route']) &&
     typeof record['router'] === 'object' &&
     record['router'] !== null &&
-    typeof record['spec'] === 'object' &&
-    record['spec'] !== null &&
+    (record['kind'] === 'review' || (typeof record['spec'] === 'object' && record['spec'] !== null)) &&
     typeof record['prompt'] === 'string'
   );
 }

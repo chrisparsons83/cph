@@ -41,6 +41,15 @@
     "L:no": "opus-medium",
     "unscored": "sonnet-high"
   },
+  "reviewRules": {
+    "S:yes": "haiku-high",
+    "S:no": "sonnet-high",
+    "M:yes": "sonnet-high",
+    "M:no": "sonnet-high",
+    "L:yes": "opus-medium",
+    "L:no": "opus-medium",
+    "unscored": "sonnet-high"
+  },
   "planning": {
     "harness": "claude-code",
     "model": "claude-opus-5-5",

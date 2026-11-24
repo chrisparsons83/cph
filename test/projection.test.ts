@@ -293,3 +293,33 @@ test('an Attempt whose commit split is uncertain is not graded rather than guess
   assert.equal(attempts[0]?.commitsUncertain, true);
   assert.equal(attempts[0]?.grade, null);
 });
+
+test('a Review links to its Attempt, and only a done, unsettled Attempt with no Review is reviewable', () => {
+  const { attempts, reviews } = project([
+    started('att_done', '2026-11-20T09:00:00Z'),
+    ended('att_done', '2026-11-20T10:00:00Z'),
+    started('att_marked', '2026-11-20T09:00:00Z'),
+    ended('att_marked', '2026-11-20T10:00:00Z', { reason: null, via: 'sighup' }),
+    event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_marked', endReason: 'done' }),
+    started('att_merged', '2026-11-20T09:00:00Z'),
+    ended('att_merged', '2026-11-20T10:00:00Z'),
+    observedEvent('att_merged', '2026-11-20T10:01:00Z', { pr: { number: 7, state: 'merged' } }),
+    started('att_reviewed', '2026-11-20T09:00:00Z'),
+    ended('att_reviewed', '2026-11-20T10:00:00Z'),
+    event('review.started', '2026-11-20T10:05:00Z', { review: 'rev_1', attempt: 'att_reviewed', route: SONNET, tier: 'sonnet-high', override: true }),
+    event('review.ended', '2026-11-20T10:30:00Z', { review: 'rev_1', via: 'exit', exitCode: 0 }),
+    started('att_open', '2026-11-20T09:00:00Z'),
+  ]);
+
+  const byId = Object.fromEntries(attempts.map((attempt) => [attempt.id, attempt]));
+  assert.equal(byId['att_done']?.reviewable, true);
+  assert.equal(byId['att_marked']?.reviewable, true, 'done given later with cph mark counts');
+  assert.equal(byId['att_merged']?.reviewable, false);
+  assert.equal(byId['att_open']?.reviewable, false);
+  assert.equal(byId['att_reviewed']?.reviewable, false);
+  assert.equal(byId['att_reviewed']?.review?.id, 'rev_1');
+  assert.equal(byId['att_reviewed']?.review?.open, false);
+  assert.equal(byId['att_reviewed']?.review?.override, true);
+  assert.deepEqual(reviews.map((review) => review.attempt), ['att_reviewed']);
+  assert.equal(byId['att_done']?.review, null);
+});

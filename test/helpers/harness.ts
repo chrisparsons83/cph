@@ -698,6 +698,11 @@ if (name === 'claude') {
     process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new' } } }) + '\\n');
     process.exit(0);
   }
+  if (args[0] === 'agent' && args[1] === 'launch') {
+    if (process.env.STUB_ORCA_LAUNCH_FAIL) fail('agent launch failed');
+    process.stdout.write(JSON.stringify({ ok: true, result: { outcome: { kind: 'terminal' } } }) + '\\n');
+    process.exit(0);
+  }
   if (args[0] === 'terminal' && args[1] === 'send') {
     process.stdout.write('{}');
     process.exit(0);

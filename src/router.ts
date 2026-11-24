@@ -47,8 +47,17 @@ export function ruleKeyFor(score: TicketScore): RuleKey {
 
 /** Picks the starting Tier. Opus-high is never reachable here: the config forbids it. */
 export function pickTier(config: Config, score: TicketScore): Tier {
+  return lookUp(config, config.rules, score);
+}
+
+/** Picks the Tier a Review runs on, from the Review rule table. */
+export function pickReviewTier(config: Config, score: TicketScore): Tier {
+  return lookUp(config, config.reviewRules, score);
+}
+
+function lookUp(config: Config, table: Config['rules'], score: TicketScore): Tier {
   const key = ruleKeyFor(score);
-  const name = config.rules[key];
+  const name = table[key];
   const tier = config.ladder.find((candidate) => candidate.name === name);
   if (!tier) {
     throw new Error(`config rule ${key} names unknown Tier "${name}"`);
