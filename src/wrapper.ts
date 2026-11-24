@@ -15,15 +15,19 @@ import type { LaunchOptions } from './launch.js';
 import { spawnInherited, tryRunCommand } from './exec.js';
 import { readGitContext } from './git.js';
 import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
-import { readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
+import { localPath, readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
 import {
   deletePendingLaunch,
+  isPlanningRecord,
   pendingLaunchKey,
   pendingReviewKey,
+  pendingWorktreeKey,
   readPendingLaunch,
   type BuildKind,
   type PendingLaunch,
   type PendingReview,
+  type PendingSession,
+  type PlanningKind,
 } from './pending.js';
 import { quotaAtStart, readSamples, spendsClaudeQuota, type QuotaAtStart } from './quota.js';
 import { EventStore } from './store.js';
@@ -108,6 +112,31 @@ interface ReviewEndedEvent {
   exitCode: number | null;
 }
 
+/**
+ * A Planning session starting: a grilling or a triage on the fixed Planning Route. It is
+ * recorded for its usage only; it is never graded and is not an Attempt.
+ */
+interface SessionStartedEvent {
+  type: 'session.started';
+  session: string;
+  kind: PlanningKind;
+  project: { repo: string };
+  issue: number | null;
+  worktree: string;
+  launch: StartedEvent['launch'];
+  route: Route;
+  prompt: { sha256: string };
+  headroomAtStart: QuotaAtStart | null;
+}
+
+/** A Planning session ends when its Harness exits or its tab closes; there is no end menu. */
+interface SessionEndedEvent {
+  type: 'session.ended';
+  session: string;
+  via: 'exit' | 'sighup';
+  exitCode: number | null;
+}
+
 /** The binary Orca asks for when it launches each agent. */
 const HARNESS_BINARY: Record<Harness, string> = {
   'claude-code': 'claude',
@@ -153,21 +182,32 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
 
   const store = new EventStore({ env });
 
-  // A Review opens in a worktree an Attempt already ran in, so its record is found by the
-  // worktree, before the Ticket's.
-  const reviewKey = pendingReviewKey(canonical(worktree.path ?? cwd));
-  const review = readPendingLaunch(store, reviewKey);
+  // A Review opens in a worktree an Attempt already ran in, and Triage in the main worktree, so
+  // records keyed by the worktree are found before the Ticket's.
+  const here = canonical(localPath(worktree.path ?? cwd));
+  const launchContext = { store, worktree, env, cwd, argv, invokedHarness, realBinary };
+  const review = readPendingLaunch(store, pendingReviewKey(here));
   if (review !== null && review.kind === 'review') {
-    return runReviewLaunch({ store, review, worktree, env, cwd, argv, invokedHarness, realBinary });
+    return runReviewLaunch({ ...launchContext, review });
+  }
+  const atPath = readPendingLaunch(store, pendingWorktreeKey(here));
+  if (atPath !== null && isPlanningRecord(atPath)) {
+    return runSessionLaunch({ ...launchContext, session: atPath });
   }
 
-  const key = pendingKeyFor(worktree, env, cwd);
+  if (worktree.linkedIssue === null) {
+    return passThrough();
+  }
+  const key = pendingLaunchKey(resolveRepo(worktree, env, cwd), worktree.linkedIssue);
   const launch = readPendingLaunch(store, key);
   if (launch === null) {
     return passThrough();
   }
   if (launch.kind === 'review') {
     throw new CphError(`pending launch ${launch.key} is a Review but is keyed as an Attempt; delete it`);
+  }
+  if (isPlanningRecord(launch)) {
+    return runSessionLaunch({ ...launchContext, session: launch });
   }
 
   const issue = launch.issue;
@@ -236,9 +276,8 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   );
 }
 
-interface ReviewLaunchContext {
+interface LaunchContext {
   store: EventStore;
-  review: PendingReview;
   worktree: WorktreeInfo;
   env: NodeJS.ProcessEnv;
   cwd: string;
@@ -251,7 +290,7 @@ interface ReviewLaunchContext {
  * Records the Review's start, linked to the Attempt it reviews, runs the chosen Route, and
  * records its end when the Harness exits or the tab closes. A Review has no end menu.
  */
-async function runReviewLaunch(context: ReviewLaunchContext): Promise<number> {
+async function runReviewLaunch(context: LaunchContext & { review: PendingReview }): Promise<number> {
   const { store, review, worktree, env, cwd, argv, invokedHarness } = context;
   const harness = review.route.harness;
   const binary = context.realBinary(harness);
@@ -299,18 +338,82 @@ async function runReviewLaunch(context: ReviewLaunchContext): Promise<number> {
   store.append(event);
   deletePendingLaunch(store, review.key);
 
+  return runWithoutMenu(
+    (onSpawn) => spawnHarness({ route: review.route, binary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+    (via, exitCode) => {
+      const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
+      store.append(end);
+    },
+  );
+}
+
+/**
+ * Records a Planning session's start, runs the fixed Planning Route it was planned on, and
+ * records its end when the Harness exits or the tab closes, then collects it. There is no end menu.
+ */
+async function runSessionLaunch(context: LaunchContext & { session: PendingSession }): Promise<number> {
+  const { store, session, env, cwd, argv, invokedHarness } = context;
+  const harness = session.route.harness;
+  const binary = context.realBinary(harness);
+  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
+  const harnessVersion = readHarnessVersion(binary, env);
+  const sessionId = harness === 'claude-code' ? randomUUID() : null;
+  const prompt = extractPrefill(argv) ?? session.prompt;
+
+  if (harness === 'dsh-tui') {
+    writeDshPrefs(session.route, env);
+  }
+
+  const event: SessionStartedEvent = {
+    type: 'session.started',
+    session: `ses_${randomUUID()}`,
+    kind: session.kind,
+    project: session.project,
+    issue: session.issue,
+    worktree: resolve(cwd),
+    launch: {
+      via: 'orca-wrapper',
+      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
+      sessionId,
+      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
+    },
+    route: withVersion(session.route, harness, harnessVersion),
+    prompt: { sha256: store.putBlob(prompt) },
+    headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
+  };
+  store.append(event);
+  deletePendingLaunch(store, session.key);
+
+  const code = await runWithoutMenu(
+    (onSpawn) => spawnHarness({ route: session.route, binary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+    (via, exitCode) => {
+      const end: SessionEndedEvent = { type: 'session.ended', session: event.session, via, exitCode };
+      store.append(end);
+    },
+  );
+  collectAfterEnd(store, event.session, env);
+  return code;
+}
+
+/**
+ * Runs a Harness that has no end menu (a Review or a Planning session), recording its end once:
+ * on exit, or on SIGHUP when the tab closes.
+ */
+async function runWithoutMenu(
+  launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
+  recordEnd: (via: 'exit' | 'sighup', exitCode: number | null) => void,
+): Promise<number> {
   let child: ChildProcess | null = null;
   let ended = false;
-  const recordReviewEnd = (via: ReviewEndedEvent['via'], exitCode: number | null): void => {
+  const end = (via: 'exit' | 'sighup', exitCode: number | null): void => {
     if (ended) {
       return;
     }
     ended = true;
-    const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
-    store.append(end);
+    recordEnd(via, exitCode);
   };
   const hangUp = (): never => {
-    recordReviewEnd('sighup', null);
+    end('sighup', null);
     if (child !== null && child.exitCode === null && child.signalCode === null) {
       child.kill('SIGHUP');
     }
@@ -321,20 +424,10 @@ async function runReviewLaunch(context: ReviewLaunchContext): Promise<number> {
   process.on('SIGHUP', hangUp);
   process.on('SIGINT', ignoreInterrupt);
   try {
-    const code = await spawnHarness({
-      route: review.route,
-      binary,
-      env: targetEnv,
-      sessionId,
-      prompt,
-      argv,
-      invokedHarness,
-      cwd,
-      onSpawn: (spawned) => {
-        child = spawned;
-      },
+    const code = await launch((spawned) => {
+      child = spawned;
     });
-    recordReviewEnd('exit', code);
+    end('exit', code);
     return code;
   } finally {
     process.off('SIGHUP', hangUp);
@@ -388,17 +481,6 @@ function claudeLaunchArgs(
     sessionId,
     ...forwarded,
   ];
-}
-
-/**
- * The worktree's key into the pending-launch records: the Ticket for an issue launch, or the
- * worktree path for a launch without one.
- */
-function pendingKeyFor(worktree: WorktreeInfo, env: NodeJS.ProcessEnv, cwd: string): string {
-  if (worktree.linkedIssue === null) {
-    return `worktree:${resolve(worktree.path ?? cwd)}`;
-  }
-  return pendingLaunchKey(resolveRepo(worktree, env, cwd), worktree.linkedIssue);
 }
 
 /** The logged Route carries the Harness version, but only for the Harness that actually ran. */
@@ -492,7 +574,7 @@ function escalateFromMenu(
   recordEnd(store, attempt, 'menu', answers);
 }
 
-/** A failed collection must not cost the Attempt its exit code; `cph collect` retries it. */
+/** A failed collection must not cost the Attempt (or session) its exit code; `cph collect` retries it. */
 function collectAfterEnd(store: EventStore, attempt: string, env: NodeJS.ProcessEnv): void {
   try {
     collectOne(store, env, attempt);

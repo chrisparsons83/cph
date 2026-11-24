@@ -73,8 +73,8 @@ test('the projects API lists Orca repos with a GitHub remote and hides the rest'
   assert.equal(projects.status, 200);
   assert.deepEqual(projects.body, {
     projects: [
-      { id: 'r1', name: 'widgets', repo: 'acme/widgets' },
-      { id: 'r4', name: 'gadgets', repo: 'acme/gadgets' },
+      { id: 'r1', name: 'widgets', repo: 'acme/widgets', path: '/projects/widgets' },
+      { id: 'r4', name: 'gadgets', repo: 'acme/gadgets', path: '/projects/gadgets' },
     ],
   });
   assert.ok(
@@ -133,6 +133,29 @@ test('the issues API groups open issues into needs triage, ready to build and wa
   const list = env.logs('gh').find((call) => call.argv[0] === 'issue' && call.argv[1] === 'list');
   assert.ok(list, 'reads issues through gh');
   assert.deepEqual(list.argv.slice(0, 6), ['issue', 'list', '--repo', 'acme/widgets', '--state', 'open']);
+});
+
+test('wayfinder tickets are listed under their open map, not in needs triage', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const child = (number: number, parent: number) => ({ ...ghIssue(number, ['wayfinder:grilling']), parent: { number: parent } });
+  env.setIssues([
+    ghIssue(5, ['wayfinder:map']),
+    child(9, 5),
+    child(10, 5),
+    // The parent is not an open map, so the issue is grouped as it would be on its own.
+    child(11, 99),
+  ]);
+
+  const ui = await env.startUi();
+  const body = (await ui.getJson('api/issues?repo=acme/widgets')).body as Record<string, unknown>;
+
+  const maps = body['maps'] as Array<{ number: number; tickets: unknown }>;
+  assert.deepEqual(maps.map((map) => map.number), [5]);
+  assert.deepEqual(numbers(maps[0]!.tickets), [9, 10]);
+  assert.deepEqual(numbers(body['triage']), [11]);
+  const list = env.logs('gh').find((call) => call.argv[0] === 'issue' && call.argv[1] === 'list');
+  assert.match(list?.argv.at(-1) ?? '', /parent/);
 });
 
 test('the issues API refuses a missing or malformed repo', async (t) => {

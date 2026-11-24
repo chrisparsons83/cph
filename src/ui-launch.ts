@@ -13,7 +13,8 @@ import { missingScore, planAndLaunch, previewLaunch } from './launch.js';
 import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
-import { BUILD_KINDS, type BuildKind } from './pending.js';
+import { BUILD_KINDS, type BuildKind, type PlanningKind } from './pending.js';
+import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton } from './planning.js';
 import { isUnscored, type ScoreSource, type Size } from './router.js';
 
 /** A request the API can't answer as asked, reported as a 400. */
@@ -78,6 +79,25 @@ export interface PageReviewResult {
   tier: string;
   route: RouteChoice;
   override: boolean;
+  prompt: string;
+}
+
+/** What the page sends when a Planning button is pressed. */
+export interface PagePlanningRequest {
+  button: PlanningButton;
+  repo: string;
+  /** Triage: the issue, or null for the queue. Grill: the wayfinder ticket. */
+  issue?: number | null;
+  /** Grill: the ticket's wayfinder map. */
+  map?: number | null;
+}
+
+/** What the page gets back once a Planning session's terminal has been asked for. */
+export interface PagePlanningResult {
+  kind: PlanningKind;
+  repo: string;
+  issue: number | null;
+  route: RouteChoice;
   prompt: string;
 }
 
@@ -172,6 +192,37 @@ export function launchReviewFromPage(body: unknown, context: Context): PageRevie
     override: launch.override,
     prompt: launch.prompt,
   };
+}
+
+/** `POST /api/planning`: starts a Planning session on the fixed Planning Route. */
+export function launchPlanningFromPage(body: unknown, context: Context): PagePlanningResult {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadRequest('the Planning launch must be a JSON object');
+  }
+  const value = body as Record<string, unknown>;
+  const button = value['button'];
+  if (typeof button !== 'string' || !(PLANNING_BUTTONS as readonly string[]).includes(button)) {
+    throw new BadRequest(`button must be one of ${PLANNING_BUTTONS.join(', ')}`);
+  }
+  const optionalIssue = (field: string): number | null =>
+    value[field] == null ? null : parseIssue(typeof value[field] === 'number' ? String(value[field]) : null);
+  const request = {
+    button: button as PlanningButton,
+    repo: parseRepo(typeof value['repo'] === 'string' ? value['repo'] : null),
+    issue: optionalIssue('issue'),
+    map: optionalIssue('map'),
+  };
+
+  let launch;
+  try {
+    ({ launch } = planAndLaunchPlanning(request, context));
+  } catch (error) {
+    if (error instanceof NotPlannable) {
+      throw new BadRequest(error.message);
+    }
+    throw error;
+  }
+  return { kind: launch.kind, repo: launch.project.repo, issue: launch.issue, route: launch.route, prompt: launch.prompt };
 }
 
 /** A Review refused by the planner is the page's mistake, not a failure of Orca or gh. */

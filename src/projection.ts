@@ -1,6 +1,6 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
-import { BUILD_KINDS, type BuildKind } from './pending.js';
+import { BUILD_KINDS, PLANNING_KINDS, type BuildKind, type PlanningKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
 import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
@@ -11,7 +11,7 @@ export type Grade = 'clean' | 'assisted' | 'failed';
 export const MAX_CLEAN_FOLLOW_UPS = 2;
 
 /**
- * Pure: turns the append-only event list into Attempts, Tickets and grader runs. Every
+ * Pure: turns the append-only event list into Attempts, Tickets, Planning sessions and grader runs. Every
  * derived value is worked out here and never stored, so changing a rule re-judges old Attempts.
  */
 
@@ -101,6 +101,26 @@ export interface ProjectedReview {
   reviewResult: ReviewResult | null;
 }
 
+/**
+ * A Planning session, as `session.*` events record it. It is kept apart from Attempts: it is
+ * never graded, belongs to no Ticket and never counts toward a Tier.
+ */
+export interface ProjectedSession {
+  id: string;
+  kind: PlanningKind | null;
+  repo: string | null;
+  issue: number | null;
+  worktree: string | null;
+  started: StoredEvent;
+  ended: StoredEvent | null;
+  open: boolean;
+  route: Route;
+  /** The newest `session.observed` snapshot, by its own timestamp. */
+  observed: StoredEvent | null;
+  /** Ended, and collected since it ended: nothing more is collected about it. */
+  settled: boolean;
+}
+
 export interface EffectiveBlame {
   blame: Blame | null;
   /** Read from the grader because I gave no Blame. */
@@ -118,6 +138,8 @@ export interface Projection {
   tickets: ProjectedTicket[];
   /** In the order the Reviews started. */
   reviews: ProjectedReview[];
+  /** Planning sessions, in the order they started. */
+  sessions: ProjectedSession[];
   graderRuns: StoredEvent[];
 }
 
@@ -128,8 +150,43 @@ export function project(events: readonly StoredEvent[]): Projection {
   const tickets = new Map<string, ProjectedTicket>();
   const graderRuns = new Map<string, StoredEvent>();
   const reviews = new Map<string, ProjectedReview>();
+  const sessions = new Map<string, ProjectedSession>();
 
   for (const event of events) {
+    if (event.type === 'session.started') {
+      const id = String(event['session']);
+      const project = (event['project'] ?? {}) as { repo?: unknown };
+      const kind = event['kind'];
+      sessions.set(id, {
+        id,
+        kind: (PLANNING_KINDS as readonly unknown[]).includes(kind) ? (kind as PlanningKind) : null,
+        repo: typeof project.repo === 'string' ? project.repo : null,
+        issue: typeof event['issue'] === 'number' ? event['issue'] : null,
+        worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
+        started: event,
+        ended: null,
+        open: true,
+        route: event['route'] as Route,
+        observed: null,
+        settled: false,
+      });
+      continue;
+    }
+    if (event.type === 'session.observed') {
+      const session = sessions.get(String(event['session']));
+      if (session !== undefined && (session.observed === null || event.ts >= session.observed.ts)) {
+        session.observed = event;
+      }
+      continue;
+    }
+    if (event.type === 'session.ended') {
+      const session = sessions.get(String(event['session']));
+      if (session !== undefined) {
+        session.ended ??= event;
+        session.open = false;
+      }
+      continue;
+    }
     if (event.type === 'review.started') {
       const id = String(event['review']);
       reviews.set(id, {
@@ -267,6 +324,11 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 
+  for (const session of sessions.values()) {
+    const { ended, observed } = session;
+    session.settled = ended !== null && observed !== null && observed.ts >= ended.ts;
+  }
+
   for (const review of reviews.values()) {
     review.commitsUncertain = commitSplitUncertain(review.observed);
     review.grade = review.open ? null : gradeEvidence(review.observed, review.commitsUncertain);
@@ -288,6 +350,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempts: [...attempts.values()],
     tickets: [...tickets.values()],
     reviews: [...reviews.values()],
+    sessions: [...sessions.values()],
     graderRuns: [...graderRuns.values()],
   };
 }

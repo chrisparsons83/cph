@@ -9,7 +9,7 @@ import { listInFlight, listRecent } from './in-flight.js';
 import { readIssueGroups } from './issues.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { EventStore } from './store.js';
-import { BadRequest, launchFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
+import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
 const WEB_ROOT = fileURLToPath(new URL('./web/', import.meta.url));
@@ -55,6 +55,7 @@ export function createUiServer(options: UiServerOptions): Server {
   const actions: Record<string, ActionHandler> = {
     '/api/launch': (body) => launchFromPage(body, { env, cwd }),
     '/api/review': (body) => launchReviewFromPage(body, { env, cwd }),
+    '/api/planning': (body) => launchPlanningFromPage(body, { env, cwd }),
   };
 
   return createServer((request, response) => {

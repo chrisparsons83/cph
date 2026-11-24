@@ -90,8 +90,35 @@ export interface PendingReview {
   prompt: string;
 }
 
-/** Any record the wrapper may find waiting: an Attempt's launch or a Review's. */
-export type PendingRecord = PendingLaunch | PendingReview;
+/** The kinds of Planning session the page starts. */
+export type PlanningKind = 'grill' | 'triage';
+
+export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage'];
+
+/**
+ * One planned Planning session, written before Orca opens its terminal. It always runs the
+ * fixed Planning Route, so it carries no Router fields.
+ */
+export interface PendingSession {
+  v: number;
+  id: string;
+  ts: string;
+  /** `owner/repo#N` for a Grill on a wayfinder ticket, else `worktree:<path>`; see `pendingWorktreeKey`. */
+  key: string;
+  kind: PlanningKind;
+  project: { repo: string };
+  /** The issue the session is about: the wayfinder ticket, the issue triaged, or null. */
+  issue: number | null;
+  route: RouteChoice;
+  prompt: string;
+}
+
+/** Any record the wrapper may find waiting: an Attempt's launch, a Review's or a Planning session's. */
+export type PendingRecord = PendingLaunch | PendingReview | PendingSession;
+
+export function isPlanningRecord(record: PendingRecord): record is PendingSession {
+  return (PLANNING_KINDS as readonly string[]).includes(record.kind);
+}
 
 export function pendingLaunchKey(repo: string, issue: number): string {
   return `${repo}#${issue}`;
@@ -103,6 +130,11 @@ export function pendingLaunchKey(repo: string, issue: number): string {
  */
 export function pendingReviewKey(worktree: string): string {
   return `review:${worktree}`;
+}
+
+/** A launch with no worktree of its own to name it by (a New idea, or Triage in the main worktree). */
+export function pendingWorktreeKey(worktree: string): string {
+  return `worktree:${worktree}`;
 }
 
 /** Writes the record atomically, so a wrapper never reads half a file. */
@@ -168,14 +200,21 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
   return (
     record['v'] === PENDING_LAUNCH_VERSION &&
     typeof record['key'] === 'string' &&
+    typeof record['prompt'] === 'string' &&
+    isRouteChoice(record['route']) &&
+    ((PLANNING_KINDS as readonly unknown[]).includes(record['kind']) || isRoutedRecord(record))
+  );
+}
+
+/** An Attempt's or a Review's record, which carries the Router's fields. */
+function isRoutedRecord(record: Record<string, unknown>): boolean {
+  return (
     (record['kind'] === 'implement' ||
       record['kind'] === 'diagnose' ||
       (record['kind'] === 'review' && typeof record['attempt'] === 'string')) &&
-    isRouteChoice(record['route']) &&
     typeof record['router'] === 'object' &&
     record['router'] !== null &&
-    (record['kind'] === 'review' || (typeof record['spec'] === 'object' && record['spec'] !== null)) &&
-    typeof record['prompt'] === 'string'
+    (record['kind'] === 'review' || (typeof record['spec'] === 'object' && record['spec'] !== null))
   );
 }
 

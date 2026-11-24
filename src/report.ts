@@ -9,7 +9,8 @@ import { needsGrading, project, transcriptsOf, type Grade, type ProjectedAttempt
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
-import type { ReviewResult } from './transcripts.js';
+import { PLANNING_KINDS, type PlanningKind } from './pending.js';
+import type { ReviewResult, TokenBucket } from './transcripts.js';
 
 export const DEFAULT_WINDOW_DAYS = 7;
 
@@ -112,6 +113,17 @@ export interface GraderLine {
   sevenDayPct: number | null;
 }
 
+/** What Planning cost: Planning sessions started in the window. They are never graded. */
+export interface PlanningLine {
+  sessions: number;
+  byKind: Record<PlanningKind, number>;
+  /** Every token the sessions' snapshots counted: input (missed and cached), cache writes and output. */
+  tokens: number;
+  notionalCostUSD: number;
+  /** 7d quota points the sessions used, summed over those measured; null with none measured. */
+  sevenDayPct: number | null;
+}
+
 export interface ReportModel {
   window: { days: number; from: string; to: string };
   ladderVersion: number;
@@ -127,6 +139,7 @@ export interface ReportModel {
   /** Part of Needs you: gradable Attempts with a transcript and no verdict at the current prompt version, whenever they started. */
   ungraded: number;
   grader: GraderLine;
+  planning: PlanningLine;
   /** Ladder order, then any Tier seen in the window that the current Ladder no longer has. */
   tiers: TierRow[];
   offLadder: TierRow[];
@@ -205,6 +218,7 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     // Only what `cph grade` can grade: an Attempt with no transcript would never clear.
     ungraded: projection.attempts.filter((attempt) => needsGrading(attempt) && transcriptsOf(attempt).length > 0).length,
     grader: graderLine(projection, inWindow, from, now),
+    planning: planningLine(projection, from, now),
     tiers: [...tierRows.values()],
     offLadder: [...offLadderRows.values()],
     reviewResults: reviewResultRows(inWindow, config),
@@ -226,6 +240,36 @@ function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[
     agreementRate: compared.length === 0 ? null : agreed / compared.length,
     runs: runs.length,
     notionalCostUSD: runs.reduce((sum, run) => sum + (typeof run['notionalCostUSD'] === 'number' ? run['notionalCostUSD'] : 0), 0),
+    sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
+  };
+}
+
+function planningLine(projection: Projection, from: Date, now: Date): PlanningLine {
+  const sessions = projection.sessions.filter((session) => {
+    const started = Date.parse(session.started.ts);
+    return started >= from.getTime() && started <= now.getTime();
+  });
+  const byKind: Record<PlanningKind, number> = { grill: 0, triage: 0 };
+  let tokens = 0;
+  let notionalCostUSD = 0;
+  const used: number[] = [];
+  for (const session of sessions) {
+    if (session.kind !== null) byKind[session.kind] += 1;
+    const observed = session.observed;
+    const buckets = Array.isArray(observed?.['tokens']) ? (observed['tokens'] as Array<Partial<TokenBucket>>) : [];
+    for (const bucket of buckets) {
+      tokens += (bucket.inputMiss ?? 0) + (bucket.inputHit ?? 0) + (bucket.cacheWrite ?? 0) + (bucket.output ?? 0);
+    }
+    const cost = observed?.['notionalCostUSD'];
+    if (typeof cost === 'number') notionalCostUSD += cost;
+    const pct = sevenDayUsedPct(observed);
+    if (pct !== null) used.push(pct);
+  }
+  return {
+    sessions: sessions.length,
+    byKind,
+    tokens,
+    notionalCostUSD,
     sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
   };
 }
@@ -367,7 +411,7 @@ export function renderReport(report: ReportModel): string {
   if (report.offLadder.length > 0) {
     lines.push('-'.repeat(header.length), ...report.offLadder.map(body));
   }
-  lines.push('', graderText(report.grader));
+  lines.push('', graderText(report.grader), planningText(report.planning));
 
   if (report.reviewResults.length > 0) {
     lines.push(
@@ -410,6 +454,13 @@ function graderText(grader: GraderLine): string {
       : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
   const quota = grader.sevenDayPct === null ? '-' : `${grader.sevenDayPct.toFixed(1)}%`;
   return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional`;
+}
+
+/** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
+function planningText(planning: PlanningLine): string {
+  const kinds = PLANNING_KINDS.map((kind) => `${planning.byKind[kind]} ${kind}`).join(', ');
+  const quota = planning.sevenDayPct === null ? '-' : `${planning.sevenDayPct.toFixed(1)}%`;
+  return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${planning.tokens.toLocaleString('en-US')} tokens · 7d quota ${quota} · ~$${planning.notionalCostUSD.toFixed(2)} notional`;
 }
 
 /** Left-aligned first column, right-aligned numbers, as the Tier table lays out. */

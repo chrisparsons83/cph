@@ -14,7 +14,7 @@ import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
-import { project, type ProjectedAttempt, type ProjectedReview, type Projection } from './projection.js';
+import { project, type ProjectedAttempt, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
 
@@ -71,16 +71,35 @@ export interface ReviewObservedEvent {
   reviewResult: ReviewResult | null;
 }
 
+/**
+ * What the collector saw of one Planning session: an Attempt's snapshot without the commits,
+ * PR and Route drift, which mean nothing for a session on the fixed Planning Route.
+ */
+export interface SessionObservedEvent {
+  type: 'session.observed';
+  session: string;
+  collector: ObservedEvent['collector'];
+  transcripts: ObservedEvent['transcripts'];
+  startedAt: string | null;
+  lastActivityAt: string | null;
+  humanTurns: number;
+  commandTurns: number;
+  followUpTurns: number;
+  tokens: TokenBucket[];
+  notionalCostUSD: number;
+  quota: ObservedQuota | null;
+}
+
 export interface SweepResult {
-  /** Attempts that got a new snapshot; an unchanged one is not written again. */
+  /** Attempts, Reviews and Planning sessions that got a new snapshot; an unchanged one is not written again. */
   collected: string[];
   /** Not ended, and no activity for three days. */
   stale: Array<{ attempt: string; ticket: string; lastActivityAt: string }>;
 }
 
 /**
- * Collects every Attempt that isn't Settled (or every Attempt with `all`), then lists the
- * open Attempts that have gone quiet. Claude Code and dsh-tui Attempts both have a collector.
+ * Collects every Attempt and Planning session that isn't Settled (or every one with `all`), then
+ * lists the open Attempts that have gone quiet. Claude Code and dsh-tui both have a collector.
  */
 export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?: boolean } = {}): SweepResult {
   const now = new Date();
@@ -105,14 +124,78 @@ export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?
       result.stale.push({ attempt: attempt.id, ticket: attempt.ticket, lastActivityAt });
     }
   }
+  for (const session of projection.sessions) {
+    if ((options.all === true || !session.settled) && collectSession(store, projection, session, env)?.written === true) {
+      result.collected.push(session.id);
+    }
+  }
   return result;
 }
 
-/** Collects one Attempt by id, as the wrapper does right after the end menu. */
-export function collectOne(store: EventStore, env: NodeJS.ProcessEnv, attemptId: string): ObservedEvent | null {
+/**
+ * Collects one Attempt or Planning session by id, as the wrapper does right after the end menu,
+ * or once a session's Harness exits.
+ */
+export function collectOne(
+  store: EventStore,
+  env: NodeJS.ProcessEnv,
+  id: string,
+): ObservedEvent | SessionObservedEvent | null {
   const projection = project(store.readEvents());
-  const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
-  return attempt === undefined ? null : (collectAttempt(store, projection, attempt, env)?.snapshot ?? null);
+  const attempt = projection.attempts.find((candidate) => candidate.id === id);
+  if (attempt !== undefined) {
+    return collectAttempt(store, projection, attempt, env)?.snapshot ?? null;
+  }
+  const session = projection.sessions.find((candidate) => candidate.id === id);
+  return session === undefined ? null : (collectSession(store, projection, session, env)?.snapshot ?? null);
+}
+
+/**
+ * Writes a whole `session.observed` snapshot by the Attempt transcript rules: from its start
+ * until the next Attempt, Review or session in that worktree. Nothing is written when it
+ * matches the newest one.
+ */
+function collectSession(
+  store: EventStore,
+  projection: Projection,
+  session: ProjectedSession,
+  env: NodeJS.ProcessEnv,
+): { snapshot: SessionObservedEvent; written: boolean } | null {
+  const harness = session.route?.harness;
+  const worktree = session.worktree;
+  if ((harness !== 'claude-code' && harness !== 'dsh-tui') || worktree === null) {
+    return null;
+  }
+  const until = nextStartOnPath(projection, session.started, session.id, worktree);
+  const activity = readActivity(harness, claudeConfigDirFor(session.started, env), {
+    worktree,
+    from: new Date(session.started.ts),
+    until,
+    route: session.route,
+  }, env);
+
+  const snapshot: SessionObservedEvent = {
+    type: 'session.observed',
+    session: session.id,
+    collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
+    transcripts: activity.files.map((file) => {
+      const sha256 = store.putBlob(file.content);
+      return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
+    }),
+    startedAt: activity.startedAt,
+    lastActivityAt: activity.lastActivityAt,
+    humanTurns: activity.humanTurns,
+    commandTurns: activity.commandTurns,
+    followUpTurns: activity.followUpTurns,
+    tokens: activity.tokens,
+    notionalCostUSD: activity.notionalCostUSD,
+    quota: spendsClaudeQuota(harness) ? quotaFor(store, session.started, activity, until) : null,
+  };
+  const unchanged = session.observed !== null && isDeepStrictEqual(withoutEnvelope(session.observed), snapshot);
+  if (!unchanged) {
+    store.append(snapshot);
+  }
+  return { snapshot, written: !unchanged };
 }
 
 /**
@@ -175,7 +258,7 @@ function collectAttempt(
     tokens: activity?.tokens ?? [],
     notionalCostUSD: activity?.notionalCostUSD ?? 0,
     routeDrift: activity?.routeDrift ?? [],
-    quota: spendsClaudeQuota(harness) ? quotaFor(store, attempt, activity, nextStart) : null,
+    quota: spendsClaudeQuota(harness) ? quotaFor(store, attempt.started, activity, nextStart) : null,
   };
 
   const unchanged = attempt.observed !== null && isDeepStrictEqual(withoutEnvelope(attempt.observed), snapshot);
@@ -185,15 +268,15 @@ function collectAttempt(
   return { snapshot, written: !unchanged };
 }
 
-/** The Claude quota over the Attempt's window, read from the status line's samples. */
+/** The Claude quota over an Attempt's or a session's window, read from the status line's samples. */
 function quotaFor(
   store: EventStore,
-  attempt: ProjectedAttempt,
+  started: StoredEvent,
   activity: HarnessActivity | null,
   until: Date | null,
 ): ObservedQuota {
   return observeQuota(readSamples(store), {
-    from: new Date(attempt.started.ts),
+    from: new Date(started.ts),
     lastActivityAt: activity?.lastActivityAt == null ? null : new Date(activity.lastActivityAt),
     until,
     // Subagents share their parent's session ID.
@@ -309,13 +392,14 @@ function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): strin
 }
 
 /**
- * The next Attempt or Review that started in the same worktree path ends this one's window. An
- * Attempt's own Review counts, so the Attempt's window stops where its Review begins.
+ * The next Attempt, Review or Planning session that started in the same worktree path ends this
+ * one's window. An Attempt's own Review counts, so the Attempt's window stops where its Review begins.
  */
 function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: string, worktree: string): Date | null {
   const later = [
     ...projection.attempts.map((other) => ({ id: other.id, started: other.started })),
     ...projection.reviews.map((other) => ({ id: other.id, started: other.started })),
+    ...projection.sessions.map((other) => ({ id: other.id, started: other.started })),
   ]
     .filter(
       (other) => other.id !== selfId && other.started['worktree'] === worktree && other.started.ts > started.ts,

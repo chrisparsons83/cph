@@ -15,6 +15,7 @@ import {
   inFlightQuery,
   issuesQuery,
   launch,
+  launchPlanning,
   launchReview,
   pickQuery,
   projectsQuery,
@@ -25,10 +26,13 @@ import {
   type Harness,
   type IssueSummary,
   type PageLaunchResult,
+  type PagePlanningRequest,
+  type PagePlanningResult,
   type PageReviewResult,
   type ReadyTicket,
   type RouteChoice,
   type Size,
+  type WayfinderMap,
 } from './api.ts';
 
 const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
@@ -242,14 +246,38 @@ function ProjectIssues() {
   const { data, error, isPending } = useQuery(issuesQuery(slug));
   const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
   const [launched, setLaunched] = useState<PageLaunchResult | null>(null);
+  const [planned, setPlanned] = useState<PagePlanningResult | null>(null);
+  const planning = useMutation({
+    mutationFn: launchPlanning,
+    onMutate: () => {
+      setLaunched(null);
+      setPlanned(null);
+    },
+    onSuccess: setPlanned,
+  });
+  const plan = (request: Omit<PagePlanningRequest, 'repo'>) => planning.mutate({ ...request, repo: slug });
 
   if (error) return <p className="blocked">{error.message}</p>;
   if (isPending) return <p className="muted">Loading issues…</p>;
   return (
     <>
+      <p className="actions">
+        <button type="button" aria-label="New idea" onClick={() => plan({ button: 'new-idea' })}>
+          New idea
+        </button>{' '}
+        <button type="button" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
+          Triage queue
+        </button>
+        {planning.error && <span className="blocked"> {planning.error.message}</span>}
+      </p>
       {launched !== null && (
         <p>
           {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…
+        </p>
+      )}
+      {planned !== null && (
+        <p>
+          {planned.prompt} on the Planning Route. Opening in Orca…
         </p>
       )}
       <section>
@@ -296,8 +324,16 @@ function ProjectIssues() {
           </table>
         )}
       </section>
-      <IssueSection title="Needs triage" issues={data.triage} />
-      <IssueSection title="Wayfinder maps" issues={data.maps} />
+      <IssueSection
+        title="Needs triage"
+        issues={data.triage}
+        action={(issue) => (
+          <button type="button" aria-label={`Triage #${issue.number}`} onClick={() => plan({ button: 'triage', issue: issue.number })}>
+            Triage
+          </button>
+        )}
+      />
+      <MapsSection maps={data.maps} onGrill={(map, ticket) => plan({ button: 'grill', map, issue: ticket })} />
     </>
   );
 }
@@ -500,7 +536,7 @@ function routeName(route: RouteChoice): string {
   return `${route.harness}:${route.model}:${route.effort}`;
 }
 
-function IssueSection({ title, issues }: { title: string; issues: IssueSummary[] }) {
+function IssueSection({ title, issues, action }: { title: string; issues: IssueSummary[]; action: (issue: IssueSummary) => ReactNode }) {
   if (issues.length === 0) return null;
   return (
     <section>
@@ -508,7 +544,36 @@ function IssueSection({ title, issues }: { title: string; issues: IssueSummary[]
       <ul>
         {issues.map((issue) => (
           <li key={issue.number}>
-            <IssueLink issue={issue} />
+            <IssueLink issue={issue} /> {action(issue)}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Each wayfinder map with its open tickets, which a Grill works one at a time. */
+function MapsSection({ maps, onGrill }: { maps: WayfinderMap[]; onGrill: (map: number, ticket: number) => void }) {
+  if (maps.length === 0) return null;
+  return (
+    <section>
+      <h2>Wayfinder maps</h2>
+      <ul>
+        {maps.map((map) => (
+          <li key={map.number}>
+            <IssueLink issue={map} />
+            {map.tickets.length > 0 && (
+              <ul>
+                {map.tickets.map((ticket) => (
+                  <li key={ticket.number}>
+                    <IssueLink issue={ticket} />{' '}
+                    <button type="button" aria-label={`Grill #${ticket.number}`} onClick={() => onGrill(map.number, ticket.number)}>
+                      Grill
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>

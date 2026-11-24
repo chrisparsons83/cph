@@ -6,13 +6,27 @@ import type {
   LaunchPick,
   PageLaunchRequest,
   PageLaunchResult,
+  PagePlanningRequest,
+  PagePlanningResult,
   PageReviewRequest,
   PageReviewResult,
   ReviewPick,
 } from '../../src/ui-launch.ts';
 
-export type { AttemptRow, IssueGroups, LaunchPick, PageLaunchRequest, PageLaunchResult, PageReviewRequest, PageReviewResult, Project, ReviewPick };
-export type { IssueSummary, ReadyTicket } from '../../src/issues.ts';
+export type {
+  AttemptRow,
+  IssueGroups,
+  LaunchPick,
+  PageLaunchRequest,
+  PageLaunchResult,
+  PagePlanningRequest,
+  PagePlanningResult,
+  PageReviewRequest,
+  PageReviewResult,
+  Project,
+  ReviewPick,
+};
+export type { IssueSummary, ReadyTicket, WayfinderMap } from '../../src/issues.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
 export type { Size } from '../../src/router.ts';
@@ -83,6 +97,11 @@ export function pickQuery(repo: string, issue: number, size: Size | null, verifi
     queryKey: ['pick', repo, issue, size, verifiable],
     queryFn: () => getJson<LaunchPick>(`/api/pick?${params.toString()}`),
   };
+}
+
+/** Starts a Planning session on the fixed Planning Route: New idea, Grill or Triage. */
+export function launchPlanning(request: PagePlanningRequest): Promise<PagePlanningResult> {
+  return postJson<PagePlanningResult>('/api/planning', request);
 }
 
 export function launch(request: PageLaunchRequest): Promise<PageLaunchResult> {

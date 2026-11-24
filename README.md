@@ -37,6 +37,19 @@ for there; values entered are recorded with source `flag` and written back to th
 Launching goes through the launch planner, which asks Orca to create the worktree in that
 project's repo (`--repo id:<orca repo> --activate`).
 
+The **Planning** buttons start Planning sessions on the fixed Planning Route (`planning` in the
+config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
+with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
+new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
+**Grill**, on each open ticket listed under its wayfinder map (a sub-issue of a `wayfinder:map`
+issue), creates a worktree for the ticket with `--issue <ticket>` and the prompt
+`/wayfinder <map> <ticket>`. **Triage queue** (`/triage`) and **Triage** on an issue in Needs
+triage (`/triage N`) create no worktree: they open a terminal in the project's main worktree
+with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`. The
+pending launch is keyed `owner/repo#<ticket>` for a Grill and `worktree:<path>` otherwise (Orca's
+WSL UNC paths are read as their `/home/...` spelling); a second launch into a worktree that
+still has one waiting is refused.
+
 When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
 launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`
 (before it creates the worktree) also show 7d Headroom and the time to its reset (from the newest quota sample),
@@ -47,7 +60,8 @@ Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/issues?repo=owner/repo`, `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
-`GET /api/review-pick?attempt=<id>` and `POST /api/review` (`{ attempt, tier? }`). Requests
+`GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`) and
+`POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`). Requests
 whose `Host` isn't localhost are refused, and a POST must be `application/json` with no foreign
 `Origin`.
 
@@ -71,6 +85,12 @@ In a worktree with a waiting Review record, the wrapper appends `review.started`
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
 (`via: exit`) or the tab closes (`via: sighup`). A Review has no end menu and is not an Attempt.
+
+For a waiting Planning record, the wrapper appends `session.started` (kind `grill` or `triage`,
+project, issue or null, worktree, launch, Route, prompt hash and Headroom at start), runs the
+Planning Route, and appends `session.ended` with `via: exit` when the Harness exits (then collects
+the session) or `via: sighup` when the tab closes. There is no end menu, and a Planning session is
+never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
 
 For Claude Code that means `--model <pinned id> --effort <level> --session-id <uuid>` plus
 Orca's arguments. For a dsh Route the wrapper writes `~/.dsh-tui/model.json` and
@@ -128,6 +148,10 @@ the split uncertain. A Review's Grade
 follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it assisted; no
 transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
 the Attempt's Grade.
+Planning sessions are collected by the same transcript rules, from their start until the next
+Attempt, Review or session in that worktree, into `session.observed` snapshots: turns, tokens,
+notional cost and quota, with no commits, PR or Route drift. A session is Settled, and no longer
+collected, once it has ended and been collected since.
 A Review's snapshot also holds its **Review result**: the Review's last top-level assistant line
 that reads exactly `Review result: fixed <N>, judgement calls <M>` (the last one wins, subagents
 and text outside the Review's window don't count). With no such line the snapshot's
@@ -179,10 +203,10 @@ window, grader disagreements (both Grades and the grader's reason) and retro can
 still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
 rate (over Attempts with both a Grade v1 and a current verdict) and the window's grader runs, 7d quota and notional spend, which
-never count toward a Tier row or a Ticket's cost.
+never count toward a Tier row or a Ticket's cost. A Planning line follows it: the Planning
+sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
 
-Still to come: the page's Planning buttons (#43; a Planning session will record its Headroom at
-start the same way an Attempt does), end and mark buttons and its Report view, and costs in the
+Still to come: the page's end and mark buttons and its Report view, and costs in the
 report. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.

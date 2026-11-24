@@ -13,8 +13,13 @@ export interface IssueGroups {
   triage: IssueSummary[];
   /** `ready-for-agent`. */
   ready: ReadyTicket[];
-  /** `wayfinder:map`. */
-  maps: IssueSummary[];
+  /** `wayfinder:map`, each with its open tickets. */
+  maps: WayfinderMap[];
+}
+
+/** A wayfinder map and its open child tickets, each of which the page can Grill. */
+export interface WayfinderMap extends IssueSummary {
+  tickets: IssueSummary[];
 }
 
 export interface IssueSummary {
@@ -40,6 +45,8 @@ export interface ReadyTicket extends IssueSummary {
 }
 
 interface OpenIssue extends IssueSummary {
+  /** The parent issue's number, for a sub-issue. */
+  parent: number | null;
   blockedBy: { nodes: Array<{ number: number; title: string; state: string }>; totalCount: number };
 }
 
@@ -67,6 +74,12 @@ export function readIssueGroups(
 
 function groupIssues(repo: string, issues: readonly OpenIssue[], config: Config): IssueGroups {
   const groups: IssueGroups = { repo, triage: [], ready: [], maps: [] };
+  const maps = new Map<number, WayfinderMap>();
+  for (const issue of issues) {
+    if (issue.labels.some((label) => label.toLowerCase() === LABELS.map)) {
+      maps.set(issue.number, { number: issue.number, title: issue.title, url: issue.url, labels: issue.labels, tickets: [] });
+    }
+  }
   for (const issue of issues) {
     const labels = issue.labels.map((label) => label.toLowerCase());
     const summary: IssueSummary = {
@@ -76,8 +89,12 @@ function groupIssues(repo: string, issues: readonly OpenIssue[], config: Config)
       labels: issue.labels,
     };
     const has = (names: readonly string[]): boolean => labels.some((label) => names.includes(label));
+    const map = issue.parent === null ? undefined : maps.get(issue.parent);
     if (has([LABELS.map])) {
-      groups.maps.push(summary);
+      groups.maps.push(maps.get(issue.number)!);
+    } else if (map !== undefined) {
+      // A map's child is a wayfinder ticket: it is worked by Planning, never triaged or built.
+      map.tickets.push(summary);
     } else if (has(LABELS.triage)) {
       groups.triage.push(summary);
     } else if (has([LABELS.ready])) {
@@ -121,7 +138,7 @@ function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string): Open
       '--limit',
       String(ISSUE_LIMIT),
       '--json',
-      'number,title,url,labels,blockedBy',
+      'number,title,url,labels,blockedBy,parent',
     ],
     { cwd, env, timeoutMs: 60_000 },
   );
@@ -143,6 +160,7 @@ function openIssue(issue: Record<string, unknown>): OpenIssue | null {
     return null;
   }
   const labels = labelNames(issue['labels']);
+  const parent = record(issue['parent'])['number'];
   const blockedBy = record(issue['blockedBy']);
   const nodes = Array.isArray(blockedBy['nodes'])
     ? blockedBy['nodes'].map((node) => {
@@ -159,6 +177,7 @@ function openIssue(issue: Record<string, unknown>): OpenIssue | null {
     title: typeof issue['title'] === 'string' ? issue['title'] : '',
     url: typeof issue['url'] === 'string' ? issue['url'] : '',
     labels,
+    parent: typeof parent === 'number' ? parent : null,
     blockedBy: {
       nodes,
       totalCount: typeof blockedBy['totalCount'] === 'number' ? blockedBy['totalCount'] : nodes.length,

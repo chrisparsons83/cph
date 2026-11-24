@@ -763,7 +763,9 @@ if (name === 'claude') {
       process.exit(1);
     }
     if (process.env.STUB_ORCA_CREATE_FAIL) fail('worktree create failed');
-    process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new' } } }) + '\\n');
+    // The new worktree lands where \`worktree show\` says the test worktree is.
+    const shown = JSON.parse(read('worktree.json')).result.worktree;
+    process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new', path: shown.path } } }) + '\\n');
     process.exit(0);
   }
   if (args[0] === 'agent' && args[1] === 'launch') {
