@@ -180,9 +180,21 @@ function commitsOf(value: unknown): Commit[] | null {
     const entry = record(item);
     const sha = stringOrNull(entry['oid']);
     if (sha === null) continue;
-    const subject = stringOrNull(entry['messageHeadline']);
-    const body = stringOrNull(entry['messageBody']);
-    commits.push({ sha, message: [subject, body].filter((part) => part !== null).join('\n\n') });
+    const message = joinMessage(stringOrNull(entry['messageHeadline']), stringOrNull(entry['messageBody']));
+    commits.push({ sha, message });
   }
   return commits;
+}
+
+const ELLIPSIS = '\u2026';
+
+/**
+ * A commit's whole message from GitHub's headline and body. GitHub cuts a long subject short,
+ * ending the headline with "…" and starting the body with "…" and the rest of the subject.
+ */
+function joinMessage(headline: string | null, body: string | null): string {
+  if (headline?.endsWith(ELLIPSIS) && body?.startsWith(ELLIPSIS)) {
+    return headline.slice(0, -1) + body.slice(1);
+  }
+  return [headline, body].filter((part) => part !== null && part !== '').join('\n\n');
 }

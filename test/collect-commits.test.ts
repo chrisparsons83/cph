@@ -111,6 +111,44 @@ test('cph collect marks an Attempt uncertain when a rebase leaves only commit me
   assert.deepEqual(snapshot['commits'], { harness: [harnessSha], hand: [], uncertain: true });
 });
 
+test('cph collect matches a longer abbreviated SHA, such as git log --oneline prints in a big repo', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  // `git commit -q` prints nothing; the SHA only shows up in the `git log` run alongside it.
+  const harnessSha = commit(env, 'harness.txt', 'harness\n', 'add the widget');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -q -m "add the widget" && git log --oneline -1' })
+    .toolResult(at(2), 'toolu_1', `${harnessSha.slice(0, 9)} feat: widget\n`)
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [harnessSha], hand: [], uncertain: false });
+});
+
+test('cph collect does not take a hex run that only starts like the SHA', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  const handSha = commit(env, 'hand.txt', 'hand\n', 'fix the widget by hand');
+  const lastHex = handSha[7] === '0' ? '1' : '0';
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -m "something else"' })
+    .toolResult(at(2), 'toolu_1', `[issue-42 ${handSha.slice(0, 7)}${lastHex}] something else\n`)
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [], hand: [handSha], uncertain: false });
+});
+
 test('cph collect reads dsh git commit calls and matches them by their output', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -189,6 +227,46 @@ test('cph collect takes the PR from the transcript pr-link, records its state an
   assert.equal(snapshots(), 1);
   await env.runCli(['collect']);
   assert.equal(snapshots(), 1);
+});
+
+test('cph collect matches a PR commit whose long subject GitHub cut short', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base } });
+  end(env, 'att_1', at(30));
+
+  // GitHub ends messageHeadline with "…" past about 70 characters and starts messageBody with the rest.
+  const subject = 'Remove model functions nothing calls, and the tests that only exercise them (#935)';
+  const prSha = 'd'.repeat(40);
+  const url = 'https://github.com/acme/widgets/pull/9';
+  env.setPrs([
+    {
+      number: 9,
+      url,
+      state: 'OPEN',
+      mergedAt: null,
+      mergeCommit: null,
+      commits: [
+        {
+          oid: prSha,
+          messageHeadline: `${subject.slice(0, 69)}…`,
+          messageBody: `…${subject.slice(69)}\n\nDeleted the dead helpers.`,
+        },
+      ],
+    },
+  ]);
+
+  // The SHA in the output is not the PR's (the branch was rewritten), so only the subject can match.
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: `git commit -m "${subject}"` })
+    .toolResult(at(2), 'toolu_1', `[issue-42 0123abc] ${subject}\n 1 file changed\n`)
+    .prLink(at(10), 9, url, 'acme/widgets')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [prSha], hand: [], uncertain: true });
 });
 
 test('cph collect finds the PR through gh pr list and refreshes its state on each sweep', async (t) => {
