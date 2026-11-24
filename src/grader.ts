@@ -10,7 +10,7 @@ import { runCommand } from './exec.js';
 import { applyClaudeProfile, findRealBinary } from './harness.js';
 import { record } from './json.js';
 import type { Grade, ProjectedAttempt } from './projection.js';
-import { project } from './projection.js';
+import { handCommitCount, prState, project } from './projection.js';
 import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
 import { EventStore, sha256 } from './store.js';
 import { addTokens, hourOf, parseJsonLines, sortedTokens, type TokenBucket } from './transcripts.js';
@@ -216,13 +216,14 @@ function parseVerdict(value: unknown): Pick<GraderVerdictEvent, 'grade' | 'blame
   return { grade, blame, reason: reason.trim().split('\n', 1)[0]!, confidence };
 }
 
-interface SnapshotTranscript {
+export interface SnapshotTranscript {
   path: string;
   sha256: string;
   subagent: boolean;
 }
 
-function transcriptsOf(attempt: ProjectedAttempt): SnapshotTranscript[] {
+/** The transcripts the Attempt's last snapshot lists. */
+export function transcriptsOf(attempt: ProjectedAttempt): SnapshotTranscript[] {
   const transcripts = attempt.observed?.['transcripts'];
   return Array.isArray(transcripts)
     ? transcripts.flatMap((entry) => {
@@ -250,15 +251,13 @@ Give a one-line reason, and confidence low when the transcript doesn't settle it
 /** The prompt one Attempt is graded from: the facts the transcript can't show, the spec, then the transcript. */
 function graderPrompt(store: EventStore, attempt: ProjectedAttempt): string {
   const spec = record(attempt.started['spec']);
-  const pr = record(attempt.observed?.['pr']);
-  const commits = record(attempt.observed?.['commits']);
-  const hand = Array.isArray(commits['hand']) ? commits['hand'].length : 0;
+  const hand = attempt.observed === null ? 0 : handCommitCount(attempt.observed);
   const facts = [
     `Ticket: ${attempt.ticket}${typeof spec['title'] === 'string' ? ` "${spec['title']}"` : ''}`,
     `Kind: ${attempt.kind ?? 'unknown'}`,
     `Model: ${attempt.route.model} (effort ${attempt.route.effort})`,
     `How it ended: ${attempt.endReason ?? 'unknown'}`,
-    `PR: ${typeof pr['state'] === 'string' ? pr['state'] : 'none'}`,
+    `PR: ${prState(attempt) ?? 'none'}`,
     `Commits the human made by hand on the branch: ${hand}`,
   ];
   const body = typeof spec['bodySha256'] === 'string' ? blobOrNull(store, spec['bodySha256']) : null;

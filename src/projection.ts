@@ -379,7 +379,7 @@ function commitSplitUncertain(observed: StoredEvent | null): boolean {
   return typeof commits === 'object' && commits !== null && (commits as { uncertain?: unknown }).uncertain === true;
 }
 
-function handCommitCount(observed: StoredEvent): number {
+export function handCommitCount(observed: StoredEvent): number {
   const commits = observed['commits'];
   if (typeof commits !== 'object' || commits === null) {
     return 0;
@@ -397,7 +397,7 @@ function isSettled(attempt: ProjectedAttempt): boolean {
   return attempt.endReason === 'done' && (state === 'merged' || state === 'closed');
 }
 
-function prState(attempt: ProjectedAttempt): string | null {
+export function prState(attempt: ProjectedAttempt): string | null {
   const pr = attempt.observed?.['pr'];
   const state = typeof pr === 'object' && pr !== null ? (pr as { state?: unknown }).state : null;
   return typeof state === 'string' ? state : null;

@@ -477,6 +477,11 @@ interface GraderReport {
   tiers: TierRow[];
 }
 
+/** A collected snapshot listing one transcript, so `cph grade` could grade the Attempt. */
+function withTranscript(env: TestEnv, attempt: string, ts: string): void {
+  append(env, 'attempt.observed', ts, { attempt, transcripts: [{ path: `/transcripts/${attempt}.jsonl`, sha256: 'a'.repeat(64), subagent: false }] });
+}
+
 /** Escalated and abandoned Attempts, graded or not, with verdicts that agree and disagree. */
 function seedGraded(env: TestEnv): void {
   start(env, 'att_agree', 1, ago(3));
@@ -493,8 +498,10 @@ function seedGraded(env: TestEnv): void {
 
   start(env, 'att_ungraded', 4, ago(2));
   end(env, 'att_ungraded', ago(2), { reason: 'escalated' });
+  withTranscript(env, 'att_ungraded', ago(2));
   start(env, 'att_old_prompt', 5, ago(2));
   end(env, 'att_old_prompt', ago(2), { reason: 'escalated' });
+  withTranscript(env, 'att_old_prompt', ago(2));
   verdict(env, 'att_old_prompt', ago(1), { promptVersion: 0 });
 
   append(env, 'grader.run', ago(1), {
@@ -521,6 +528,9 @@ test('cph report --json lists grader disagreements, retro candidates and the ung
   const env = createTestEnv();
   t.after(() => env.cleanup());
   seedGraded(env);
+  // Gradable but with no transcript: `cph grade` can't grade it, so it isn't counted.
+  start(env, 'att_no_transcript', 6, ago(2));
+  end(env, 'att_no_transcript', ago(2), { reason: 'escalated' });
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as GraderReport;
   assert.deepEqual(

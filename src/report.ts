@@ -5,7 +5,7 @@ import { sweep } from './collector.js';
 import { configFromEnv, type Config, type Route } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
-import { needsGrading } from './grader.js';
+import { needsGrading, transcriptsOf } from './grader.js';
 import { project, type Grade, type ProjectedAttempt, type Projection } from './projection.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
@@ -124,7 +124,7 @@ export interface ReportModel {
   disagreements: Disagreement[];
   /** Part of Needs you: Attempts started in the window with environment Blame. */
   retroCandidates: RetroCandidate[];
-  /** Part of Needs you: gradable Attempts with no verdict at the current prompt version, whenever they started. */
+  /** Part of Needs you: gradable Attempts with a transcript and no verdict at the current prompt version, whenever they started. */
   ungraded: number;
   grader: GraderLine;
   /** Ladder order, then any Tier seen in the window that the current Ladder no longer has. */
@@ -200,9 +200,10 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
         tier: attempt.tier,
         inferred: attempt.effectiveBlame.inferred,
         graderReason: graderReasonOf(attempt),
-        transcripts: transcriptPaths(attempt),
+        transcripts: transcriptsOf(attempt).map((file) => file.path),
       })),
-    ungraded: projection.attempts.filter(needsGrading).length,
+    // Only what `cph grade` can grade: an Attempt with no transcript would never clear.
+    ungraded: projection.attempts.filter((attempt) => needsGrading(attempt) && transcriptsOf(attempt).length > 0).length,
     grader: graderLine(projection, inWindow, from, now),
     tiers: [...tierRows.values()],
     offLadder: [...offLadderRows.values()],
@@ -232,16 +233,6 @@ function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[
 function graderReasonOf(attempt: ProjectedAttempt): string | null {
   const reason = attempt.verdict?.['reason'];
   return typeof reason === 'string' ? reason : null;
-}
-
-function transcriptPaths(attempt: ProjectedAttempt): string[] {
-  const transcripts = attempt.observed?.['transcripts'];
-  return Array.isArray(transcripts)
-    ? transcripts.flatMap((entry) => {
-        const path = (entry as { path?: unknown } | null)?.path;
-        return typeof path === 'string' ? [path] : [];
-      })
-    : [];
 }
 
 /** Attempts with a Review, grouped by the Attempt's Tier, in Ladder order. */
