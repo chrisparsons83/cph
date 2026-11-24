@@ -254,16 +254,22 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
   let notionalCostUSD = 0;
   const used: number[] = [];
   for (const session of sessions) {
-    if (session.kind !== null) byKind[session.kind] += 1;
+    if (session.kind !== null) {
+      byKind[session.kind] += 1;
+    }
     const observed = session.observed;
     const buckets = Array.isArray(observed?.['tokens']) ? (observed['tokens'] as Array<Partial<TokenBucket>>) : [];
     for (const bucket of buckets) {
       tokens += (bucket.inputMiss ?? 0) + (bucket.inputHit ?? 0) + (bucket.cacheWrite ?? 0) + (bucket.output ?? 0);
     }
     const cost = observed?.['notionalCostUSD'];
-    if (typeof cost === 'number') notionalCostUSD += cost;
+    if (typeof cost === 'number') {
+      notionalCostUSD += cost;
+    }
     const pct = sevenDayUsedPct(observed);
-    if (pct !== null) used.push(pct);
+    if (pct !== null) {
+      used.push(pct);
+    }
   }
   return {
     sessions: sessions.length,

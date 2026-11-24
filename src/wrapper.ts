@@ -104,11 +104,14 @@ interface ReviewStartedEvent {
   override: boolean;
 }
 
+/** How a launch with no end menu ended: its Harness exited, or its tab closed. */
+type MenulessEnd = 'exit' | 'sighup';
+
 /** A Review ends when its Harness exits or its tab closes; there is no end menu to answer. */
 interface ReviewEndedEvent {
   type: 'review.ended';
   review: string;
-  via: 'exit' | 'sighup';
+  via: MenulessEnd;
   exitCode: number | null;
 }
 
@@ -133,7 +136,7 @@ interface SessionStartedEvent {
 interface SessionEndedEvent {
   type: 'session.ended';
   session: string;
-  via: 'exit' | 'sighup';
+  via: MenulessEnd;
   exitCode: number | null;
 }
 
@@ -192,7 +195,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   }
   const atPath = readPendingLaunch(store, pendingWorktreeKey(here));
   if (atPath !== null && isPlanningRecord(atPath)) {
-    return runSessionLaunch({ ...launchContext, session: atPath });
+    return runSessionLaunch({ ...launchContext, planned: atPath });
   }
 
   if (worktree.linkedIssue === null) {
@@ -207,7 +210,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     throw new CphError(`pending launch ${launch.key} is a Review but is keyed as an Attempt; delete it`);
   }
   if (isPlanningRecord(launch)) {
-    return runSessionLaunch({ ...launchContext, session: launch });
+    return runSessionLaunch({ ...launchContext, planned: launch });
   }
 
   const issue = launch.issue;
@@ -215,20 +218,9 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     throw new CphError(`pending launch ${launch.key} has no issue; only Attempt launches are wired up`);
   }
 
-  // The Route decides the Harness, not the override Orca happened to go through.
   const harness = launch.route.harness;
-  const targetBinary = realBinary(harness);
-  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
-
-  const harnessVersion = readHarnessVersion(targetBinary, env);
+  const prepared = prepareHarness(launch.route, launch.prompt, launchContext);
   const git = readGitContext(cwd, worktree, env);
-  const sessionId = harness === 'claude-code' ? randomUUID() : null;
-  const prompt = extractPrefill(argv) ?? launch.prompt;
-
-  // dsh-tui's saved preferences outrank its config, so write the Route before it boots.
-  if (harness === 'dsh-tui') {
-    writeDshPrefs(launch.route, env);
-  }
 
   const event: StartedEvent = {
     type: 'attempt.started',
@@ -238,18 +230,12 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     kind: launch.kind,
     spec: launch.spec,
     // Pending records from before Escalation had a note field carry none.
-    prompt: { sha256: store.putBlob(prompt), escalationNote: launch.escalationNote ?? null },
+    prompt: { sha256: store.putBlob(prepared.prompt), escalationNote: launch.escalationNote ?? null },
     base: git.base,
     worktree: resolve(cwd),
     branch: git.branch,
-    launch: {
-      via: 'orca-wrapper',
-      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
-      sessionId,
-      // Where this launch's transcripts land, since a profile can move it away from the default.
-      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
-    },
-    route: withVersion(launch.route, harness, harnessVersion),
+    launch: prepared.launch,
+    route: withVersion(launch.route, harness, prepared.harnessVersion),
     tier: launch.tier,
     ladderVersion: launch.ladderVersion,
     router: {
@@ -258,7 +244,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
       source: launch.router.source,
       pick: {
         tier: launch.router.pick.tier,
-        route: withVersion(launch.router.pick.route, harness, harnessVersion),
+        route: withVersion(launch.router.pick.route, harness, prepared.harnessVersion),
       },
     },
     tags: launch.tags,
@@ -272,7 +258,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   deletePendingLaunch(store, key);
 
   return runAttempt(store, event.attempt, env, cwd, (onSpawn) =>
-    spawnHarness({ route: launch.route, binary: targetBinary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+    spawnHarness({ ...prepared, route: launch.route, argv, invokedHarness, cwd, onSpawn }),
   );
 }
 
@@ -286,6 +272,53 @@ interface LaunchContext {
   realBinary: (harness: Harness) => string;
 }
 
+/** What every routed launch works out before its Harness starts. */
+interface PreparedHarness {
+  binary: string;
+  /** The env the Harness runs with, under the Claude profile for Claude Code. */
+  env: NodeJS.ProcessEnv;
+  harnessVersion: ReturnType<typeof readHarnessVersion>;
+  /** The Claude session ID the wrapper pins, so the collector can find its transcript; null for dsh. */
+  sessionId: string | null;
+  /** The prompt Orca prefilled, else the one planned. */
+  prompt: string;
+  launch: StartedEvent['launch'];
+}
+
+/**
+ * Resolves the Route's Harness (the Route decides it, not the override Orca happened to go
+ * through), pins its session and writes dsh-tui's preferences before it boots.
+ */
+function prepareHarness(
+  route: RouteChoice,
+  plannedPrompt: string,
+  context: Pick<LaunchContext, 'env' | 'argv' | 'realBinary'>,
+): PreparedHarness {
+  const { env, argv } = context;
+  const harness = route.harness;
+  const binary = context.realBinary(harness);
+  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
+  const sessionId = harness === 'claude-code' ? randomUUID() : null;
+  // dsh-tui's saved preferences outrank its config, so write the Route before it boots.
+  if (harness === 'dsh-tui') {
+    writeDshPrefs(route, env);
+  }
+  return {
+    binary,
+    env: targetEnv,
+    harnessVersion: readHarnessVersion(binary, env),
+    sessionId,
+    prompt: extractPrefill(argv) ?? plannedPrompt,
+    launch: {
+      via: 'orca-wrapper',
+      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
+      sessionId,
+      // Where this launch's transcripts land, since a profile can move it away from the default.
+      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
+    },
+  };
+}
+
 /**
  * Records the Review's start, linked to the Attempt it reviews, runs the chosen Route, and
  * records its end when the Harness exits or the tab closes. A Review has no end menu.
@@ -293,17 +326,9 @@ interface LaunchContext {
 async function runReviewLaunch(context: LaunchContext & { review: PendingReview }): Promise<number> {
   const { store, review, worktree, env, cwd, argv, invokedHarness } = context;
   const harness = review.route.harness;
-  const binary = context.realBinary(harness);
-  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
-  const harnessVersion = readHarnessVersion(binary, env);
+  const prepared = prepareHarness(review.route, review.prompt, context);
   const git = readGitContext(cwd, worktree, env);
   const head = tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
-  const sessionId = harness === 'claude-code' ? randomUUID() : null;
-  const prompt = extractPrefill(argv) ?? review.prompt;
-
-  if (harness === 'dsh-tui') {
-    writeDshPrefs(review.route, env);
-  }
 
   const event: ReviewStartedEvent = {
     type: 'review.started',
@@ -313,14 +338,9 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
     worktree: resolve(cwd),
     branch: git.branch,
     head,
-    prompt: { sha256: store.putBlob(prompt) },
-    launch: {
-      via: 'orca-wrapper',
-      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
-      sessionId,
-      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
-    },
-    route: withVersion(review.route, harness, harnessVersion),
+    prompt: { sha256: store.putBlob(prepared.prompt) },
+    launch: prepared.launch,
+    route: withVersion(review.route, harness, prepared.harnessVersion),
     tier: review.tier,
     ladderVersion: review.ladderVersion,
     router: {
@@ -329,7 +349,7 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
       source: review.router.source,
       pick: {
         tier: review.router.pick.tier,
-        route: withVersion(review.router.pick.route, harness, harnessVersion),
+        route: withVersion(review.router.pick.route, harness, prepared.harnessVersion),
       },
     },
     tags: review.tags,
@@ -339,7 +359,7 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
   deletePendingLaunch(store, review.key);
 
   return runWithoutMenu(
-    (onSpawn) => spawnHarness({ route: review.route, binary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+    (onSpawn) => spawnHarness({ ...prepared, route: review.route, argv, invokedHarness, cwd, onSpawn }),
     (via, exitCode) => {
       const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
       store.append(end);
@@ -351,41 +371,28 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
  * Records a Planning session's start, runs the fixed Planning Route it was planned on, and
  * records its end when the Harness exits or the tab closes, then collects it. There is no end menu.
  */
-async function runSessionLaunch(context: LaunchContext & { session: PendingSession }): Promise<number> {
-  const { store, session, env, cwd, argv, invokedHarness } = context;
-  const harness = session.route.harness;
-  const binary = context.realBinary(harness);
-  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
-  const harnessVersion = readHarnessVersion(binary, env);
-  const sessionId = harness === 'claude-code' ? randomUUID() : null;
-  const prompt = extractPrefill(argv) ?? session.prompt;
-
-  if (harness === 'dsh-tui') {
-    writeDshPrefs(session.route, env);
-  }
+async function runSessionLaunch(context: LaunchContext & { planned: PendingSession }): Promise<number> {
+  const { store, planned, env, cwd, argv, invokedHarness } = context;
+  const harness = planned.route.harness;
+  const prepared = prepareHarness(planned.route, planned.prompt, context);
 
   const event: SessionStartedEvent = {
     type: 'session.started',
     session: `ses_${randomUUID()}`,
-    kind: session.kind,
-    project: session.project,
-    issue: session.issue,
+    kind: planned.kind,
+    project: planned.project,
+    issue: planned.issue,
     worktree: resolve(cwd),
-    launch: {
-      via: 'orca-wrapper',
-      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
-      sessionId,
-      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
-    },
-    route: withVersion(session.route, harness, harnessVersion),
-    prompt: { sha256: store.putBlob(prompt) },
+    launch: prepared.launch,
+    route: withVersion(planned.route, harness, prepared.harnessVersion),
+    prompt: { sha256: store.putBlob(prepared.prompt) },
     headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
   };
   store.append(event);
-  deletePendingLaunch(store, session.key);
+  deletePendingLaunch(store, planned.key);
 
   const code = await runWithoutMenu(
-    (onSpawn) => spawnHarness({ route: session.route, binary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+    (onSpawn) => spawnHarness({ ...prepared, route: planned.route, argv, invokedHarness, cwd, onSpawn }),
     (via, exitCode) => {
       const end: SessionEndedEvent = { type: 'session.ended', session: event.session, via, exitCode };
       store.append(end);
@@ -401,11 +408,11 @@ async function runSessionLaunch(context: LaunchContext & { session: PendingSessi
  */
 async function runWithoutMenu(
   launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
-  recordEnd: (via: 'exit' | 'sighup', exitCode: number | null) => void,
+  recordEnd: (via: MenulessEnd, exitCode: number | null) => void,
 ): Promise<number> {
   let child: ChildProcess | null = null;
   let ended = false;
-  const end = (via: 'exit' | 'sighup', exitCode: number | null): void => {
+  const end = (via: MenulessEnd, exitCode: number | null): void => {
     if (ended) {
       return;
     }
@@ -575,12 +582,12 @@ function escalateFromMenu(
 }
 
 /** A failed collection must not cost the Attempt (or session) its exit code; `cph collect` retries it. */
-function collectAfterEnd(store: EventStore, attempt: string, env: NodeJS.ProcessEnv): void {
+function collectAfterEnd(store: EventStore, id: string, env: NodeJS.ProcessEnv): void {
   try {
-    collectOne(store, env, attempt);
+    collectOne(store, env, id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`cph: could not collect ${attempt} (${message}); run \`cph collect\` later\n`);
+    process.stderr.write(`cph: could not collect ${id} (${message}); run \`cph collect\` later\n`);
   }
 }
 

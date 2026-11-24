@@ -30,6 +30,10 @@ _Avoid_: Repo (when meaning the Project), workspace
 An issue that maps a larger problem out into Tickets and is worked through Planning, not Build. It is not itself a Ticket. Written as a `wayfinder:map` label.
 _Avoid_: Epic, roadmap, parent issue
 
+**Wayfinder ticket**:
+A child issue of a Wayfinder map that holds one decision to resolve. It is worked by a Grill, a Planning session, and never by Build, so it is not a Ticket despite the name.
+_Avoid_: Map child, sub-issue
+
 **Ticket**:
 One PR's worth of coding work with a spec, usually produced by Planning. A small problem sent straight to Build is also a Ticket.
 _Avoid_: Task, job, issue (when meaning the work itself)

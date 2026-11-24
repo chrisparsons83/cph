@@ -181,10 +181,7 @@ function collectSession(
     type: 'session.observed',
     session: session.id,
     collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
-    transcripts: activity.files.map((file) => {
-      const sha256 = store.putBlob(file.content);
-      return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
-    }),
+    transcripts: copyTranscripts(store, activity.files),
     startedAt: activity.startedAt,
     lastActivityAt: activity.lastActivityAt,
     humanTurns: activity.humanTurns,
@@ -247,10 +244,7 @@ function collectAttempt(
     type: 'attempt.observed',
     attempt: attempt.id,
     collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness], 'git', 'github'] },
-    transcripts: files.map((file) => {
-      const sha256 = store.putBlob(file.content);
-      return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
-    }),
+    transcripts: copyTranscripts(store, files),
     startedAt: activity?.startedAt ?? null,
     lastActivityAt: activity?.lastActivityAt ?? null,
     humanTurns: activity?.humanTurns ?? 0,
@@ -327,10 +321,7 @@ function collectReview(
     type: 'review.observed',
     review: review.id,
     collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness], 'git', 'github'] },
-    transcripts: activity.files.map((file) => {
-      const sha256 = store.putBlob(file.content);
-      return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
-    }),
+    transcripts: copyTranscripts(store, activity.files),
     startedAt: activity.startedAt,
     lastActivityAt: activity.lastActivityAt,
     humanTurns: activity.humanTurns,
@@ -368,6 +359,14 @@ function classifyWithin(
 function reviewHeadOf(review: ProjectedReview | null): string | null {
   const head = review?.started['head'];
   return typeof head === 'string' && head !== '' ? head : null;
+}
+
+/** Copies each transcript into the blob store, so the snapshot outlives the Harness's own logs. */
+function copyTranscripts(store: EventStore, files: readonly TranscriptFile[]): ObservedEvent['transcripts'] {
+  return files.map((file) => {
+    const sha256 = store.putBlob(file.content);
+    return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
+  });
 }
 
 /** The Claude session ID the wrapper pinned at launch; null for dsh, which picks its own. */

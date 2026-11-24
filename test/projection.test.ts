@@ -500,3 +500,23 @@ test('an Attempt is gradable once escalated or abandoned, or done with its PR me
     ['att_escalated', 'att_merged'],
   );
 });
+
+test('a Planning session about an issue joins no Ticket, so it never reaches Ticket costs', () => {
+  const projection = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    event('session.started', '2026-11-20T09:30:00Z', {
+      session: 'ses_1',
+      kind: 'triage',
+      project: { repo: 'acme/widgets' },
+      issue: 42,
+      worktree: '/w/main',
+      route: SONNET,
+    }),
+    event('session.ended', '2026-11-20T10:00:00Z', { session: 'ses_1', via: 'exit', exitCode: 0 }),
+    event('session.observed', '2026-11-20T10:01:00Z', { session: 'ses_1', tokens: [], notionalCostUSD: 4 }),
+  ]);
+
+  assert.deepEqual(projection.tickets, [{ key: 'acme/widgets#42', attemptIds: ['att_1'] }]);
+  assert.deepEqual(projection.attempts.map((attempt) => attempt.id), ['att_1']);
+  assert.deepEqual(projection.sessions.map((session) => [session.id, session.settled]), [['ses_1', true]]);
+});

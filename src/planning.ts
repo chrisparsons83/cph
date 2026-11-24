@@ -57,6 +57,13 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
   }
 }
 
+/** What one Planning session runs: its kind, the issue it is about (or null) and its skill command. */
+interface SessionPlan {
+  kind: PlanningKind;
+  issue: number | null;
+  prompt: string;
+}
+
 /** A Grill works one wayfinder ticket, in a fresh worktree linked to it, so it is keyed by the ticket. */
 function launchGrill(request: PlanningRequest, project: Project, options: PlanningOptions): { launch: PendingSession } {
   const ticket = request.issue ?? null;
@@ -64,38 +71,18 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
   if (ticket === null || map === null) {
     throw new NotPlannable('a Grill needs both the wayfinder map and the ticket');
   }
-  const store = new EventStore({ env: options.env });
-  const key = pendingLaunchKey(project.repo, ticket);
-  const prompt = `/wayfinder ${map} ${ticket}`;
-  const launch = writeSession(store, key, 'grill', project, ticket, prompt, options);
-  try {
-    runCommand(
-      orcaCommand(options.env),
-      [
-        'worktree',
-        'create',
-        '--repo',
-        `id:${project.id}`,
-        '--activate',
-        '--no-parent',
-        '--name',
-        `grill-${ticket}`,
-        '--issue',
-        String(ticket),
-        '--agent',
-        orcaAgentFor(launch.route),
-        '--surface',
-        'terminal',
-        '--prompt',
-        prompt,
-      ],
-      { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
-    );
-  } catch (error) {
-    deletePendingLaunch(store, key);
-    throw error;
-  }
-  return { launch };
+  const plan: SessionPlan = { kind: 'grill', issue: ticket, prompt: `/wayfinder ${map} ${ticket}` };
+  return writeAndLaunch(pendingLaunchKey(project.repo, ticket), `#${ticket}`, plan, project, options, (launch) => [
+    ...worktreeCreateArgs(project, `grill-${ticket}`),
+    '--issue',
+    String(ticket),
+    '--agent',
+    orcaAgentFor(launch.route),
+    '--surface',
+    'terminal',
+    '--prompt',
+    plan.prompt,
+  ]);
 }
 
 /**
@@ -105,17 +92,7 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
 function launchNewIdea(project: Project, options: PlanningOptions): { launch: PendingSession } {
   const created = runCommand(
     orcaCommand(options.env),
-    [
-      'worktree',
-      'create',
-      '--repo',
-      `id:${project.id}`,
-      '--activate',
-      '--no-parent',
-      '--name',
-      `new-idea-${timestamp(new Date())}`,
-      '--json',
-    ],
+    [...worktreeCreateArgs(project, `new-idea-${timestamp(new Date())}`), '--json'],
     { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
   );
   const root = record(parseJsonOutput(created.stdout, 'orca worktree create'));
@@ -123,7 +100,12 @@ function launchNewIdea(project: Project, options: PlanningOptions): { launch: Pe
   if (path === null) {
     throw new CphError('Orca created the worktree but did not say where; start /grill-with-docs in it by hand');
   }
-  return launchInWorktree('grill', project, null, '/grill-with-docs', path, options);
+  return launchInWorktree({ kind: 'grill', issue: null, prompt: '/grill-with-docs' }, project, path, options);
+}
+
+/** A fresh, active worktree in the project, cut from its default branch rather than this one. */
+function worktreeCreateArgs(project: Project, name: string): string[] {
+  return ['worktree', 'create', '--repo', `id:${project.id}`, '--activate', '--no-parent', '--name', name];
 }
 
 /** `YYYYMMDD-HHMMSS` in UTC, which keeps New idea worktree names apart. */
@@ -138,71 +120,65 @@ function launchTriage(request: PlanningRequest, project: Project, options: Plann
   }
   const issue = request.issue ?? null;
   const prompt = issue === null ? '/triage' : `/triage ${issue}`;
-  return launchInWorktree('triage', project, issue, prompt, project.path, options);
+  return launchInWorktree({ kind: 'triage', issue, prompt }, project, project.path, options);
 }
 
-/**
- * Writes the session's record keyed by the worktree's path, then opens an agent tab there. A
- * second session in the same worktree is refused while the first still waits for its tab.
- */
+/** Opens an agent tab in an existing worktree, with the session's record keyed by the worktree's path. */
 function launchInWorktree(
-  kind: PlanningKind,
+  plan: SessionPlan,
   project: Project,
-  issue: number | null,
-  prompt: string,
   orcaPath: string,
   options: PlanningOptions,
 ): { launch: PendingSession } {
-  const store = new EventStore({ env: options.env });
   const key = pendingWorktreeKey(canonical(localPath(orcaPath)));
+  return writeAndLaunch(key, orcaPath, plan, project, options, (launch) => [
+    'agent',
+    'launch',
+    '--agent',
+    orcaAgentFor(launch.route),
+    '--worktree',
+    `path:${orcaPath}`,
+    // The wrapper only routes a Harness started in a terminal, so never let it open as a chat.
+    '--surface',
+    'terminal',
+    '--prompt',
+    plan.prompt,
+    '--focus',
+  ]);
+}
+
+/**
+ * Writes the session's record under `key`, then runs the Orca command that opens its terminal.
+ * A second launch under the same key is refused while the first still waits for its tab, and a
+ * failed Orca call takes the record back out, since nothing would ever pick it up.
+ */
+function writeAndLaunch(
+  key: string,
+  where: string,
+  plan: SessionPlan,
+  project: Project,
+  options: PlanningOptions,
+  orcaArgs: (launch: PendingSession) => string[],
+): { launch: PendingSession } {
+  const store = new EventStore({ env: options.env });
   if (readPendingLaunch(store, key) !== null) {
-    throw new NotPlannable(`a launch is already waiting for its tab in ${orcaPath}`);
+    throw new NotPlannable(`a launch is already waiting for its tab in ${where}`);
   }
-  const launch = writeSession(store, key, kind, project, issue, prompt, options);
+  const launch = writePendingLaunch<PendingSession>(store, {
+    key,
+    kind: plan.kind,
+    project: { repo: project.repo },
+    issue: plan.issue,
+    route: configFromEnv(options.env).planning,
+    prompt: plan.prompt,
+  });
   try {
-    runCommand(
-      orcaCommand(options.env),
-      [
-        'agent',
-        'launch',
-        '--agent',
-        orcaAgentFor(launch.route),
-        '--worktree',
-        `path:${orcaPath}`,
-        // The wrapper only routes a Harness started in a terminal, so never let it open as a chat.
-        '--surface',
-        'terminal',
-        '--prompt',
-        prompt,
-        '--focus',
-      ],
-      { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
-    );
+    runCommand(orcaCommand(options.env), orcaArgs(launch), { cwd: options.cwd, env: options.env, timeoutMs: 120_000 });
   } catch (error) {
-    // No tab means nothing will ever pick the record up, so don't strand it.
     deletePendingLaunch(store, key);
     throw error;
   }
   return { launch };
-}
-
-function writeSession(
-  store: EventStore,
-  key: string,
-  kind: PlanningKind,
-  project: Project,
-  issue: number | null,
-  prompt: string,
-  options: PlanningOptions,
-): PendingSession {
-  return writePendingLaunch<PendingSession>(store, {
-    key,
-    kind,
-    project: { repo: project.repo },
-    issue,
-    route: configFromEnv(options.env).planning,
-    prompt,
-  });
 }
 
 function projectFor(repo: string, options: PlanningOptions): Project {

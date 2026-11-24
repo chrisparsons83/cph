@@ -14,7 +14,7 @@ import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
 import { BUILD_KINDS, type BuildKind, type PlanningKind } from './pending.js';
-import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton } from './planning.js';
+import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton, type PlanningRequest } from './planning.js';
 import { isUnscored, type ScoreSource, type Size } from './router.js';
 
 /** A request the API can't answer as asked, reported as a 400. */
@@ -83,14 +83,7 @@ export interface PageReviewResult {
 }
 
 /** What the page sends when a Planning button is pressed. */
-export interface PagePlanningRequest {
-  button: PlanningButton;
-  repo: string;
-  /** Triage: the issue, or null for the queue. Grill: the wayfinder ticket. */
-  issue?: number | null;
-  /** Grill: the ticket's wayfinder map. */
-  map?: number | null;
-}
+export type PagePlanningRequest = PlanningRequest;
 
 /** What the page gets back once a Planning session's terminal has been asked for. */
 export interface PagePlanningResult {
@@ -206,7 +199,7 @@ export function launchPlanningFromPage(body: unknown, context: Context): PagePla
   }
   const optionalIssue = (field: string): number | null =>
     value[field] == null ? null : parseIssue(typeof value[field] === 'number' ? String(value[field]) : null);
-  const request = {
+  const request: PlanningRequest = {
     button: button as PlanningButton,
     repo: parseRepo(typeof value['repo'] === 'string' ? value['repo'] : null),
     issue: optionalIssue('issue'),

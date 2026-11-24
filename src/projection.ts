@@ -1,6 +1,6 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
-import { BUILD_KINDS, PLANNING_KINDS, type BuildKind, type PlanningKind } from './pending.js';
+import { BUILD_KINDS, isPlanningKind, type BuildKind, type PlanningKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
 import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
@@ -159,7 +159,7 @@ export function project(events: readonly StoredEvent[]): Projection {
       const kind = event['kind'];
       sessions.set(id, {
         id,
-        kind: (PLANNING_KINDS as readonly unknown[]).includes(kind) ? (kind as PlanningKind) : null,
+        kind: isPlanningKind(kind) ? kind : null,
         repo: typeof project.repo === 'string' ? project.repo : null,
         issue: typeof event['issue'] === 'number' ? event['issue'] : null,
         worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,

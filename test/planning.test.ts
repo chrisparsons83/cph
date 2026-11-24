@@ -242,6 +242,21 @@ test('Planning launches the page can\'t start are refused and leave no record', 
   assert.deepEqual(env.logs('orca-ide').filter((call) => call.argv[0] !== 'repo'), []);
 });
 
+test('a Grill is refused while a launch for its ticket still waits for its tab', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+  await launchPlanning(env, { button: 'grill', repo: 'acme/widgets', map: 1, issue: 5 });
+
+  const ui = await env.startUi();
+  const again = await ui.postJson('api/planning', { button: 'grill', repo: 'acme/widgets', map: 1, issue: 5 });
+  await ui.stop();
+
+  assert.equal(again.status, 400, JSON.stringify(again.body));
+  assert.equal(orcaCalls(env, 'worktree', 'create').length, 1, 'Orca is not asked twice');
+  assert.equal(env.readPendingLaunches().length, 1, 'the first record is kept');
+});
+
 const T0 = Date.parse('2026-11-20T10:05:00.000Z');
 function at(minutes: number): string {
   return new Date(T0 + minutes * 60 * 1000).toISOString();

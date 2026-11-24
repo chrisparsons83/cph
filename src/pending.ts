@@ -95,6 +95,10 @@ export type PlanningKind = 'grill' | 'triage';
 
 export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage'];
 
+export function isPlanningKind(value: unknown): value is PlanningKind {
+  return (PLANNING_KINDS as readonly unknown[]).includes(value);
+}
+
 /**
  * One planned Planning session, written before Orca opens its terminal. It always runs the
  * fixed Planning Route, so it carries no Router fields.
@@ -117,7 +121,7 @@ export interface PendingSession {
 export type PendingRecord = PendingLaunch | PendingReview | PendingSession;
 
 export function isPlanningRecord(record: PendingRecord): record is PendingSession {
-  return (PLANNING_KINDS as readonly string[]).includes(record.kind);
+  return isPlanningKind(record.kind);
 }
 
 export function pendingLaunchKey(repo: string, issue: number): string {
@@ -202,7 +206,7 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
     typeof record['key'] === 'string' &&
     typeof record['prompt'] === 'string' &&
     isRouteChoice(record['route']) &&
-    ((PLANNING_KINDS as readonly unknown[]).includes(record['kind']) || isRoutedRecord(record))
+    (isPlanningKind(record['kind']) || isRoutedRecord(record))
   );
 }
 
