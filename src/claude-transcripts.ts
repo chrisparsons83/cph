@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { homeDirectory } from './home.js';
+import type { QuotaWindow } from './quota.js';
 import {
   addTokens,
   emptyActivity,
@@ -14,7 +15,6 @@ import {
   type ActivityWindow,
   type HarnessActivity,
   type RateLimitHit,
-  type RateLimitWindow,
   type TokenBucket,
 } from './transcripts.js';
 
@@ -141,9 +141,9 @@ function rateLimitHit(record: TranscriptRecord): RateLimitHit | null {
   return { at: record['timestamp'] as string, window: limitWindow(text), source: 'transcript' };
 }
 
-function limitWindow(text: string): RateLimitWindow | null {
-  if (/week|7[- ]?day|opus limit/i.test(text)) return '7d';
-  if (/session|5[- ]?hour|five[- ]hour/i.test(text)) return '5h';
+function limitWindow(text: string): QuotaWindow | null {
+  if (/week|7[- ]?day|opus limit/i.test(text)) return 'sevenDay';
+  if (/session|5[- ]?hour|five[- ]hour/i.test(text)) return 'fiveHour';
   return null;
 }
 

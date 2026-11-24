@@ -13,7 +13,7 @@ import type { Harness } from './config.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
-import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
+import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedReview, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
@@ -175,7 +175,7 @@ function collectAttempt(
     tokens: activity?.tokens ?? [],
     notionalCostUSD: activity?.notionalCostUSD ?? 0,
     routeDrift: activity?.routeDrift ?? [],
-    quota: harness === 'claude-code' ? quotaFor(store, attempt, activity, nextStart) : null,
+    quota: spendsClaudeQuota(harness) ? quotaFor(store, attempt, activity, nextStart) : null,
   };
 
   const unchanged = attempt.observed !== null && isDeepStrictEqual(withoutEnvelope(attempt.observed), snapshot);

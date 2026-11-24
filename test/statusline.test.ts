@@ -66,11 +66,15 @@ test('cph statusline survives input it cannot use, recording nothing', async (t)
   t.after(() => env.cleanup());
 
   // No subscription quota in the input (an API-key session), then input that is not JSON at all.
-  const noQuota = await env.runCli(['statusline'], { input: JSON.stringify({ session_id: 's' }) });
+  const noQuota = await env.runCli(['statusline'], {
+    input: JSON.stringify({ session_id: 's', model: { id: 'claude-sonnet-5-5', display_name: 'Sonnet 5.5' } }),
+  });
   const garbage = await env.runCli(['statusline'], { input: 'not json' });
 
   assert.equal(noQuota.code, 0);
+  assert.equal(noQuota.output.trim(), 'Sonnet 5.5', 'the model stands in when there is no quota to show');
   assert.equal(garbage.code, 0);
+  assert.equal(garbage.output.trim(), '');
   assert.equal(samples(env).length, 0);
 });
 

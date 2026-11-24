@@ -1,9 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-import type { HeadroomConfig } from './config.js';
+import type { Harness, HeadroomConfig } from './config.js';
 import type { EventStore } from './store.js';
-import type { RateLimitHit, RateLimitWindow } from './transcripts.js';
+import type { RateLimitHit } from './transcripts.js';
 
 /**
  * Claude subscription quota, as Claude Code's status line reports it. `cph statusline` appends
@@ -11,7 +11,16 @@ import type { RateLimitHit, RateLimitWindow } from './transcripts.js';
  * the 5-hour or the 7-day quota, and `usedPct` is how much of it is used (Headroom is what's left).
  */
 
-type QuotaWindow = 'fiveHour' | 'sevenDay';
+/** A quota window: the 5-hour or the 7-day. */
+export type QuotaWindow = 'fiveHour' | 'sevenDay';
+
+/** One value per quota window; a window with nothing to say is null. */
+export type PerWindow<T> = { [W in QuotaWindow]: T | null };
+
+/** Only Claude Code runs on the subscription, so only its Attempts spend (and record) this quota. */
+export function spendsClaudeQuota(harness: Harness): boolean {
+  return harness === 'claude-code';
+}
 
 export interface WindowReading {
   usedPct: number;
@@ -20,18 +29,18 @@ export interface WindowReading {
 }
 
 /** One line of `quota.jsonl`. A window the status line didn't report is null. */
-export interface QuotaSample {
+export interface QuotaSample extends PerWindow<WindowReading> {
   timestamp: string;
   sessionId: string;
-  fiveHour: WindowReading | null;
-  sevenDay: WindowReading | null;
 }
 
-/** The newest sample as an Attempt started: Headroom is account-wide, so any session's sample counts. */
-export interface HeadroomAtStart {
+/**
+ * The quota used as an Attempt started, from the newest sample: it is account-wide, so any
+ * session's sample counts. Headroom is `100 - usedPct`; the event field keeps the spec's name,
+ * `headroomAtStart`, and holds this.
+ */
+export interface QuotaAtStart extends PerWindow<WindowReading> {
   sampledAt: string;
-  fiveHour: WindowReading | null;
-  sevenDay: WindowReading | null;
 }
 
 /** A sample at or above this is taken as a rate limit hit when the transcript names none. */
@@ -102,10 +111,10 @@ export function recordSample(store: EventStore, sample: QuotaSample): boolean {
 }
 
 /**
- * Headroom as an Attempt starts, from the newest sample at or before `now`. A window whose
+ * The quota used as an Attempt starts, from the newest sample at or before `now`. A window whose
  * reset has already passed is left out: its percentage describes a window that no longer exists.
  */
-export function headroomAtStart(samples: readonly QuotaSample[], now: Date): HeadroomAtStart | null {
+export function quotaAtStart(samples: readonly QuotaSample[], now: Date): QuotaAtStart | null {
   const latest = latestAtOrBefore(samples, now.getTime());
   if (latest === undefined) return null;
   const live = (reading: WindowReading | null): WindowReading | null =>
@@ -129,7 +138,7 @@ export function headroomNote(
   config: HeadroomConfig,
   now: Date,
 ): HeadroomNote | null {
-  const reading = headroomAtStart(samples, now)?.sevenDay;
+  const reading = quotaAtStart(samples, now)?.sevenDay;
   if (reading === undefined || reading === null) return null;
   const headroomPct = Math.max(0, 100 - reading.usedPct);
   const hoursToReset = (Date.parse(reading.resetsAt) - now.getTime()) / (60 * 60 * 1000);
@@ -195,9 +204,7 @@ export interface WindowObservation {
 }
 
 /** What an Attempt's snapshot holds about the Claude quota. */
-export interface ObservedQuota {
-  fiveHour: WindowObservation | null;
-  sevenDay: WindowObservation | null;
+export interface ObservedQuota extends PerWindow<WindowObservation> {
   /** Other sessions (by session_id) that reported quota while the Attempt ran: they spent it too. */
   overlappingSessions: string[];
   rateLimitHits: RateLimitHit[];
@@ -271,18 +278,15 @@ export function observeQuota(samples: readonly QuotaSample[], query: QuotaWindow
 function hitsFromSamples(samples: readonly QuotaSample[]): RateLimitHit[] {
   const hits: RateLimitHit[] = [];
   const seen = new Set<string>();
-  const windows: Array<[QuotaWindow, RateLimitWindow]> = [
-    ['fiveHour', '5h'],
-    ['sevenDay', '7d'],
-  ];
+  const windows: QuotaWindow[] = ['fiveHour', 'sevenDay'];
   for (const sample of samples) {
-    for (const [field, label] of windows) {
-      const reading = sample[field];
+    for (const window of windows) {
+      const reading = sample[window];
       if (reading === null || reading.usedPct < NEAR_LIMIT_PCT) continue;
-      const key = `${label} ${new Date(Math.round(Date.parse(reading.resetsAt) / RESET_TOLERANCE_MS) * RESET_TOLERANCE_MS).toISOString()}`;
+      const key = `${window} ${new Date(Math.round(Date.parse(reading.resetsAt) / RESET_TOLERANCE_MS) * RESET_TOLERANCE_MS).toISOString()}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      hits.push({ at: sample.timestamp, window: label, source: 'samples' });
+      hits.push({ at: sample.timestamp, window, source: 'samples' });
     }
   }
   return hits;

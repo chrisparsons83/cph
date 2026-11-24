@@ -63,16 +63,20 @@ export function runStart(args: string[], context: CommandContext): number {
       route,
       note: values.note,
     },
-    { env: context.env, cwd: context.cwd },
+    {
+      env: context.env,
+      cwd: context.cwd,
+      // Shown before the worktree is created, so it reads as advice on this launch.
+      onPreview: ({ headroom }) => {
+        if (headroom !== null) context.stdout.write(`${headroom.summary}\n`);
+      },
+    },
   );
 
   const { launch } = result;
   const where =
     launch.tier ?? `${launch.route.harness}:${launch.route.model}:${launch.route.effort}`;
   context.stdout.write(`${launch.key}: ${launch.kind} on ${where} - ${launch.prompt}\n`);
-  if (result.headroom !== null) {
-    context.stdout.write(`${result.headroom.summary}\n`);
-  }
   return 0;
 }
 

@@ -1,4 +1,5 @@
 import type { Route } from './config.js';
+import type { QuotaWindow } from './quota.js';
 
 /** The parts of a Harness's leftover transcripts that every collector reads the same way. */
 
@@ -28,13 +29,11 @@ export interface RouteDrift {
   to: string;
 }
 
-/** The quota window a rate limit message names: 5-hour or 7-day, or null when it doesn't say. */
-export type RateLimitWindow = '5h' | '7d';
-
 /** Where a hit was read from: the transcript's own message, or a quota sample near 100%. */
 export interface RateLimitHit {
   at: string;
-  window: RateLimitWindow | null;
+  /** The window the limit belongs to, or null when the message doesn't say. */
+  window: QuotaWindow | null;
   source: 'transcript' | 'samples';
 }
 

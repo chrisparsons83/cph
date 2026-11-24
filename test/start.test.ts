@@ -431,6 +431,33 @@ test('cph start shows Headroom without a hint when the reset is far off or Headr
   assert.doesNotMatch(low.output, /consider/);
 });
 
+test('cph start shows Headroom before the worktree is created, so a failed create still printed it', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  sevenDaySample(env, 20, 10 * HOUR);
+
+  const result = await env.runCli(['start', '42', '--size', 's', '--verifiable', 'yes'], { env: { STUB_ORCA_CREATE_FAIL: '1' } });
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /7d Headroom 80% left, resets in 10h - consider a Claude Tier/);
+});
+
+test('cph start says nothing of Headroom unless both the pick and the Route launched are Flash-high', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  sevenDaySample(env, 20, 10 * HOUR);
+
+  // A Claude pick overridden onto a dsh Route: the Router didn't pick Flash-high.
+  const override = await env.runCli(['start', '42', '--route', 'dsh:deepseek-flash:max']);
+  assert.equal(override.code, 0, override.output);
+  assert.doesNotMatch(override.output, /Headroom/);
+
+  // A Flash-high pick overridden onto a Claude Tier: that launch spends the quota anyway.
+  const onClaude = await env.runCli(['start', '43', '--size', 's', '--verifiable', 'yes', '--tier', 'sonnet-high']);
+  assert.equal(onClaude.code, 0, onClaude.output);
+  assert.doesNotMatch(onClaude.output, /Headroom/);
+});
+
 test('cph start says nothing of Headroom for a Claude pick, or when no quota has been sampled', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

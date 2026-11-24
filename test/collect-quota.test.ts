@@ -162,8 +162,8 @@ test('rate limit hits come from the transcript, with the window the message name
   await env.runCli(['collect']);
 
   assert.deepEqual(quota(env).rateLimitHits, [
-    { at: at(5), window: '5h', source: 'transcript' },
-    { at: at(40), window: '7d', source: 'transcript' },
+    { at: at(5), window: 'fiveHour', source: 'transcript' },
+    { at: at(40), window: 'sevenDay', source: 'transcript' },
   ]);
 });
 
@@ -178,7 +178,7 @@ test('with no hit in the transcript, a sample near 100% stands in for one, once 
 
   await env.runCli(['collect']);
 
-  assert.deepEqual(quota(env).rateLimitHits, [{ at: at(3), window: '5h', source: 'samples' }]);
+  assert.deepEqual(quota(env).rateLimitHits, [{ at: at(3), window: 'fiveHour', source: 'samples' }]);
 });
 
 test('a dsh Attempt has no Claude quota to observe', async (t) => {

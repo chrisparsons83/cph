@@ -10,8 +10,12 @@ import { EventStore } from './store.js';
  * input it can't use prints what it can and exits 0.
  */
 export function runStatusline(_args: string[], context: CommandContext): number {
-  const sample = sampleFromStatusInput(parseInput(readStdin()), new Date());
+  const input = parseInput(readStdin());
+  const sample = sampleFromStatusInput(input, new Date());
   if (sample === null) {
+    // No quota to show (an API-key session, or before the first response): the model keeps the bar from going blank.
+    const model = modelName(input);
+    if (model !== null) context.stdout.write(`${model}\n`);
     return 0;
   }
   const store = new EventStore({ env: context.env });
@@ -22,6 +26,15 @@ export function runStatusline(_args: string[], context: CommandContext): number 
   }
   context.stdout.write(`${statusLine(sample)}\n`);
   return 0;
+}
+
+/** The model's display name from Claude Code's input, or null when it has none. */
+function modelName(input: unknown): string | null {
+  if (typeof input !== 'object' || input === null) return null;
+  const model = (input as { model?: unknown }).model;
+  if (typeof model !== 'object' || model === null) return null;
+  const name = (model as { display_name?: unknown }).display_name;
+  return typeof name === 'string' && name !== '' ? name : null;
 }
 
 function readStdin(): string {

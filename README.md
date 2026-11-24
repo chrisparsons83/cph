@@ -37,11 +37,12 @@ for there; values entered are recorded with source `flag` and written back to th
 Launching goes through the launch planner, which asks Orca to create the worktree in that
 project's repo (`--repo id:<orca repo> --activate`).
 
-When the pick is a Route that doesn't spend Claude quota (Flash-high on dsh-tui), the launch view
-and `cph start` also show 7d Headroom and the time to its reset (from the newest quota sample),
+When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
+launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`
+(before it creates the worktree) also show 7d Headroom and the time to its reset (from the newest quota sample),
 plus a hint to consider a Claude Tier when Headroom is above `headroom.hintAbovePct` and the reset
 is within `headroom.hintWithinHours`. Quota left at a reset is wasted, so that is when a Claude
-Attempt costs least. `GET /api/pick` carries it as `headroom` (null for a Claude pick).
+Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/issues?repo=owner/repo`, `GET /api/in-flight`, `GET /api/recent`,
@@ -132,13 +133,13 @@ that reads exactly `Review result: fixed <N>, judgement calls <M>` (the last one
 and text outside the Review's window don't count). With no such line the snapshot's
 `reviewResult` is `null`; nothing is guessed.
 For a Claude Attempt the snapshot also holds its `quota`, worked out from `quota.jsonl`: for the 5h
-and 7d windows, `startPct` (the newest sample before the Attempt started, else the first inside
-its window), `endPct` (the last sample up to a minute after its last activity), the window's
+and 7d windows, `startPct` (the newest sample before the Attempt started whose window hadn't yet
+reset, else the first inside its window), `endPct` (the last sample up to a minute after its last activity), the window's
 `resetsAt` and `rolledOver` (the window reset during the Attempt, so the two don't subtract);
 `overlappingSessions[]`, the other `session_id`s that reported quota in that window and so spent
 the same quota; and `rateLimitHits[]`. A hit is read from the transcript (Claude Code's synthetic
 API-error message with `error: "rate_limit"`, or one that says the limit was reached), with the
-window it names; when the transcript has none, a sample at 99% or more stands in, once per window
+window it names (`fiveHour`, `sevenDay` or null); when the transcript has none, a sample at 99% or more stands in, once per window
 reset. A dsh Attempt has `quota: null`, and with no samples both windows are null.
 `cph collect` sweeps every Attempt that isn't Settled, and its Review (`--all` re-collects those
 too), and lists open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
@@ -158,8 +159,8 @@ points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed 
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
 overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.
 
-Still to come: the page's Planning buttons (a Planning session will record its Headroom at start
-the same way an Attempt does), end and mark buttons and its Report view, grading, and costs in the
+Still to come: the page's Planning buttons (#43; a Planning session will record its Headroom at
+start the same way an Attempt does), end and mark buttons and its Report view, grading, and costs in the
 report. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
@@ -177,8 +178,9 @@ It reads the session JSON on stdin, appends `{timestamp, sessionId, fiveHour, se
 `quota.jsonl` (each window's `usedPct` and `resetsAt`; a line is skipped when nothing changed
 since the last one) and prints a short line such as `5h 24% · 7d 41%`. It always exits 0.
 `rate_limits` only appears for Claude.ai subscriptions, after the first response; without it
-nothing is recorded. A Claude Attempt's `attempt.started` carries `headroomAtStart` from the
-newest sample (a window whose reset has passed is left out); a dsh Attempt's is null.
+nothing is recorded and the line is the model's name. A Claude Attempt's `attempt.started` carries
+`headroomAtStart` from the newest sample: each window's `usedPct` (Headroom is `100 - usedPct`)
+and `resetsAt`, with a window whose reset has passed left out; a dsh Attempt's is null.
 
 ## Install
 
