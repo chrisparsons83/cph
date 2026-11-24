@@ -258,7 +258,7 @@ function reviewResultOf(env: TestEnv, review: string): unknown {
   return snapshot(env, 'review.observed', 'review', review)['reviewResult'];
 }
 
-test('cph collect reads the judgements applied from the line just before the summary line', async (t) => {
+test('cph collect reads the judgement calls applied from the line just before the summary line', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   start(env, 'att_1', at(0));
