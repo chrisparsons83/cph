@@ -11,6 +11,7 @@ import {
 import { CphError, messageOf } from './errors.js';
 import { missingScore, planAndLaunch, previewLaunch } from './launch.js';
 import { isRepoSlug, listProjects } from './orca.js';
+import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
 import { BUILD_KINDS, type BuildKind } from './pending.js';
 import { isUnscored, type ScoreSource, type Size } from './router.js';
 
@@ -49,6 +50,30 @@ export interface PageLaunchResult {
   tier: string | null;
   route: RouteChoice;
   tags: string[];
+  prompt: string;
+}
+
+/** What the page shows before a Review launch: the Router's Review pick and the Ladder to Override from. */
+export interface ReviewPick {
+  attempt: string;
+  score: LaunchPick['score'];
+  pick: { name: string; route: RouteChoice };
+  ladder: Array<{ name: string; route: RouteChoice }>;
+}
+
+/** What the page sends to start a Review of an Attempt. */
+export interface PageReviewRequest {
+  attempt: string;
+  /** An Override Tier; null or absent runs the Router's pick. */
+  tier?: string | null;
+}
+
+/** What the page gets back once a Review's tab has been asked for. */
+export interface PageReviewResult {
+  attempt: string;
+  tier: string;
+  route: RouteChoice;
+  override: boolean;
   prompt: string;
 }
 
@@ -101,6 +126,59 @@ export function launchFromPage(body: unknown, context: Context): PageLaunchResul
     tags: launch.tags,
     prompt: launch.prompt,
   };
+}
+
+/** `GET /api/review-pick?attempt=<id>` */
+export function readReviewPick(url: URL, context: Context): ReviewPick {
+  const attempt = url.searchParams.get('attempt');
+  if (attempt === null || attempt === '') {
+    throw new BadRequest('attempt must name an Attempt');
+  }
+  const config = configFromEnv(context.env);
+  const { score, pick } = refusalsAsBadRequest(() => previewReview(attempt, context, config));
+  return {
+    attempt,
+    score: { ...score, unscored: isUnscored(score) },
+    pick: { name: pick.name, route: routeChoice(pick) },
+    ladder: config.ladder.map((tier) => ({ name: tier.name, route: routeChoice(tier) })),
+  };
+}
+
+/** `POST /api/review`: starts a Review of a done Attempt through the launch planner's Review path. */
+export function launchReviewFromPage(body: unknown, context: Context): PageReviewResult {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadRequest('the Review launch must be a JSON object');
+  }
+  const value = body as Record<string, unknown>;
+  const attempt = value['attempt'];
+  if (typeof attempt !== 'string' || attempt === '') {
+    throw new BadRequest('attempt must name an Attempt');
+  }
+  const tier = value['tier'];
+  if (tier != null && typeof tier !== 'string') {
+    throw new BadRequest('tier must be a Tier name');
+  }
+
+  const { launch } = refusalsAsBadRequest(() => planAndLaunchReview({ attempt, tier: tier ?? null }, context));
+  return {
+    attempt: launch.attempt,
+    tier: launch.tier,
+    route: launch.route,
+    override: launch.override,
+    prompt: launch.prompt,
+  };
+}
+
+/** A Review refused by the planner is the page's mistake, not a failure of Orca or gh. */
+function refusalsAsBadRequest<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof NotReviewable) {
+      throw new BadRequest(error.message);
+    }
+    throw error;
+  }
 }
 
 function parseLaunchBody(body: unknown, context: Context): PageLaunchRequest {

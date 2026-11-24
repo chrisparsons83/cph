@@ -53,8 +53,49 @@ const STUB_API: Record<string, unknown> = {
         route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
         startedAt: '2026-11-21T10:00:00.000Z',
         worktree: '/worktrees/issue-7',
+        endedAt: null,
+        endReason: null,
+        review: { available: false, reason: 'the Attempt is still in flight' },
       },
     ],
+  },
+  '/api/recent': {
+    attempts: [
+      {
+        id: 'att_2',
+        ticket: 'acme/widgets#8',
+        repo: 'acme/widgets',
+        issue: 8,
+        kind: 'implement',
+        tier: 'haiku-high',
+        route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+        startedAt: '2026-11-21T09:00:00.000Z',
+        worktree: '/worktrees/issue-8',
+        endedAt: '2026-11-21T09:30:00.000Z',
+        endReason: 'done',
+        review: { available: true, reason: null },
+      },
+      {
+        id: 'att_3',
+        ticket: 'acme/widgets#9',
+        repo: 'acme/widgets',
+        issue: 9,
+        kind: 'implement',
+        tier: 'haiku-high',
+        route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+        startedAt: '2026-11-21T08:00:00.000Z',
+        worktree: '/worktrees/issue-9',
+        endedAt: '2026-11-21T08:30:00.000Z',
+        endReason: 'escalated',
+        review: { available: false, reason: 'the Attempt was escalated' },
+      },
+    ],
+  },
+  '/api/review-pick?attempt=att_2': {
+    attempt: 'att_2',
+    score: { size: 'L', verifiable: false, source: 'label', unscored: false },
+    pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
+    ladder: LADDER,
   },
   '/api/issues?repo=acme%2Fwidgets': {
     repo: 'acme/widgets',
@@ -92,6 +133,10 @@ before(() => {
     if (init?.method === 'POST') {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       posted.push({ path, body: sent });
+      if (path === '/api/review') {
+        const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };
+        return new Response(JSON.stringify(review), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       const reply = { key: `acme/widgets#${String(sent['issue'])}`, kind: sent['kind'], tier: 'flash-high', route: FLASH, tags: [], prompt: `/diagnosing-bugs ${String(sent['issue'])}` };
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
@@ -251,5 +296,49 @@ test('the launch view sends an Override Tier or an Off-Ladder Route', async () =
       { repo: 'acme/widgets', issue: 6, kind: 'implement', size: null, verifiable: null, tier: null, route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'max' } },
     ],
   );
+  await page.unmount();
+});
+
+function attemptButton(container: HTMLElement, attempt: string): HTMLButtonElement {
+  const found = container.querySelector<HTMLButtonElement>(`[data-attempt="${attempt}"] button`);
+  assert.ok(found, `Attempt ${attempt} has a Review button`);
+  return found;
+}
+
+test('only a reviewable Attempt has an enabled Review button; the others say why not', async () => {
+  const page = await renderProject();
+  await waitForText('acme/widgets#8');
+  assert.equal(attemptButton(page.container, 'att_2').disabled, false);
+  for (const [attempt, reason] of [
+    ['att_1', 'the Attempt is still in flight'],
+    ['att_3', 'the Attempt was escalated'],
+  ] as const) {
+    assert.equal(attemptButton(page.container, attempt).disabled, true, attempt);
+    assert.ok(page.container.querySelector(`[data-attempt="${attempt}"]`)?.textContent?.includes(reason), `${attempt} shows "${reason}"`);
+  }
+  await page.unmount();
+});
+
+test('the Review view shows the Router\'s Review pick and launches with an Override', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+  await waitForText('acme/widgets#8');
+
+  await page.act(() => attemptButton(page.container, 'att_2').click());
+  await waitForText('Router picks opus-medium');
+  assert.equal(control<HTMLSelectElement>(page.container, 'Review Tier').value, 'opus-medium');
+  await page.act(() => control<HTMLButtonElement>(page.container, 'Launch Review').click());
+  await waitForText('Opening in Orca');
+
+  await page.act(() => attemptButton(page.container, 'att_2').click());
+  await waitForText('Router picks opus-medium');
+  await page.act(() => choose(control(page.container, 'Review Tier'), 'sonnet-high'));
+  await page.act(() => control<HTMLButtonElement>(page.container, 'Launch Review').click());
+  await waitForText('Opening in Orca');
+
+  assert.deepEqual(posted, [
+    { path: '/api/review', body: { attempt: 'att_2', tier: null } },
+    { path: '/api/review', body: { attempt: 'att_2', tier: 'sonnet-high' } },
+  ]);
   await page.unmount();
 });

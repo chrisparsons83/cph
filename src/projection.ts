@@ -56,6 +56,23 @@ export interface ProjectedAttempt {
   routeAgain: boolean | null;
   blame: Blame | null;
   note: string | null;
+  /** The Review of this Attempt, if one has started. An Attempt has at most one. */
+  review: ProjectedReview | null;
+  /** Ended as done, not Settled and with no Review yet, so a Review can start. */
+  reviewable: boolean;
+}
+
+/** A Review over one done Attempt's branch, as `review.started` and `review.ended` record it. */
+export interface ProjectedReview {
+  id: string;
+  attempt: string;
+  started: StoredEvent;
+  ended: StoredEvent | null;
+  open: boolean;
+  /** The Tier that ran. */
+  tier: string | null;
+  route: Route;
+  override: boolean;
 }
 
 export interface ProjectedTicket {
@@ -67,6 +84,8 @@ export interface Projection {
   /** In the order the Attempts started. */
   attempts: ProjectedAttempt[];
   tickets: ProjectedTicket[];
+  /** In the order the Reviews started. */
+  reviews: ProjectedReview[];
   graderRuns: StoredEvent[];
 }
 
@@ -76,8 +95,31 @@ export function project(events: readonly StoredEvent[]): Projection {
   const attempts = new Map<string, ProjectedAttempt>();
   const tickets = new Map<string, ProjectedTicket>();
   const graderRuns = new Map<string, StoredEvent>();
+  const reviews = new Map<string, ProjectedReview>();
 
   for (const event of events) {
+    if (event.type === 'review.started') {
+      const id = String(event['review']);
+      reviews.set(id, {
+        id,
+        attempt: String(event['attempt']),
+        started: event,
+        ended: null,
+        open: true,
+        tier: typeof event['tier'] === 'string' ? event['tier'] : null,
+        route: event['route'] as Route,
+        override: event['override'] === true,
+      });
+      continue;
+    }
+    if (event.type === 'review.ended') {
+      const review = reviews.get(String(event['review']));
+      if (review !== undefined) {
+        review.ended ??= event;
+        review.open = false;
+      }
+      continue;
+    }
     if (event.type === 'grader.run') {
       graderRuns.set(String(event['run']), event);
       continue;
@@ -116,6 +158,8 @@ export function project(events: readonly StoredEvent[]): Projection {
         routeAgain: null,
         blame: null,
         note: null,
+        review: null,
+        reviewable: false,
       });
       let ticket = tickets.get(key);
       if (ticket === undefined) {
@@ -169,11 +213,43 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.grade = attempt.open ? null : gradeV1(attempt);
   }
 
+  // The first Review started for an Attempt is its Review; there is never meant to be a second.
+  for (const review of reviews.values()) {
+    const attempt = attempts.get(review.attempt);
+    if (attempt !== undefined) {
+      attempt.review ??= review;
+    }
+  }
+  for (const attempt of attempts.values()) {
+    attempt.reviewable = reviewBlocker(attempt) === null;
+  }
+
   return {
     attempts: [...attempts.values()],
     tickets: [...tickets.values()],
+    reviews: [...reviews.values()],
     graderRuns: [...graderRuns.values()],
   };
+}
+
+/** Why a Review can't start on this Attempt, or null when it can. */
+export function reviewBlocker(attempt: ProjectedAttempt): string | null {
+  if (attempt.open) {
+    return 'the Attempt is still in flight';
+  }
+  if (attempt.review !== null) {
+    return 'the Attempt already has a Review';
+  }
+  if (attempt.endReason === null) {
+    return 'the Attempt ended with no end reason; mark it done first';
+  }
+  if (attempt.endReason !== 'done') {
+    return `the Attempt was ${attempt.endReason}`;
+  }
+  if (attempt.settled) {
+    return `the Attempt's PR is ${prState(attempt) ?? 'settled'}`;
+  }
+  return null;
 }
 
 function gradeV1(attempt: ProjectedAttempt): Grade | null {
@@ -218,9 +294,14 @@ function isSettled(attempt: ProjectedAttempt): boolean {
   if (endedInFailure(attempt)) {
     return true;
   }
+  const state = prState(attempt);
+  return attempt.endReason === 'done' && (state === 'merged' || state === 'closed');
+}
+
+function prState(attempt: ProjectedAttempt): string | null {
   const pr = attempt.observed?.['pr'];
   const state = typeof pr === 'object' && pr !== null ? (pr as { state?: unknown }).state : null;
-  return attempt.endReason === 'done' && (state === 'merged' || state === 'closed');
+  return typeof state === 'string' ? state : null;
 }
 
 function endedInFailure(attempt: ProjectedAttempt): boolean {

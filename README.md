@@ -18,7 +18,16 @@ hidden) to see its open issues, read through your `gh` login, in three groups:
 - **Wayfinder maps** (`wayfinder:map`).
 
 `ready-for-human` and `wontfix` issues are left off. Attempts still in flight are listed at the
-top.
+top, then **Recent** Attempts: every ended Attempt that isn't Settled, plus Settled ones from the
+last week.
+
+Each listed Attempt has a **Review** button, enabled only when the Attempt ended as done, isn't
+Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a view
+with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
+dropdown for an Override. Launching writes a pending launch marked as a Review, keyed by the
+Attempt's worktree (`review:<path>`, so it never collides with an Attempt's `owner/repo#N`), and
+calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
+--prompt "/review N" --focus`: a new tab in the Attempt's existing worktree, never a new one.
 
 Each ready issue has **Implement** and **Diagnose** buttons (Diagnose first on a `bug`). Either
 opens a launch view showing the Router's pick, with a Tier dropdown for an Override and an
@@ -29,8 +38,9 @@ Launching goes through the launch planner, which asks Orca to create the worktre
 project's repo (`--repo id:<orca repo> --activate`).
 
 The page talks to a small JSON API on the same server: `GET /api/projects`,
-`GET /api/issues?repo=owner/repo`, `GET /api/in-flight`,
-`GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]` and `POST /api/launch`. Requests
+`GET /api/issues?repo=owner/repo`, `GET /api/in-flight`, `GET /api/recent`,
+`GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
+`GET /api/review-pick?attempt=<id>` and `POST /api/review` (`{ attempt, tier? }`). Requests
 whose `Host` isn't localhost are refused, and a POST must be `application/json` with no foreign
 `Origin`.
 
@@ -49,6 +59,11 @@ the Harness, not the Orca agent that went through: a `dsh-tui` Route launched th
 `claude` agent still starts `dsh-tui`, and a Claude Tier through the `dsh` agent still starts
 Claude Code. Every other launch — Orca's own "create from issue", anything started by hand, and
 non-interactive calls — passes straight through to the real binary and is not logged.
+
+In a worktree with a waiting Review record, the wrapper appends `review.started` instead (the
+Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
+branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
+(`via: exit`) or the tab closes (`via: sighup`). A Review has no end menu and is not an Attempt.
 
 For Claude Code that means `--model <pinned id> --effort <level> --session-id <uuid>` plus
 Orca's arguments. For a dsh Route the wrapper writes `~/.dsh-tui/model.json` and
@@ -132,7 +147,8 @@ candidate that resolves to that wrapper.
 ## Config
 
 The hand-edited config lives at [`config/cph.json`](./config/cph.json). One `version` number
-covers the Ladder, the Size × Verifiable rule table, the Planning Route, the grader Route and
+covers the Ladder, the Size × Verifiable rule table, the Review rule table (`reviewRules`, the
+same keys, naming any Ladder Tier), the Planning Route, the grader Route and
 the Headroom thresholds; every Attempt records it as `ladderVersion`. Model IDs are pinned, never aliases.
 
 Bump `version` whenever the Ladder or the rule table changes, so old Attempts stay tied to the

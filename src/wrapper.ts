@@ -3,23 +3,25 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
+import { canonical, findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
 import type { Harness, Route, RouteChoice } from './config.js';
 import { dshLaunchArgs, writeDshPrefs } from './dsh.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
-import { spawnInherited } from './exec.js';
+import { spawnInherited, tryRunCommand } from './exec.js';
 import { readGitContext } from './git.js';
 import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
 import { readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
 import {
   deletePendingLaunch,
   pendingLaunchKey,
+  pendingReviewKey,
   readPendingLaunch,
   type BuildKind,
   type PendingLaunch,
+  type PendingReview,
 } from './pending.js';
 import { EventStore } from './store.js';
 
@@ -73,6 +75,35 @@ interface StartedEvent {
   headroomAtStart: null;
 }
 
+/** A Review starting in a done Attempt's worktree. It links to that Attempt and never to a new one. */
+interface ReviewStartedEvent {
+  type: 'review.started';
+  review: string;
+  /** The Attempt this Review reviews. */
+  attempt: string;
+  ticket: { repo: string; issue: number; key: string };
+  worktree: string;
+  branch: string;
+  /** The branch's HEAD as the Review started: everything after it belongs to the Review. */
+  head: string | null;
+  prompt: { sha256: string };
+  launch: StartedEvent['launch'];
+  route: Route;
+  tier: string;
+  ladderVersion: number;
+  router: StartedEvent['router'];
+  tags: string[];
+  override: boolean;
+}
+
+/** A Review ends when its Harness exits or its tab closes; there is no end menu to answer. */
+interface ReviewEndedEvent {
+  type: 'review.ended';
+  review: string;
+  via: 'exit' | 'sighup';
+  exitCode: number | null;
+}
+
 /** The binary Orca asks for when it launches each agent. */
 const HARNESS_BINARY: Record<Harness, string> = {
   'claude-code': 'claude',
@@ -117,10 +148,22 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   }
 
   const store = new EventStore({ env });
+
+  // A Review opens in a worktree an Attempt already ran in, so its record is found by the
+  // worktree, before the Ticket's.
+  const reviewKey = pendingReviewKey(canonical(worktree.path ?? cwd));
+  const review = readPendingLaunch(store, reviewKey);
+  if (review !== null && review.kind === 'review') {
+    return runReviewLaunch({ store, review, worktree, env, cwd, argv, invokedHarness, realBinary });
+  }
+
   const key = pendingKeyFor(worktree, env, cwd);
   const launch = readPendingLaunch(store, key);
   if (launch === null) {
     return passThrough();
+  }
+  if (launch.kind === 'review') {
+    throw new CphError(`pending launch ${launch.key} is a Review but is keyed as an Attempt; delete it`);
   }
 
   const issue = launch.issue;
@@ -183,16 +226,140 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   store.append(event);
   deletePendingLaunch(store, key);
 
-  return runAttempt(store, event.attempt, env, (onSpawn) => {
-    if (harness === 'claude-code' && sessionId !== null) {
-      return spawnInherited(targetBinary, claudeLaunchArgs(launch.route, sessionId, prompt, argv, invokedHarness), {
-        cwd,
-        env: { ...targetEnv, CLAUDE_CODE_EFFORT_LEVEL: launch.route.effort },
-        onSpawn,
-      });
+  return runAttempt(store, event.attempt, env, (onSpawn) =>
+    spawnHarness({ route: launch.route, binary: targetBinary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
+  );
+}
+
+interface ReviewLaunchContext {
+  store: EventStore;
+  review: PendingReview;
+  worktree: WorktreeInfo;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  argv: string[];
+  invokedHarness: Harness;
+  realBinary: (harness: Harness) => string;
+}
+
+/**
+ * Records the Review's start, linked to the Attempt it reviews, runs the chosen Route, and
+ * records its end when the Harness exits or the tab closes. A Review has no end menu.
+ */
+async function runReviewLaunch(context: ReviewLaunchContext): Promise<number> {
+  const { store, review, worktree, env, cwd, argv, invokedHarness } = context;
+  const harness = review.route.harness;
+  const binary = context.realBinary(harness);
+  const targetEnv = harness === 'claude-code' ? applyClaudeProfile(env) : env;
+  const harnessVersion = readHarnessVersion(binary, env);
+  const git = readGitContext(cwd, worktree, env);
+  const head = tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
+  const sessionId = harness === 'claude-code' ? randomUUID() : null;
+  const prompt = extractPrefill(argv) ?? review.prompt;
+
+  if (harness === 'dsh-tui') {
+    writeDshPrefs(review.route, env);
+  }
+
+  const event: ReviewStartedEvent = {
+    type: 'review.started',
+    review: `rev_${randomUUID()}`,
+    attempt: review.attempt,
+    ticket: { repo: review.project.repo, issue: review.issue, key: pendingLaunchKey(review.project.repo, review.issue) },
+    worktree: resolve(cwd),
+    branch: git.branch,
+    head,
+    prompt: { sha256: store.putBlob(prompt) },
+    launch: {
+      via: 'orca-wrapper',
+      orcaWorktreeId: env['ORCA_WORKTREE_ID'] ?? null,
+      sessionId,
+      claudeConfigDir: harness === 'claude-code' ? claudeConfigDir(targetEnv) : null,
+    },
+    route: withVersion(review.route, harness, harnessVersion),
+    tier: review.tier,
+    ladderVersion: review.ladderVersion,
+    router: {
+      size: review.router.size,
+      verifiable: review.router.verifiable,
+      source: review.router.source,
+      pick: {
+        tier: review.router.pick.tier,
+        route: withVersion(review.router.pick.route, harness, harnessVersion),
+      },
+    },
+    tags: review.tags,
+    override: review.override,
+  };
+  store.append(event);
+  deletePendingLaunch(store, review.key);
+
+  let child: ChildProcess | null = null;
+  let ended = false;
+  const recordReviewEnd = (via: ReviewEndedEvent['via'], exitCode: number | null): void => {
+    if (ended) {
+      return;
     }
-    return spawnInherited(targetBinary, dshLaunchArgs(prompt), { cwd, env: targetEnv, onSpawn });
-  });
+    ended = true;
+    const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
+    store.append(end);
+  };
+  const hangUp = (): never => {
+    recordReviewEnd('sighup', null);
+    if (child !== null && child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGHUP');
+    }
+    process.exit(SIGHUP_EXIT);
+  };
+  const ignoreInterrupt = (): void => {};
+
+  process.on('SIGHUP', hangUp);
+  process.on('SIGINT', ignoreInterrupt);
+  try {
+    const code = await spawnHarness({
+      route: review.route,
+      binary,
+      env: targetEnv,
+      sessionId,
+      prompt,
+      argv,
+      invokedHarness,
+      cwd,
+      onSpawn: (spawned) => {
+        child = spawned;
+      },
+    });
+    recordReviewEnd('exit', code);
+    return code;
+  } finally {
+    process.off('SIGHUP', hangUp);
+    process.off('SIGINT', ignoreInterrupt);
+  }
+}
+
+interface HarnessLaunch {
+  route: RouteChoice;
+  binary: string;
+  env: NodeJS.ProcessEnv;
+  sessionId: string | null;
+  prompt: string;
+  argv: readonly string[];
+  invokedHarness: Harness;
+  cwd: string;
+  onSpawn: (child: ChildProcess) => void;
+}
+
+/** Starts the Route's Harness with the pinned model and effort, as an Attempt or a Review runs it. */
+function spawnHarness(launch: HarnessLaunch): Promise<number> {
+  const { route, binary, env, sessionId, prompt, argv, invokedHarness, cwd, onSpawn } = launch;
+  if (route.harness === 'claude-code' && sessionId !== null) {
+    return spawnInherited(binary, claudeLaunchArgs(route, sessionId, prompt, argv, invokedHarness), {
+      cwd,
+      env: { ...env, CLAUDE_CODE_EFFORT_LEVEL: route.effort },
+      onSpawn,
+    });
+  }
+  return spawnInherited(binary, dshLaunchArgs(prompt), { cwd, env, onSpawn });
 }
 
 /** Claude Code's pinned Route, keeping only the launch arguments Orca meant for it. */

@@ -15,12 +15,17 @@ import {
   inFlightQuery,
   issuesQuery,
   launch,
+  launchReview,
   pickQuery,
   projectsQuery,
+  recentQuery,
+  reviewPickQuery,
+  type AttemptRow,
   type BuildKind,
   type Harness,
   type IssueSummary,
   type PageLaunchResult,
+  type PageReviewResult,
   type ReadyTicket,
   type RouteChoice,
   type Size,
@@ -70,7 +75,7 @@ function Layout() {
         <h1>cph</h1>
         <ProjectPicker />
       </header>
-      <InFlight />
+      <Attempts />
       <Outlet />
     </>
   );
@@ -106,22 +111,128 @@ function ProjectPicker() {
   );
 }
 
-function InFlight() {
-  const { data, error } = useQuery(inFlightQuery);
+/** In-flight and recently ended Attempts, each with a Review button that is enabled only when a Review can start. */
+function Attempts() {
+  const inFlight = useQuery(inFlightQuery);
+  const recent = useQuery(recentQuery);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [launched, setLaunched] = useState<PageReviewResult | null>(null);
+
+  const error = inFlight.error ?? recent.error;
   if (error) return <p className="blocked">{error.message}</p>;
-  if (data === undefined || data.attempts.length === 0) return null;
+  const rows = (attempts: AttemptRow[]) =>
+    attempts.map((attempt) => (
+      <AttemptItem
+        key={attempt.id}
+        attempt={attempt}
+        onReview={() => {
+          setLaunched(null);
+          setReviewing(attempt.id);
+        }}
+      >
+        {reviewing === attempt.id && (
+          <ReviewView
+            attempt={attempt}
+            onCancel={() => setReviewing(null)}
+            onLaunched={(result) => {
+              setReviewing(null);
+              setLaunched(result);
+            }}
+          />
+        )}
+      </AttemptItem>
+    ));
   return (
-    <section>
-      <h2>In flight</h2>
-      <ul>
-        {data.attempts.map((attempt) => (
-          <li key={attempt.id}>
-            {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
-            <span className="muted">since {new Date(attempt.startedAt).toLocaleString()}</span>
-          </li>
+    <>
+      {launched !== null && (
+        <p>
+          Review of {launched.attempt} on {launched.tier}. Opening in Orca…
+        </p>
+      )}
+      {inFlight.data !== undefined && inFlight.data.attempts.length > 0 && (
+        <section>
+          <h2>In flight</h2>
+          <ul>{rows(inFlight.data.attempts)}</ul>
+        </section>
+      )}
+      {recent.data !== undefined && recent.data.attempts.length > 0 && (
+        <section>
+          <h2>Recent</h2>
+          <ul>{rows(recent.data.attempts)}</ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function AttemptItem({ attempt, onReview, children }: { attempt: AttemptRow; onReview: () => void; children: ReactNode }) {
+  const when = attempt.endedAt === null ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt).toLocaleString()}`;
+  return (
+    <li data-attempt={attempt.id}>
+      {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
+      <span className="muted">{when}</span>{' '}
+      <button type="button" disabled={!attempt.review.available} title={attempt.review.reason ?? undefined} onClick={onReview}>
+        Review
+      </button>
+      {attempt.review.reason !== null && <span className="muted"> {attempt.review.reason}</span>}
+      {children}
+    </li>
+  );
+}
+
+/** Before a Review launch: shows the Router's Review pick and takes an Override Tier. */
+function ReviewView({
+  attempt,
+  onCancel,
+  onLaunched,
+}: {
+  attempt: AttemptRow;
+  onCancel: () => void;
+  onLaunched: (result: PageReviewResult) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [overrideTier, setOverrideTier] = useState<string | null>(null);
+  const { data, error } = useQuery(reviewPickQuery(attempt.id));
+  const start = useMutation({
+    mutationFn: launchReview,
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['recent'] });
+      onLaunched(result);
+    },
+  });
+
+  if (error) return <p className="blocked">{error.message}</p>;
+  if (data === undefined) return <p className="muted">Asking the Router…</p>;
+
+  const selected = overrideTier ?? data.pick.name;
+  return (
+    <form
+      className="launch"
+      onSubmit={(event) => {
+        event.preventDefault();
+        start.mutate({ attempt: attempt.id, tier: selected === data.pick.name ? null : selected });
+      }}
+    >
+      <strong>Review {attempt.issue === null ? attempt.ticket : `#${attempt.issue}`}</strong>
+      <span>
+        Router picks {data.pick.name}
+        {data.score.unscored && <span className="muted"> (unscored)</span>}
+      </span>
+      <select aria-label="Review Tier" value={selected} onChange={(event) => setOverrideTier(event.target.value === data.pick.name ? null : event.target.value)}>
+        {data.ladder.map((tier) => (
+          <option key={tier.name} value={tier.name}>
+            {tier.name}
+          </option>
         ))}
-      </ul>
-    </section>
+      </select>
+      <button type="submit" aria-label="Launch Review" disabled={start.isPending}>
+        {start.isPending ? 'Launching…' : 'Launch'}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      {start.error && <span className="blocked">{start.error.message}</span>}
+    </form>
   );
 }
 

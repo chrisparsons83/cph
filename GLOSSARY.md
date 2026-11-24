@@ -61,8 +61,9 @@ the Route; the Router does.
 _Avoid_: Dispatcher, launcher
 
 **Pending launch**:
-A record the launch planner writes just before Orca creates the worktree. Its presence is the
-only reason the wrapper routes a launch; the wrapper deletes it as it starts the Attempt.
+A record the launch planner writes just before Orca creates the worktree, or for a Review, just
+before Orca opens a tab in the Attempt's worktree. Its presence is the only reason the wrapper
+routes a launch; the wrapper deletes it as it starts the Attempt or Review.
 _Avoid_: Launch request, queued launch
 
 ### Routing

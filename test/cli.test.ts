@@ -16,6 +16,7 @@ interface ConfigFile {
   version: number;
   ladder: LadderTier[];
   rules: Record<string, string>;
+  reviewRules: Record<string, string>;
   planning: { harness: string; model: string; effort: string };
   grader: { harness: string; model: string; effort: string };
   headroom: { hintAbovePct: number; hintWithinHours: number };
@@ -71,6 +72,20 @@ test('cph config rejects a rule table that starts on opus-high', async (t) => {
   assert.match(result.output, /opus-high cannot be a starting Tier/);
 });
 
+test('cph config holds a Review rule table with the same keys as the build rule table', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const result = await env.runCli(['config', '--json']);
+  assert.equal(result.code, 0, result.output);
+  const config = JSON.parse(result.output) as ConfigFile;
+  assert.deepEqual(Object.keys(config.reviewRules).sort(), Object.keys(config.rules).sort());
+  const tiers = new Set(EXPECTED_TIERS.map((tier) => tier.name));
+  for (const tier of Object.values(config.reviewRules)) {
+    assert.ok(tiers.has(tier), `${tier} is on the Ladder`);
+  }
+});
+
 test('cph config rejects aliases, unknown Tiers and bad efforts', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -89,6 +104,20 @@ test('cph config rejects aliases, unknown Tiers and bad efforts', async (t) => {
         config.rules['M:no'] = 'nope';
       },
       message: /unknown Tier "nope"/,
+    },
+    {
+      name: 'unknown Review rule target',
+      mutate: (config) => {
+        config.reviewRules['L:no'] = 'gpt-high';
+      },
+      message: /reviewRules\.L:no names unknown Tier "gpt-high"/,
+    },
+    {
+      name: 'missing Review rule',
+      mutate: (config) => {
+        delete config.reviewRules['unscored'];
+      },
+      message: /reviewRules\.unscored must name a Tier/,
     },
     {
       name: 'effort not supported by Claude',

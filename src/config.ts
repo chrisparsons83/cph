@@ -70,6 +70,8 @@ export interface Config {
   /** Lowest rung first. */
   ladder: Tier[];
   rules: Record<RuleKey, string>;
+  /** The Tier a Review runs on, by the same keys as `rules`. Any Ladder Tier may review. */
+  reviewRules: Record<RuleKey, string>;
   /** The fixed Route for Planning sessions; it is not on the Ladder. */
   planning: RouteChoice;
   grader: RouteChoice;
@@ -115,11 +117,12 @@ export function validateConfig(value: unknown, source = 'config'): Config {
 
   const ladder = validateLadder(root['ladder'], `${source}: ladder`);
   const rules = validateRules(root['rules'], ladder, `${source}: rules`);
+  const reviewRules = validateRuleTable(root['reviewRules'], ladder, `${source}: reviewRules`);
   const planning = validateRouteChoice(root['planning'], `${source}: planning`);
   const grader = validateRouteChoice(root['grader'], `${source}: grader`);
   const headroom = validateHeadroom(root['headroom'], `${source}: headroom`);
 
-  return { version, ladder, rules, planning, grader, headroom };
+  return { version, ladder, rules, reviewRules, planning, grader, headroom };
 }
 
 /** Looks up a Tier by name, as `--tier` and Escalation do. */
@@ -164,7 +167,22 @@ function validateLadder(value: unknown, where: string): Tier[] {
   });
 }
 
+/** The build rule table: a rule table whose Tiers can't include the top one, which Escalation reaches. */
 function validateRules(
+  value: unknown,
+  ladder: Tier[],
+  where: string,
+): Record<RuleKey, string> {
+  const result = validateRuleTable(value, ladder, where);
+  const topTier = ladder.at(-1)?.name;
+  if (topTier !== undefined && Object.values(result).includes(topTier)) {
+    throw new CphError(`${where}: ${topTier} cannot be a starting Tier; it is reached by Escalation`);
+  }
+  return result;
+}
+
+/** A map from every rule key to a Tier on the Ladder. */
+function validateRuleTable(
   value: unknown,
   ladder: Tier[],
   where: string,
@@ -188,11 +206,6 @@ function validateRules(
     if (!RULE_KEYS.includes(key as RuleKey) && !tierNames.has(String(target))) {
       throw new CphError(`${where}.${key} names unknown Tier "${String(target)}"`);
     }
-  }
-
-  const topTier = ladder.at(-1)?.name;
-  if (topTier !== undefined && Object.values(result).includes(topTier)) {
-    throw new CphError(`${where}: ${topTier} cannot be a starting Tier; it is reached by Escalation`);
   }
 
   return result;

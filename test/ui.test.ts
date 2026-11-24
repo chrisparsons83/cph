@@ -242,6 +242,9 @@ test('the in-flight API lists Attempts that have not ended', async (t) => {
         route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
         startedAt: '2026-11-21T10:00:00.000Z',
         worktree: '/worktrees/issue-2',
+        endedAt: null,
+        endReason: null,
+        review: { available: false, reason: 'the Attempt is still in flight' },
       },
     ],
   });
