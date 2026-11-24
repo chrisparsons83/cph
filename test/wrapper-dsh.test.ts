@@ -13,6 +13,7 @@ interface StartedEvent {
   route: { harness: string; harnessVersion: string | null; model: string; effort: string };
   tier: string | null;
   tags: string[];
+  headroomAtStart: unknown;
   router: {
     pick: { tier: string; route: { harness: string; harnessVersion: string | null; model: string; effort: string } };
   };
@@ -24,6 +25,10 @@ const DSH_VERSION = '0.20.1';
 test('a dsh-tui Route planned for dsh starts dsh-tui with the Route saved and the prompt passed', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
+  env.appendQuotaSample({
+    at: new Date(Date.now() - 60_000).toISOString(),
+    sevenDay: [20, new Date(Date.now() + 86_400_000).toISOString()],
+  });
   await env.planLaunch({ args: ['--size', 's', '--verifiable', 'yes'] });
 
   const result = await env.runWrapper({
@@ -66,6 +71,7 @@ test('a dsh-tui Route planned for dsh starts dsh-tui with the Route saved and th
   assert.deepEqual(event.tags, []);
   assert.equal(event.launch.sessionId, null);
   assert.equal(event.launch.claudeConfigDir, null);
+  assert.equal(event.headroomAtStart, null, 'Headroom is Claude quota, so a dsh Attempt records none');
   assert.equal(env.readBlob(event.prompt.sha256), PREFILL);
   assert.deepEqual(env.readPendingLaunches(), [], 'the record is consumed once');
   assert.deepEqual(

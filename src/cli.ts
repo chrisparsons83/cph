@@ -6,6 +6,7 @@ import { CphError } from './errors.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
 import { runStart } from './start.js';
+import { runStatusline } from './statusline.js';
 import { resolveCphHome, storePaths } from './store.js';
 import { runUi } from './ui.js';
 
@@ -31,6 +32,8 @@ Usage:
                         (--all re-collects them too)
   cph report [--json] [--days N]
                         print what needs you, a Tier table and Review tables (last 7 days)
+  cph statusline        Claude Code's status-line command: reads its JSON on stdin, records
+                        the 5h and 7d quota to quota.jsonl and prints a short status line
   cph config [--json]   print the versioned Ladder and rule table
   cph paths [--json]    print where the event store lives
   cph --version         print the cph version
@@ -93,6 +96,9 @@ runMain(() => {
 
     case 'report':
       return runReport(rest, context);
+
+    case 'statusline':
+      return runStatusline(rest, context);
 
     default:
       throw new CphError(`unknown command "${String(command)}"; run \`cph help\``);

@@ -392,3 +392,55 @@ function pendingSpec(): Record<string, unknown> {
     issueUpdatedAt: '2026-11-22T09:00:00Z',
   };
 }
+
+const HOUR = 60 * 60 * 1000;
+
+/** A sample taken a minute ago whose 7d window is `usedPct` full and resets `resetInMs` from now. */
+function sevenDaySample(env: TestEnv, usedPct: number, resetInMs: number): void {
+  env.appendQuotaSample({
+    at: new Date(Date.now() - 60_000).toISOString(),
+    sevenDay: [usedPct, new Date(Date.now() + resetInMs).toISOString()],
+  });
+}
+
+test('cph start on a Flash-high pick shows 7d Headroom and the reset, with a hint when both thresholds are met', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  sevenDaySample(env, 20, 10 * HOUR);
+
+  const result = await env.runCli(['start', '42', '--size', 's', '--verifiable', 'yes']);
+
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /flash-high/);
+  assert.match(result.output, /7d Headroom 80% left, resets in 10h - consider a Claude Tier/);
+});
+
+test('cph start shows Headroom without a hint when the reset is far off or Headroom is low', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  sevenDaySample(env, 20, 100 * HOUR);
+  const far = await env.runCli(['start', '42', '--size', 's', '--verifiable', 'yes']);
+  assert.match(far.output, /7d Headroom 80% left, resets in 4d\n/);
+  assert.doesNotMatch(far.output, /consider/);
+
+  const lowEnv = createTestEnv();
+  t.after(() => lowEnv.cleanup());
+  sevenDaySample(lowEnv, 70, 10 * HOUR);
+  const low = await lowEnv.runCli(['start', '42', '--size', 's', '--verifiable', 'yes']);
+  assert.match(low.output, /7d Headroom 30% left, resets in 10h\n/);
+  assert.doesNotMatch(low.output, /consider/);
+});
+
+test('cph start says nothing of Headroom for a Claude pick, or when no quota has been sampled', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  sevenDaySample(env, 20, 10 * HOUR);
+  const claude = await env.runCli(['start', '42']); // M + verifiable -> haiku-high
+  assert.doesNotMatch(claude.output, /Headroom/);
+
+  const bare = createTestEnv();
+  t.after(() => bare.cleanup());
+  const noSample = await bare.runCli(['start', '42', '--size', 's', '--verifiable', 'yes']);
+  assert.equal(noSample.code, 0, noSample.output);
+  assert.doesNotMatch(noSample.output, /Headroom/);
+});

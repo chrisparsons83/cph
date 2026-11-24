@@ -13,6 +13,8 @@ import {
   touchActivity,
   type ActivityWindow,
   type HarnessActivity,
+  type RateLimitHit,
+  type RateLimitWindow,
   type TokenBucket,
 } from './transcripts.js';
 
@@ -83,6 +85,8 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
         assistantRecords.push(record);
         reviewResult.apply(record['timestamp'] as string, messageText(record));
       }
+      const hit = rateLimitHit(record);
+      if (hit !== null) activity.rateLimitHits.push(hit);
       if (isHumanTurn(record)) {
         activity.humanTurns += 1;
         if (isCommand(record)) activity.commandTurns += 1;
@@ -112,10 +116,30 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
     );
   }
   activity.routeDrift = drift.drift;
+  activity.rateLimitHits.sort((a, b) => a.at.localeCompare(b.at));
   activity.reviewResult = reviewResult.result;
 
   activity.followUpTurns = Math.max(0, activity.humanTurns - activity.commandTurns - 1);
   return activity;
+}
+
+/**
+ * Claude Code records a stopped request as a synthetic assistant message flagged as an API
+ * error; a usage limit has `error: "rate_limit"` or says so in its text. Other API errors don't count.
+ */
+function rateLimitHit(record: TranscriptRecord): RateLimitHit | null {
+  if (record['type'] !== 'assistant' || record['isApiErrorMessage'] !== true) return null;
+  const text = messageText(record);
+  if (record['error'] !== 'rate_limit' && !/limit reached|hit your .{0,20}limit|usage limit/i.test(text)) {
+    return null;
+  }
+  return { at: record['timestamp'] as string, window: limitWindow(text), source: 'transcript' };
+}
+
+function limitWindow(text: string): RateLimitWindow | null {
+  if (/week|7[- ]?day|opus limit/i.test(text)) return '7d';
+  if (/session|5[- ]?hour|five[- ]hour/i.test(text)) return '5h';
+  return null;
 }
 
 interface Usage {

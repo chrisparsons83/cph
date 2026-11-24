@@ -11,6 +11,7 @@ import {
   type PendingLaunch,
 } from './pending.js';
 import { carriedTierName, project } from './projection.js';
+import { headroomNote, readSamples, type HeadroomNote } from './quota.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
 import { EventStore } from './store.js';
 
@@ -53,6 +54,8 @@ export interface LaunchPreview {
   /** The Tier a launch defaults to without an Override: the carried Tier, or else the Router's pick (the Starting Tier). */
   defaultTier: Tier;
   chosen: ChosenRoute;
+  /** 7d Headroom beside a pick that doesn't spend Claude quota; see `headroomFor`. */
+  headroom: HeadroomNote | null;
 }
 
 interface ChosenRoute {
@@ -64,6 +67,7 @@ interface ChosenRoute {
 
 export interface LaunchResult {
   launch: PendingLaunch;
+  headroom: HeadroomNote | null;
 }
 
 /**
@@ -74,7 +78,7 @@ export interface LaunchResult {
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
   const config = configFromEnv(options.env);
   const store = new EventStore({ env: options.env });
-  const { issue, score, pick, chosen } = previewLaunch(request, options, config);
+  const { issue, score, pick, chosen, headroom } = previewLaunch(request, options, config);
 
   if (options.writeBackLabels === true) {
     writeBackScore(request, issue.labels, options);
@@ -138,7 +142,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     throw error;
   }
 
-  return { launch };
+  return { launch, headroom };
 }
 
 /** Reads the issue and works out the Router's pick and the Route a launch would run. */
@@ -155,7 +159,20 @@ export function previewLaunch(
   const pick = pickTier(config, score);
   const carried = carriedTierName(project(new EventStore({ env: options.env }).readEvents()), request);
   const defaultTier = config.ladder.find((tier) => tier.name === carried) ?? pick;
-  return { issue, score, pick, defaultTier, chosen: chooseRoute(config, request, defaultTier, score) };
+  const chosen = chooseRoute(config, request, defaultTier, score);
+  return { issue, score, pick, defaultTier, chosen, headroom: headroomFor(chosen.route, config, options.env) };
+}
+
+/**
+ * 7d Headroom and the reset, for a launch on a Route that doesn't spend Claude quota (Flash-high
+ * on dsh-tui): the quota is going to waste unless a Claude Tier runs instead. Null for a Claude
+ * Route, or while no 7d quota has been sampled.
+ */
+function headroomFor(route: RouteChoice, config: Config, env: NodeJS.ProcessEnv): HeadroomNote | null {
+  if (route.harness === 'claude-code') {
+    return null;
+  }
+  return headroomNote(readSamples(new EventStore({ env })), config.headroom, new Date());
 }
 
 /** Which of Size and Verifiable the issue has no label for. */

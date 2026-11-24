@@ -70,6 +70,9 @@ export function runStart(args: string[], context: CommandContext): number {
   const where =
     launch.tier ?? `${launch.route.harness}:${launch.route.model}:${launch.route.effort}`;
   context.stdout.write(`${launch.key}: ${launch.kind} on ${where} - ${launch.prompt}\n`);
+  if (result.headroom !== null) {
+    context.stdout.write(`${result.headroom.summary}\n`);
+  }
   return 0;
 }
 

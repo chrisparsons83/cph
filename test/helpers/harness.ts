@@ -64,6 +64,8 @@ export interface TestEnv {
   events(): Array<Record<string, unknown>>;
   /** Appends a raw line to the event log, as an earlier `cph` run would have. */
   appendEvent(event: Record<string, unknown>): void;
+  /** Appends a sample to `quota.jsonl`, as `cph statusline` would have. */
+  appendQuotaSample(sample: QuotaSampleFixture): void;
   readBlob(hash: string): string;
   setWorktree(patch: Record<string, unknown>): void;
   setIssue(patch: Record<string, unknown>): void;
@@ -76,6 +78,14 @@ export interface TestEnv {
   /** Starts \`cph ui\` on a free port and resolves once it is listening. */
   startUi(options?: RunOptions): Promise<UiServer>;
   cleanup(): void;
+}
+
+/** A quota sample as a test writes it: each window is `[usedPct, resetsAt]`. */
+export interface QuotaSampleFixture {
+  at: string;
+  session?: string;
+  fiveHour?: [number, string] | null;
+  sevenDay?: [number, string] | null;
 }
 
 export interface UiServer {
@@ -104,6 +114,8 @@ export interface RunOptions {
   wrapper?: 'claude' | 'dsh';
   wrapperInstalledAsClaude?: boolean;
   wrapperInstalledAsDsh?: boolean;
+  /** Text written to the process's stdin, as `runCli` pipes it (Claude Code's status-line JSON). */
+  input?: string;
   /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to done, then skips. */
   endMenuKeys?: string[];
 }
@@ -280,7 +292,7 @@ export function createTestEnv(): TestEnv {
   }
 
   async function runCli(args: string[], options: RunOptions = {}): Promise<ProcessResult> {
-    return runWithPipes(CLI_PATH, args, options.cwd ?? worktree, environment(options.env));
+    return runWithPipes(CLI_PATH, args, options.cwd ?? worktree, environment(options.env), options.input);
   }
 
   async function planLaunch(options: PlanOptions = {}): Promise<void> {
@@ -352,6 +364,20 @@ export function createTestEnv(): TestEnv {
     },
     appendEvent(event: Record<string, unknown>): void {
       appendFileSync(join(cphHome, 'events.jsonl'), `${JSON.stringify(event)}\n`);
+    },
+    appendQuotaSample(sample: QuotaSampleFixture): void {
+      mkdirSync(cphHome, { recursive: true });
+      const window = (reading: [number, string] | null): Record<string, unknown> | null =>
+        reading === null ? null : { usedPct: reading[0], resetsAt: reading[1] };
+      appendFileSync(
+        join(cphHome, 'quota.jsonl'),
+        `${JSON.stringify({
+          timestamp: sample.at,
+          sessionId: sample.session ?? 'sess-other',
+          fiveHour: window(sample.fiveHour ?? null),
+          sevenDay: window(sample.sevenDay ?? null),
+        })}\n`,
+      );
     },
     readBlob(hash: string): string {
       return zstdDecompressSync(readFileSync(join(cphHome, 'blobs', `${hash}.zst`))).toString('utf8');
@@ -545,6 +571,7 @@ async function runWithPipes(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  input?: string,
 ): Promise<ProcessResult> {
   const child = spawn(process.execPath, [script, ...args], {
     cwd,
@@ -559,7 +586,7 @@ async function runWithPipes(
   child.stderr.on('data', (data: Buffer) => {
     output += data.toString();
   });
-  child.stdin.end();
+  child.stdin.end(input);
 
   return new Promise((resolve, reject) => {
     child.once('error', reject);

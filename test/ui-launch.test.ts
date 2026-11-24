@@ -330,3 +330,40 @@ test('after an abandon with Blame = spec, the pick API starts on the carried Tie
   assert.equal(launch!['tier'], 'sonnet-high');
   assert.equal(launch!['override'], false);
 });
+
+test('the pick API gives 7d Headroom and the reset when the pick is Flash-high, and nothing for a Claude pick', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const resetsAt = new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString();
+  env.appendQuotaSample({ at: new Date(Date.now() - 60_000).toISOString(), sevenDay: [20, resetsAt] });
+
+  const ui = await env.startUi();
+  const flash = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s&verifiable=yes')).body as Record<string, any>;
+  const claude = (await ui.getJson('api/pick?repo=acme/widgets&issue=42')).body as Record<string, any>;
+
+  assert.equal(flash['defaultTier'].name, 'flash-high');
+  assert.equal(flash['headroom'].hint, true);
+  assert.deepEqual({ ...flash['headroom'].sevenDay, hoursToReset: Math.round(flash['headroom'].sevenDay.hoursToReset) }, {
+    usedPct: 20,
+    headroomPct: 80,
+    resetsAt,
+    hoursToReset: 10,
+  });
+  assert.equal(claude['headroom'], null);
+});
+
+test('the pick API leaves the hint off when the thresholds are not met', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  // Plenty left, but the reset is days away.
+  env.appendQuotaSample({
+    at: new Date(Date.now() - 60_000).toISOString(),
+    sevenDay: [20, new Date(Date.now() + 100 * 60 * 60 * 1000).toISOString()],
+  });
+
+  const ui = await env.startUi();
+  const flash = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s&verifiable=yes')).body as Record<string, any>;
+
+  assert.equal(flash['headroom'].hint, false);
+  assert.equal(flash['headroom'].sevenDay.headroomPct, 80);
+});
