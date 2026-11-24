@@ -79,6 +79,10 @@ function seed(env: TestEnv): void {
 
 interface TierRow {
   name: string;
+  model: string | null;
+  deepseekUSD: number;
+  notionalUSD: number;
+  unpricedTokens: number;
   attempts: number;
   viaEscalation: number;
   done: number;
@@ -125,6 +129,10 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
 
   const row = (name: string, counts: Partial<TierRow>): TierRow => ({
     name,
+    model: null,
+    deepseekUSD: 0,
+    notionalUSD: 0,
+    unpricedTokens: 0,
     attempts: 0,
     viaEscalation: 0,
     clean: 0,
@@ -256,7 +264,7 @@ test('cph report collects first, then shows Grade v1 per Tier', async (t) => {
 
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /clean +assisted +failed/);
-  assert.match(text, /sonnet-high +4 +0 +1 +1 +1\b/);
+  assert.match(text, /sonnet-high +- +4 +0 +1 +1 +1\b/);
 });
 
 /** A done Attempt in its own worktree, with the one Review it got (if any), collected from transcripts. */
@@ -443,8 +451,8 @@ test('cph report sums the 7d quota each Tier used, over the Attempts that were m
 
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /7d quota/);
-  assert.match(text, /sonnet-high .* 6\.5%$/m);
-  assert.match(text, /flash-high .* -$/m);
+  assert.match(text, /sonnet-high .* 6\.5% +\$0\.00 +~\$0\.00$/m);
+  assert.match(text, /flash-high .* - +\$0\.00 +~\$0\.00$/m);
 });
 
 function verdict(env: TestEnv, attempt: string, ts: string, patch: Record<string, unknown> = {}): void {
@@ -598,4 +606,125 @@ test('cph report keeps grader spend out of the Tier rows', async (t) => {
   const b = JSON.parse((await bare.runCli(['report', '--json'])).output) as GraderReport;
   assert.deepEqual(a.tiers, b.tiers);
   assert.deepEqual(b.grader, { compared: 0, agreed: 0, agreementRate: null, runs: 0, notionalCostUSD: 0, sevenDayPct: null });
+});
+
+const M = 1_000_000;
+
+/**
+ * A snapshot whose tokens and notional cost are what the Attempt spent, as the collector records
+ * them. Give it to a Settled Attempt (ended, escalated or abandoned, or done with a merged PR),
+ * or the sweep behind `cph report` collects a newer one over it.
+ */
+function spent(env: TestEnv, attempt: string, ts: string, spend: { model: string; hour?: string; output?: number; notional?: number; quota?: [number, number] }): void {
+  append(env, 'attempt.observed', ts, {
+    attempt,
+    tokens: [{ hour: spend.hour ?? '2026-11-20T08:00:00Z', model: spend.model, inputMiss: 0, inputHit: 0, cacheWrite: 0, output: spend.output ?? 0 }],
+    notionalCostUSD: spend.notional ?? 0,
+    pr: { state: 'merged' },
+    quota: spend.quota
+      ? { fiveHour: null, sevenDay: { startPct: spend.quota[0], endPct: spend.quota[1], resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] }
+      : null,
+  });
+}
+
+interface CostReport {
+  priceTable: { version: number; checkedOn: string };
+  tiers: TierRow[];
+  tickets: Array<{
+    ticket: string;
+    attempts: number;
+    cost: { sevenDayPct: number | null; deepseekUSD: number; notionalUSD: number };
+    winning: { attempt: string; name: string; cost: { sevenDayPct: number | null; deepseekUSD: number; notionalUSD: number } } | null;
+  }>;
+}
+
+test('cph report splits a Tier into one row per resolved model ID, each with its own cost parts', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
+
+  start(env, 'att_a', 1, ago(3));
+  end(env, 'att_a', ago(2.9));
+  spent(env, 'att_a', ago(2.9), { model: 'claude-sonnet-5-5-20260301', notional: 1.5, quota: [10, 12] });
+  start(env, 'att_b', 2, ago(2));
+  end(env, 'att_b', ago(1.9));
+  spent(env, 'att_b', ago(1.9), { model: 'claude-sonnet-5-5-20260401', notional: 2.25, quota: [12, 13] });
+  start(env, 'att_c', 3, ago(1.5));
+  end(env, 'att_c', ago(1.4));
+  spent(env, 'att_c', ago(1.4), { model: 'claude-sonnet-5-5-20260401', notional: 0.5 });
+  start(env, 'att_d', 4, ago(1), { route: FLASH, tier: 'flash-high' });
+  end(env, 'att_d', ago(0.9));
+  spent(env, 'att_d', ago(0.9), { model: 'deepseek-flash', output: M });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as CostReport;
+  const sonnet = report.tiers.filter((row) => row.name === 'sonnet-high');
+
+  assert.deepEqual(
+    sonnet.map((row) => [row.model, row.attempts, row.notionalUSD, row.sevenDayPct, row.deepseekUSD]),
+    [
+      ['claude-sonnet-5-5-20260301', 1, 1.5, 2, 0],
+      ['claude-sonnet-5-5-20260401', 2, 2.75, 1, 0],
+    ],
+  );
+  const flash = report.tiers.filter((row) => row.name === 'flash-high');
+  assert.deepEqual(flash.map((row) => [row.model, row.deepseekUSD, row.notionalUSD]), [['deepseek-flash', 1.2, 0]]);
+  // A Tier nobody ran on keeps one empty row so the Ladder still reads in full.
+  assert.deepEqual(report.tiers.filter((row) => row.name === 'opus-high').map((row) => [row.model, row.attempts]), [[null, 0]]);
+});
+
+test('cph report prints DeepSeek $ and ~notional $ as separate Tier columns and never adds them', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
+
+  start(env, 'att_a', 1, ago(2));
+  end(env, 'att_a', ago(1.9));
+  spent(env, 'att_a', ago(1.9), { model: 'claude-sonnet-5-5', notional: 3.25, quota: [10, 14.5] });
+  start(env, 'att_d', 4, ago(1), { route: FLASH, tier: 'flash-high' });
+  end(env, 'att_d', ago(0.9));
+  spent(env, 'att_d', ago(0.9), { model: 'deepseek-flash', output: M });
+
+  const text = (await env.runCli(['report'])).output;
+
+  assert.match(text, /Tier +Model +Attempts .* 7d quota +DeepSeek \$ +~notional \$$/m);
+  assert.match(text, /^flash-high +deepseek-flash .* -  +\$1\.20 +~\$0\.00$/m);
+  assert.match(text, /^sonnet-high +claude-sonnet-5-5 .* 4\.5%  +\$0\.00 +~\$3\.25$/m);
+});
+
+test('cph report gives each Ticket the cost of all its Attempts, with the winning Attempt beside it', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
+
+  start(env, 'att_flash', 7, ago(3), { route: FLASH, tier: 'flash-high' });
+  end(env, 'att_flash', ago(2.9), { reason: 'escalated' });
+  spent(env, 'att_flash', ago(2.9), { model: 'deepseek-flash', output: M });
+  start(env, 'att_sonnet', 7, ago(2.8), { prevAttempt: 'att_flash' });
+  end(env, 'att_sonnet', ago(2.5));
+  spent(env, 'att_sonnet', ago(2.5), { model: 'claude-sonnet-5-5', notional: 2, quota: [20, 23] });
+  start(env, 'att_other', 8, ago(1));
+  end(env, 'att_other', ago(0.9), { reason: 'abandoned' });
+  spent(env, 'att_other', ago(0.9), { model: 'claude-sonnet-5-5', notional: 9 });
+  start(env, 'att_ancient', 9, ago(30));
+  end(env, 'att_ancient', ago(29.9), { reason: 'abandoned' });
+  spent(env, 'att_ancient', ago(29.9), { model: 'claude-sonnet-5-5', notional: 99 });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as CostReport;
+
+  assert.equal(report.priceTable.version, 1);
+  assert.deepEqual(report.tickets.map((ticket) => ticket.ticket), ['acme/widgets#7', 'acme/widgets#8']);
+  const [seven, eight] = report.tickets;
+  assert.deepEqual([seven?.attempts, seven?.cost.deepseekUSD, seven?.cost.notionalUSD, seven?.cost.sevenDayPct], [2, 1.2, 2, 3]);
+  assert.deepEqual(seven?.winning, {
+    attempt: 'att_sonnet',
+    name: 'sonnet-high',
+    cost: { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 2, unpricedTokens: 0 },
+  });
+  assert.equal(eight?.winning, null);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /^Ticket cost/m);
+  assert.match(text, /^acme\/widgets#7 +2 .*\$1\.20 +~\$2\.00 +sonnet-high .*\$0\.00 +~\$2\.00$/m);
+  assert.match(text, /^acme\/widgets#8 +1 .*~\$9\.00 +- /m);
+  assert.doesNotMatch(text, /acme\/widgets#9/);
 });

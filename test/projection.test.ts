@@ -142,7 +142,7 @@ test('an Attempt started by Escalation is linked to its Ticket and flagged as ar
       ['att_2', 'opus-medium', true],
     ],
   );
-  assert.deepEqual(tickets, [{ key: 'acme/widgets#42', attemptIds: ['att_1', 'att_2'] }]);
+  assert.deepEqual(tickets.map((ticket) => [ticket.key, ticket.attemptIds]), [['acme/widgets#42', ['att_1', 'att_2']]]);
 });
 
 function observedEvent(attempt: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
@@ -516,7 +516,141 @@ test('a Planning session about an issue joins no Ticket, so it never reaches Tic
     event('session.observed', '2026-11-20T10:01:00Z', { session: 'ses_1', tokens: [], notionalCostUSD: 4 }),
   ]);
 
-  assert.deepEqual(projection.tickets, [{ key: 'acme/widgets#42', attemptIds: ['att_1'] }]);
+  assert.deepEqual(projection.tickets.map((ticket) => [ticket.key, ticket.attemptIds]), [['acme/widgets#42', ['att_1']]]);
+  assert.equal(projection.tickets[0]?.cost.notionalUSD, 0, 'the 4 dollars of Planning are no Ticket cost');
   assert.deepEqual(projection.attempts.map((attempt) => attempt.id), ['att_1']);
   assert.deepEqual(projection.sessions.map((session) => [session.id, session.settled]), [['ses_1', true]]);
+});
+
+const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
+const M = 1_000_000;
+
+function bucket(hour: string, model: string, counts: Partial<Record<'inputMiss' | 'inputHit' | 'cacheWrite' | 'output', number>>) {
+  return { hour, model, inputMiss: 0, inputHit: 0, cacheWrite: 0, output: 0, ...counts };
+}
+
+/** One DeepSeek Attempt whose snapshot holds the given token buckets. */
+function flashAttempt(tokens: unknown[], patch: Record<string, unknown> = {}) {
+  return project([
+    started('att_1', '2026-11-20T01:00:00Z', { route: FLASH, tier: 'flash-high' }),
+    ended('att_1', '2026-11-20T12:00:00Z'),
+    event('attempt.observed', '2026-11-20T12:01:00Z', { attempt: 'att_1', tokens, notionalCostUSD: 0, ...patch }),
+  ]).attempts[0]!;
+}
+
+test('DeepSeek dollars price each token bucket at the peak rate on a weekday peak hour', () => {
+  // Friday 08:00 UTC is peak: $0.30 per 1M missed input, $0.006 per 1M cache hit, $1.20 per 1M output.
+  const attempt = flashAttempt([
+    bucket('2026-11-20T08:00:00Z', 'deepseek-flash', { inputMiss: M, inputHit: M, output: M }),
+  ]);
+
+  assert.equal(attempt.cost.deepseekUSD, 1.506);
+});
+
+test('DeepSeek dollars use half rates outside peak hours, on weekends and for the hour after peak ends', () => {
+  const attempt = flashAttempt([
+    // 10:00 UTC Friday is the first off-peak hour after the morning peak.
+    bucket('2026-11-20T10:00:00Z', 'deepseek-flash', { inputMiss: M, inputHit: M, output: M }),
+    // Saturday 08:00 UTC is off-peak all day: $0.60 per 1M output.
+    bucket('2026-11-21T08:00:00Z', 'deepseek-flash', { output: 2 * M }),
+  ]);
+
+  // $0.15 + $0.003 + $0.60 for the first bucket, $1.20 for the second.
+  assert.equal(attempt.cost.deepseekUSD, 1.953);
+});
+
+test('a DeepSeek model the price table lacks is counted as unpriced tokens, not guessed at', () => {
+  const attempt = flashAttempt([
+    bucket('2026-11-20T08:00:00Z', 'deepseek-mystery', { inputMiss: 10, output: 5 }),
+    bucket('2026-11-20T08:00:00Z', 'deepseek-flash', { output: M }),
+  ]);
+
+  assert.equal(attempt.cost.deepseekUSD, 1.2);
+  assert.equal(attempt.cost.unpricedTokens, 15);
+});
+
+test('a retired DeepSeek model name is billed at the model that serves it', () => {
+  const attempt = flashAttempt([bucket('2026-11-20T08:00:00Z', 'deepseek-v4-flash', { output: M })]);
+
+  assert.equal(attempt.cost.deepseekUSD, 1.2);
+  assert.equal(attempt.cost.unpricedTokens, 0);
+});
+
+test('DeepSeek Pro is priced at its own rates, with cache writes as missed input', () => {
+  // Peak: $1.32 per 1M missed input (cache writes count as missed), $3.96 per 1M output.
+  const attempt = flashAttempt([bucket('2026-11-20T02:00:00Z', 'deepseek-v4-pro', { inputMiss: M, cacheWrite: M, output: M })]);
+
+  assert.equal(attempt.cost.deepseekUSD, 6.6);
+});
+
+test('Claude tokens never turn into DeepSeek dollars; the notional dollars and quota sit apart', () => {
+  const attempt = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    event('attempt.observed', '2026-11-20T10:01:00Z', {
+      attempt: 'att_1',
+      tokens: [bucket('2026-11-20T09:00:00Z', 'claude-sonnet-5-5', { inputMiss: M, output: M })],
+      notionalCostUSD: 3.25,
+      quota: { sevenDay: { startPct: 10, endPct: 14.5, rolledOver: false } },
+    }),
+  ]).attempts[0]!;
+
+  assert.deepEqual(attempt.cost, { sevenDayPct: 4.5, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 3.25, unpricedTokens: 0 });
+});
+
+test('an Attempt with no snapshot costs nothing and has no resolved model', () => {
+  const attempt = project([started('att_1', '2026-11-20T09:00:00Z')]).attempts[0]!;
+
+  assert.deepEqual(attempt.cost, { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalUSD: 0, unpricedTokens: 0 });
+  assert.equal(attempt.resolvedModel, null);
+});
+
+test('the resolved model is the one with the most tokens, not the alias the Route pinned', () => {
+  const attempt = flashAttempt([
+    bucket('2026-11-20T08:00:00Z', 'deepseek-flash', { output: 500 }),
+    bucket('2026-11-20T09:00:00Z', 'deepseek-flash', { output: 400 }),
+    bucket('2026-11-20T09:00:00Z', 'deepseek-v4-pro', { output: 800 }),
+  ]);
+
+  assert.equal(attempt.resolvedModel, 'deepseek-flash');
+});
+
+test('Ticket cost sums every Attempt, with the winning Attempt\'s cost alongside', () => {
+  const opus = { ...SONNET, model: 'claude-opus-5-5', effort: 'medium' };
+  const [ticket] = project([
+    started('att_1', '2026-11-20T09:00:00Z', { route: FLASH, tier: 'flash-high' }),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    event('attempt.observed', '2026-11-20T10:01:00Z', {
+      attempt: 'att_1',
+      tokens: [bucket('2026-11-20T08:00:00Z', 'deepseek-flash', { output: M })],
+      notionalCostUSD: 0,
+    }),
+    started('att_2', '2026-11-20T10:05:00Z', { route: opus, tier: 'opus-medium', prevAttempt: 'att_1' }),
+    ended('att_2', '2026-11-20T11:00:00Z'),
+    event('attempt.observed', '2026-11-20T11:01:00Z', {
+      attempt: 'att_2',
+      tokens: [],
+      notionalCostUSD: 2.5,
+      quota: { sevenDay: { startPct: 20, endPct: 23, rolledOver: false } },
+    }),
+  ]).tickets;
+
+  assert.deepEqual(ticket?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 1.2, notionalUSD: 2.5, unpricedTokens: 0 });
+  assert.equal(ticket?.winning?.attempt, 'att_2');
+  assert.deepEqual(ticket?.winning?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 2.5, unpricedTokens: 0 });
+});
+
+test('a Ticket with no done Attempt has no winning Attempt, but still has a cost', () => {
+  const [ticket] = project([
+    started('att_1', '2026-11-20T09:00:00Z', { route: FLASH, tier: 'flash-high' }),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'abandoned' }),
+    event('attempt.observed', '2026-11-20T10:01:00Z', {
+      attempt: 'att_1',
+      tokens: [bucket('2026-11-20T08:00:00Z', 'deepseek-flash', { output: M })],
+      notionalCostUSD: 0,
+    }),
+  ]).tickets;
+
+  assert.equal(ticket?.winning, null);
+  assert.equal(ticket?.cost.deepseekUSD, 1.2);
 });

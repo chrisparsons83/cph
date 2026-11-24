@@ -185,6 +185,19 @@ points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed 
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
 overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.
 
+The Tier table splits a Tier into one row per resolved model ID (the model its transcripts
+recorded, by most tokens, not the alias the Route pinned) and shows the other two cost parts
+beside quota, never blended: **DeepSeek $** and **~notional $**. DeepSeek dollars are priced at
+report time from `src/pricing.ts`, a versioned table (`priceTable` in the JSON) of per-model
+peak and off-peak rates, so a corrected table re-prices old Attempts. Each hourly token bucket is
+priced at the rate for its UTC hour: peak is Monday to Friday 01:00-04:00 and 06:00-10:00, and
+Chinese public holidays are priced as peak, which can overstate. Cache writes count as missed
+input; a DeepSeek model the table lacks is listed as unpriced tokens rather than guessed at.
+Notional dollars (Claude Code's own estimate) are never added to dollars. A Ticket cost table
+follows: each Ticket with an Attempt in the window, summed over all its Attempts, with the
+winning (newest done) Attempt's cost beside it. Reviews, Planning sessions and grader runs are
+not in a Ticket's cost.
+
 `cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
 abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
 `claude -p --json-schema` once per Attempt on the grader Route (Sonnet, an Off-Ladder Route in the
@@ -208,8 +221,7 @@ rate (over Attempts with both a Grade v1 and a current verdict) and the window's
 never count toward a Tier row or a Ticket's cost. A Planning line follows it: the Planning
 sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
 
-Still to come: the page's end and mark buttons and its Report view, and costs in the
-report. Planning a Route that needs `dsh-tui`
+Still to come: the page's end and mark buttons and its Report view. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
 
