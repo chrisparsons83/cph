@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { runCollect } from './collector.js';
 import { configFromEnv } from './config.js';
-import { runAbandon, runDone, runMark, type CommandContext } from './end-commands.js';
+import { runAbandon, runDone, runEscalate, runMark, type CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
@@ -21,6 +21,9 @@ Usage:
   cph done              end this worktree's Attempt as done
   cph abandon [--blame route|spec|environment]
                         end this worktree's Attempt as abandoned
+  cph escalate [--to tier] [--note text]
+                        end this worktree's Attempt as escalated and start the next
+                        Tier up (or --to a higher one) with the same kind
   cph mark <id> [--reason done|escalated|abandoned] [--route-again yes|no]
            [--blame route|spec|environment] [--note text]
                         record a correction to an Attempt's end
@@ -78,6 +81,9 @@ runMain(() => {
 
     case 'abandon':
       return runAbandon(rest, context);
+
+    case 'escalate':
+      return runEscalate(rest, context);
 
     case 'mark':
       return runMark(rest, context);

@@ -1,3 +1,4 @@
+import { normalizeNote } from './attempt.js';
 import { CphError } from './errors.js';
 import { runCommand, tryRunCommand } from './exec.js';
 import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
@@ -9,6 +10,7 @@ import {
   type BuildKind,
   type PendingLaunch,
 } from './pending.js';
+import { carriedTierName, project } from './projection.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
 import { EventStore } from './store.js';
 
@@ -26,6 +28,8 @@ export interface LaunchRequest {
   note?: string | null;
   prevAttempt?: string | null;
   escalation?: { fromTier: string; toTier: string } | null;
+  /** The note an escalating human left; it is logged and added to this Attempt's prompt. */
+  escalationNote?: string | null;
 }
 
 export interface LaunchOptions {
@@ -44,7 +48,10 @@ export interface LaunchOptions {
 export interface LaunchPreview {
   issue: IssueSpec;
   score: TicketScore;
+  /** The Router's own pick from the rule table. */
   pick: Tier;
+  /** The Tier a launch defaults to without an Override: the carried Tier, or else the Router's pick (the Starting Tier). */
+  defaultTier: Tier;
   chosen: ChosenRoute;
 }
 
@@ -74,7 +81,8 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   }
 
   const key = pendingLaunchKey(request.repo, request.issue);
-  const prompt = promptFor(request.kind, request.issue);
+  const escalationNote = normalizeNote(request.escalationNote);
+  const prompt = promptFor(request.kind, request.issue, escalationNote);
   const launch = writePendingLaunch<PendingLaunch>(store, {
     key,
     kind: request.kind,
@@ -99,6 +107,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     note: request.note ?? null,
     prevAttempt: request.prevAttempt ?? null,
     escalation: request.escalation ?? null,
+    escalationNote,
     prompt,
   });
 
@@ -144,7 +153,9 @@ export function previewLaunch(
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
   const pick = pickTier(config, score);
-  return { issue, score, pick, chosen: chooseRoute(config, request, pick, score) };
+  const carried = carriedTierName(project(new EventStore({ env: options.env }).readEvents()), request);
+  const defaultTier = config.ladder.find((tier) => tier.name === carried) ?? pick;
+  return { issue, score, pick, defaultTier, chosen: chooseRoute(config, request, defaultTier, score) };
 }
 
 /** Which of Size and Verifiable the issue has no label for. */
@@ -179,9 +190,16 @@ function writeBackScore(request: LaunchRequest, labels: readonly string[], optio
   );
 }
 
-/** The skill command the session starts on, which is also the prompt Orca passes to the wrapper. */
-export function promptFor(kind: BuildKind, issue: number): string {
-  return kind === 'implement' ? `/implement ${issue}` : `/diagnosing-bugs ${issue}`;
+/**
+ * The skill command the session starts on, which is also the prompt Orca passes to the wrapper.
+ * An escalation note follows the command, so the next Attempt's prompt carries it.
+ */
+export function promptFor(kind: BuildKind, issue: number, escalationNote: string | null = null): string {
+  const command = kind === 'implement' ? `/implement ${issue}` : `/diagnosing-bugs ${issue}`;
+  if (escalationNote === null) {
+    return command;
+  }
+  return `${command}\n\nEscalated from the previous Attempt. Note from the human: ${escalationNote}`;
 }
 
 /** The name Orca gives the new worktree, which it requires on every create. */
@@ -197,7 +215,7 @@ export function orcaAgentFor(route: RouteChoice): 'claude' | 'dsh' {
 function chooseRoute(
   config: Config,
   request: LaunchRequest,
-  pick: Tier,
+  defaultTier: Tier,
   score: TicketScore,
 ): ChosenRoute {
   const unscored = isUnscored(score);
@@ -210,7 +228,12 @@ function chooseRoute(
     const tier = tierByName(config, request.tier);
     return { route: routeChoice(tier), tier: tier.name, tags: tags(['override']), override: true };
   }
-  return { route: routeChoice(pick), tier: pick.name, tags: tags([]), override: false };
+  if (request.escalation != null) {
+    // An Escalation is the human's own move up the Ladder, not an Override of the Router's pick.
+    const tier = tierByName(config, request.escalation.toTier);
+    return { route: routeChoice(tier), tier: tier.name, tags: tags([]), override: false };
+  }
+  return { route: routeChoice(defaultTier), tier: defaultTier.name, tags: tags([]), override: false };
 }
 
 function mergeScore(labels: readonly string[], request: LaunchRequest): TicketScore {

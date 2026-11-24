@@ -44,6 +44,12 @@ export function recordEnd(store: EventStore, attempt: string, via: EndVia, answe
   store.append(event);
 }
 
+/** A blank note is no note at all. */
+export function normalizeNote(note: string | null | undefined): string | null {
+  const trimmed = note?.trim() ?? '';
+  return trimmed === '' ? null : trimmed;
+}
+
 export function findStarted(events: readonly StoredEvent[], attempt: string): StoredEvent | null {
   return events.find((event) => event.type === 'attempt.started' && event['attempt'] === attempt) ?? null;
 }

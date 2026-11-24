@@ -1,4 +1,4 @@
-import { NO_ANSWERS, type Blame, type EndAnswers, type EndReason } from './attempt.js';
+import { NO_ANSWERS, normalizeNote, type Blame, type EndAnswers, type EndReason } from './attempt.js';
 
 const CTRL_C = '\u0003';
 const CTRL_D = '\u0004';
@@ -6,17 +6,33 @@ const CTRL_D = '\u0004';
 /** The terminal closed (or stdin ended) before the menu was answered. */
 export const HANGUP = Symbol('hangup');
 
+/** The menu's answers, plus the note an escalating human typed (null when none). */
+export interface MenuAnswers extends EndAnswers {
+  escalationNote: string | null;
+}
+
+export interface EndMenuOptions {
+  /** Why escalating is refused here, shown if `e` is pressed; null when escalation can go ahead. */
+  escalationRefusal: string | null;
+}
+
 /**
- * The one-key end menu: done / abandon, then the optional "route again?" and Blame
- * questions, where any other key skips. Ctrl-C or Ctrl-D leaves with whatever is answered.
+ * The one-key end menu: done / escalate / abandon. Done and abandon go on to the optional "route
+ * again?" and Blame questions, where any other key skips; escalate asks only for an optional
+ * note, ended by Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
  */
-export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
+export async function askEndMenu(
+  options: EndMenuOptions = { escalationRefusal: null },
+): Promise<MenuAnswers | typeof HANGUP> {
   const output = process.stdout;
   const keys = new KeyReader(process.stdin);
   const answers: EndAnswers = { ...NO_ANSWERS };
 
   try {
-    output.write('\r\nEnd of Attempt: [d]one  [a]bandon ');
+    const askReason = (): void => {
+      output.write('\r\nEnd of Attempt: [d]one  [e]scalate  [a]bandon ');
+    };
+    askReason();
     for (;;) {
       const key = await keys.next();
       if (key === HANGUP) {
@@ -24,14 +40,25 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
       }
       if (key === CTRL_C || key === CTRL_D) {
         output.write('\r\n');
-        return answers;
+        return { ...answers, escalationNote: null };
       }
       const reason = REASON_KEYS[key.toLowerCase()];
-      if (reason !== undefined) {
-        answers.reason = reason;
-        output.write(`${reason}\r\n`);
-        break;
+      if (reason === 'escalated' && options.escalationRefusal !== null) {
+        output.write(`\r\n${options.escalationRefusal}\r\n`);
+        askReason();
+        continue;
       }
+      if (reason === undefined) {
+        continue;
+      }
+      answers.reason = reason;
+      output.write(`${reason}\r\n`);
+      if (reason === 'escalated') {
+        // The next Attempt already answers "route again?", so the follow-up questions are skipped.
+        const note = await askNote(keys, output);
+        return note === HANGUP ? HANGUP : { ...answers, escalationNote: note };
+      }
+      break;
     }
 
     output.write('Route again? [y]es  [n]o  (other key skips) ');
@@ -42,7 +69,7 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
     answers.routeAgain = again.toLowerCase() === 'y' ? true : again.toLowerCase() === 'n' ? false : null;
     output.write(`${answers.routeAgain === null ? 'skipped' : answers.routeAgain ? 'yes' : 'no'}\r\n`);
     if (again === CTRL_C || again === CTRL_D) {
-      return answers;
+      return { ...answers, escalationNote: null };
     }
 
     output.write('Blame? [r]oute  [s]pec  [e]nvironment  (other key skips) ');
@@ -52,13 +79,43 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
     }
     answers.blame = BLAME_KEYS[blame.toLowerCase()] ?? null;
     output.write(`${answers.blame ?? 'skipped'}\r\n`);
-    return answers;
+    return { ...answers, escalationNote: null };
   } finally {
     keys.close();
   }
 }
 
-const REASON_KEYS: Record<string, EndReason> = { d: 'done', a: 'abandoned' };
+/**
+ * Reads the optional note for the next Attempt, echoing it, until Enter. Backspace edits it, and
+ * Ctrl-C or Ctrl-D ends it early with what was typed. Null when nothing was typed.
+ */
+async function askNote(keys: KeyReader, output: NodeJS.WritableStream): Promise<string | null | typeof HANGUP> {
+  output.write('Note for the next Attempt (Enter skips): ');
+  let note = '';
+  for (;;) {
+    const key = await keys.next();
+    if (key === HANGUP) {
+      return HANGUP;
+    }
+    if (key === '\r' || key === '\n' || key === CTRL_C || key === CTRL_D) {
+      output.write('\r\n');
+      return normalizeNote(note);
+    }
+    if (key === '\u007f' || key === '\b') {
+      if (note !== '') {
+        note = Array.from(note).slice(0, -1).join('');
+        output.write('\b \b');
+      }
+      continue;
+    }
+    if (key >= ' ') {
+      note += key;
+      output.write(key);
+    }
+  }
+}
+
+const REASON_KEYS: Record<string, EndReason> = { d: 'done', e: 'escalated', a: 'abandoned' };
 const BLAME_KEYS: Record<string, Blame> = { r: 'route', s: 'spec', e: 'environment' };
 
 /** Reads single keypresses in raw mode; keys typed ahead are queued, one per question. */

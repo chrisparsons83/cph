@@ -261,6 +261,24 @@ export function project(events: readonly StoredEvent[]): Projection {
   };
 }
 
+/**
+ * The Tier a Ticket's next launch of this kind starts on when the latest such Attempt was
+ * abandoned with Blame = spec: the spec gets fixed, so the same Tier is tried again. Null when
+ * there is nothing to carry.
+ */
+export function carriedTierName(
+  projection: Projection,
+  launch: { kind: BuildKind; repo: string; issue: number },
+): string | null {
+  const last = projection.attempts
+    .filter((attempt) => attempt.repo === launch.repo && attempt.issue === launch.issue && attempt.kind === launch.kind)
+    .at(-1);
+  if (last === undefined || last.endReason !== 'abandoned' || last.blame !== 'spec') {
+    return null;
+  }
+  return last.tier;
+}
+
 /** Why a Review can't start on this Attempt, or null when it can. */
 export function reviewBlocker(attempt: ProjectedAttempt): string | null {
   if (attempt.open) {

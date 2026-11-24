@@ -12,6 +12,7 @@ import {
   type EndReason,
   type EndVia,
 } from './attempt.js';
+import { escalate } from './escalate.js';
 import { CphError } from './errors.js';
 import { tryRunCommand } from './exec.js';
 import { EventStore } from './store.js';
@@ -35,8 +36,41 @@ export function runAbandon(args: string[], context: CommandContext): number {
   return endFromShell(context, 'abandoned', 'cph abandon', blame);
 }
 
+/**
+ * `cph escalate [--to <tier>] [--note <text>]`: starts the next Attempt one Tier up (or on the
+ * named higher Tier) with the same kind, then ends the current worktree's Attempt as escalated.
+ * A refusal or a failed launch leaves the Attempt open, so the command can simply be run again.
+ */
+export function runEscalate(args: string[], context: CommandContext): number {
+  const { values } = parseArgs({
+    args,
+    strict: true,
+    options: { to: { type: 'string' }, note: { type: 'string' } },
+  });
+
+  const store = new EventStore({ env: context.env });
+  const attempt = currentAttempt(store, context);
+  const { request, result } = escalate(store, context, attempt, {
+    to: values.to ?? null,
+    note: values.note ?? null,
+  });
+
+  recordEnd(store, attempt, 'cph escalate', { reason: 'escalated', routeAgain: null, blame: null });
+  context.stdout.write(`${attempt}: escalated to ${request.escalation.toTier} - ${result.launch.key}\n`);
+  return 0;
+}
+
 function endFromShell(context: CommandContext, reason: EndReason, via: EndVia, blame: Blame | null): number {
   const store = new EventStore({ env: context.env });
+  const attempt = currentAttempt(store, context);
+
+  recordEnd(store, attempt, via, { reason, routeAgain: null, blame });
+  context.stdout.write(`${attempt}: ${reason}\n`);
+  return 0;
+}
+
+/** The Attempt the shell is in, which must not have ended yet. */
+function currentAttempt(store: EventStore, context: CommandContext): string {
   const events = store.readEvents();
   const worktree = worktreeRoot(context);
   const attempt = latestAttemptIn(events, worktree);
@@ -51,10 +85,7 @@ function endFromShell(context: CommandContext, reason: EndReason, via: EndVia, b
       `Attempt ${attempt} already ended (${how}); correct it with \`cph mark ${attempt}\``,
     );
   }
-
-  recordEnd(store, attempt, via, { reason, routeAgain: null, blame });
-  context.stdout.write(`${attempt}: ${reason}\n`);
-  return 0;
+  return attempt;
 }
 
 /**

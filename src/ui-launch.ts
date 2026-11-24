@@ -23,12 +23,13 @@ interface Context {
   cwd: string;
 }
 
-/** What the page shows before a Build launch: the Router's pick and the choices for an Override. */
+/** What the page shows before a Build launch: the Tier it starts on and the choices for an Override. */
 export interface LaunchPick {
   score: { size: Size | null; verifiable: boolean | null; source: ScoreSource; unscored: boolean };
   /** Which inputs the issue has no label for, so the page asks for them. */
   missing: { size: boolean; verifiable: boolean };
-  pick: { name: string; route: RouteChoice };
+  /** The Tier a launch with no Override runs: the carried Tier after a spec abandon, else the Router's pick. */
+  defaultTier: { name: string; route: RouteChoice };
   ladder: Array<{ name: string; route: RouteChoice }>;
   efforts: Record<Harness, readonly Effort[]>;
 }
@@ -96,11 +97,11 @@ export function readPick(url: URL, context: Context): LaunchPick {
 
   const config = configFromEnv(context.env);
   const preview = previewLaunch({ kind: 'implement', repo, issue, size, verifiable }, context, config);
-  const { score, pick } = preview;
+  const { score, defaultTier } = preview;
   return {
     score: { ...score, unscored: isUnscored(score) },
     missing: missingScore(preview.issue.labels),
-    pick: { name: pick.name, route: routeChoice(pick) },
+    defaultTier: { name: defaultTier.name, route: routeChoice(defaultTier) },
     ladder: config.ladder.map((tier) => ({ name: tier.name, route: routeChoice(tier) })),
     efforts: HARNESS_EFFORTS,
   };
