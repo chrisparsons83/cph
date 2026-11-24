@@ -68,6 +68,7 @@ test('cph start routes from labels and asks Orca for a Claude worktree with the 
   assert.deepEqual(create.argv, [
     'worktree',
     'create',
+    '--no-parent',
     '--name',
     'implement-42',
     '--issue',
