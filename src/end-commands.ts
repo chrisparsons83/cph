@@ -21,6 +21,7 @@ export interface CommandContext {
   env: NodeJS.ProcessEnv;
   cwd: string;
   stdout: NodeJS.WritableStream;
+  stderr: NodeJS.WritableStream;
 }
 
 /** `cph done`: ends the current worktree's Attempt as done. */

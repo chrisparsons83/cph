@@ -75,6 +75,10 @@ export interface TestEnv {
   setIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
+  /** What the stub \`claude -p\` answers: the first response whose \`match\` is in the prompt (or has none). */
+  setClaudePrint(responses: ClaudePrintResponse[]): void;
+  /** Every \`claude -p\` call, with the prompt it was given on stdin. */
+  claudePrintCalls(): Array<{ argv: string[]; cwd: string; stdin: string }>;
   /** Starts \`cph ui\` on a free port and resolves once it is listening. */
   startUi(options?: RunOptions): Promise<UiServer>;
   cleanup(): void;
@@ -86,6 +90,14 @@ export interface QuotaSampleFixture {
   session?: string;
   fiveHour?: [number, string] | null;
   sevenDay?: [number, string] | null;
+}
+
+/** One canned \`claude -p\` answer: its JSON stdout, or a failure exit. */
+export interface ClaudePrintResponse {
+  match?: string;
+  output?: Record<string, unknown>;
+  exit?: number;
+  stderr?: string;
 }
 
 export interface UiServer {
@@ -209,6 +221,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos: [] } }));
   writeFileSync(join(fixtures, 'issues.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify([]));
 
   execGit(['init', '-b', 'main'], worktree);
   execGit(['config', 'user.email', 'cph@example.test'], worktree);
@@ -404,6 +417,19 @@ export function createTestEnv(): TestEnv {
     },
     setPrs(prs: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
+    },
+    setClaudePrint(responses: ClaudePrintResponse[]): void {
+      writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify(responses));
+    },
+    claudePrintCalls() {
+      const path = join(logs, 'claude-print.jsonl');
+      if (!existsSync(path)) {
+        return [];
+      }
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line) as { argv: string[]; cwd: string; stdin: string });
     },
     startUi(options: RunOptions = {}): Promise<UiServer> {
       const server = startUiServer(['ui', '--port', '0', ...(options.args ?? [])], options.cwd ?? worktree, environment({ BROWSER: 'browser', ...options.env }));
@@ -630,6 +656,20 @@ const fail = (message) => {
 if (name === 'claude') {
   if (args.includes('--version')) {
     process.stdout.write(read('version.txt'));
+    process.exit(0);
+  }
+  if (args.includes('-p')) {
+    // Print mode, as the grader runs it: answer from the canned responses by what the prompt says.
+    const stdin = fs.readFileSync(0, 'utf8');
+    fs.appendFileSync(
+      path.join(logDir, 'claude-print.jsonl'),
+      JSON.stringify({ argv: args, cwd: process.cwd(), stdin }) + '\\n',
+    );
+    const responses = JSON.parse(read('claude-print.json'));
+    const response = responses.find((entry) => entry.match === undefined || stdin.includes(entry.match));
+    if (!response) fail('claude stub: no canned -p response');
+    if (response.exit) fail(response.stderr || 'claude stub: -p failed');
+    process.stdout.write(JSON.stringify(response.output));
     process.exit(0);
   }
   if (process.env.STUB_CLAUDE_UNTIL_FILE) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { project } from '../src/projection.js';
+import { needsGrading, project } from '../src/projection.js';
 import type { StoredEvent } from '../src/store.js';
 
 let seq = 0;
@@ -404,4 +404,99 @@ test('a Review is graded by the Attempt rule from its own snapshot, apart from t
   // The Review's evidence never touches the Attempt's Grade.
   assert.equal(attempts.find((attempt) => attempt.id === 'att_3')?.grade, 'clean');
   assert.equal(attempts.find((attempt) => attempt.id === 'att_1')?.review?.grade, 'clean');
+});
+
+function verdict(attempt: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
+  return event('grader.verdict', ts, {
+    attempt,
+    run: 'run_1',
+    grade: 'clean',
+    blame: 'none',
+    reason: 'did the work',
+    confidence: 'high',
+    promptVersion: 1,
+    transcriptSha256: 'abc',
+    ...patch,
+  });
+}
+
+test('effective Blame is mine when I gave one, else the grader\'s marked inferred', () => {
+  const { attempts } = project([
+    started('att_mine', '2026-11-20T09:00:00Z'),
+    ended('att_mine', '2026-11-20T10:00:00Z', { reason: 'abandoned', blame: 'spec' }),
+    verdict('att_mine', '2026-11-21T09:00:00Z', { grade: 'failed', blame: 'route' }),
+    started('att_inferred', '2026-11-20T09:00:00Z'),
+    ended('att_inferred', '2026-11-20T10:00:00Z', { reason: 'abandoned' }),
+    verdict('att_inferred', '2026-11-21T09:00:00Z', { grade: 'failed', blame: 'environment' }),
+    started('att_none', '2026-11-20T09:00:00Z'),
+    ended('att_none', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    verdict('att_none', '2026-11-21T09:00:00Z', { grade: 'failed', blame: 'none' }),
+    started('att_ungraded', '2026-11-20T09:00:00Z'),
+    ended('att_ungraded', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+  ]);
+  const byId = Object.fromEntries(attempts.map((attempt) => [attempt.id, attempt]));
+
+  assert.deepEqual(byId['att_mine']?.effectiveBlame, { blame: 'spec', inferred: false });
+  assert.equal(byId['att_mine']?.blame, 'spec', 'my Blame is never overwritten');
+  assert.deepEqual(byId['att_inferred']?.effectiveBlame, { blame: 'environment', inferred: true });
+  assert.equal(byId['att_inferred']?.blame, null);
+  assert.deepEqual(byId['att_none']?.effectiveBlame, { blame: null, inferred: false });
+  assert.deepEqual(byId['att_ungraded']?.effectiveBlame, { blame: null, inferred: false });
+});
+
+test('the newest Grader verdict at the current prompt version sits beside Grade v1 and never replaces it', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    verdict('att_1', '2026-11-22T09:00:00Z', { grade: 'assisted', promptVersion: 1 }),
+    verdict('att_1', '2026-11-21T09:00:00Z', { grade: 'clean', promptVersion: 1 }),
+    verdict('att_1', '2026-11-23T09:00:00Z', { grade: 'failed', promptVersion: 0 }),
+  ]);
+  const attempt = attempts[0];
+  assert.equal(attempt?.grade, 'failed');
+  assert.equal(attempt?.verdict?.grade, 'assisted');
+  assert.equal(attempt?.verdicts.length, 3);
+});
+
+test('a verdict from an older prompt is stale: no inferred Blame, and the Attempt needs grading', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    verdict('att_1', '2026-11-21T09:00:00Z', { grade: 'failed', blame: 'environment', promptVersion: 0 }),
+  ]);
+  const attempt = attempts[0]!;
+  assert.equal(attempt.verdict, null);
+  assert.deepEqual(attempt.effectiveBlame, { blame: null, inferred: false });
+  assert.equal(needsGrading(attempt), true);
+});
+
+test('an Attempt is gradable once escalated or abandoned, or done with its PR merged', () => {
+  const observed = (attempt: string, ts: string, state: string | null): StoredEvent =>
+    event('attempt.observed', ts, {
+      attempt,
+      transcripts: [{ path: '/t.jsonl', sha256: 'aaa', copiedTo: 'blobs/aaa.zst', subagent: false }],
+      commits: { harness: [], hand: [], uncertain: false },
+      followUpTurns: 0,
+      pr: state === null ? null : { url: 'u', number: 1, state, mergedAt: null, mergeSha: null },
+    });
+  const { attempts } = project([
+    started('att_escalated', '2026-11-20T09:00:00Z'),
+    ended('att_escalated', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    started('att_merged', '2026-11-20T09:00:00Z'),
+    ended('att_merged', '2026-11-20T10:00:00Z'),
+    observed('att_merged', '2026-11-20T11:00:00Z', 'merged'),
+    started('att_closed', '2026-11-20T09:00:00Z'),
+    ended('att_closed', '2026-11-20T10:00:00Z'),
+    observed('att_closed', '2026-11-20T11:00:00Z', 'closed'),
+    started('att_open_pr', '2026-11-20T09:00:00Z'),
+    ended('att_open_pr', '2026-11-20T10:00:00Z'),
+    observed('att_open_pr', '2026-11-20T11:00:00Z', 'open'),
+    started('att_unmarked', '2026-11-20T09:00:00Z'),
+    ended('att_unmarked', '2026-11-20T10:00:00Z', { reason: null, via: 'sighup' }),
+    started('att_in_flight', '2026-11-20T09:00:00Z'),
+  ]);
+  assert.deepEqual(
+    attempts.filter((attempt) => attempt.gradable).map((attempt) => attempt.id),
+    ['att_escalated', 'att_merged'],
+  );
 });

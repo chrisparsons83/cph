@@ -74,6 +74,7 @@ export interface Config {
   reviewRules: Record<RuleKey, string>;
   /** The fixed Route for Planning sessions; it is not on the Ladder. */
   planning: RouteChoice;
+  /** The Off-Ladder Route `cph grade` runs on, through `claude -p`. */
   grader: RouteChoice;
   headroom: HeadroomConfig;
 }
@@ -119,7 +120,7 @@ export function validateConfig(value: unknown, source = 'config'): Config {
   const rules = validateRules(root['rules'], ladder, `${source}: rules`);
   const reviewRules = validateRuleTable(root['reviewRules'], ladder, `${source}: reviewRules`);
   const planning = validateRouteChoice(root['planning'], `${source}: planning`);
-  const grader = validateRouteChoice(root['grader'], `${source}: grader`);
+  const grader = validateGrader(root['grader'], ladder, `${source}: grader`);
   const headroom = validateHeadroom(root['headroom'], `${source}: headroom`);
 
   return { version, ladder, rules, reviewRules, planning, grader, headroom };
@@ -243,6 +244,22 @@ export function validateRouteChoice(value: unknown, where: string): RouteChoice 
   }
 
   return { harness: harness as Harness, model, effort: effort as Effort };
+}
+
+/** The grader runs through `claude -p` on a Route no Tier has, so its spend never mixes with a Tier's. */
+function validateGrader(value: unknown, ladder: Tier[], where: string): RouteChoice {
+  const grader = validateRouteChoice(value, where);
+  if (grader.harness !== 'claude-code') {
+    throw new CphError(`${where}.harness must be claude-code; the grader runs through \`claude -p\``);
+  }
+  const tier = ladder.find(
+    (candidate) =>
+      candidate.harness === grader.harness && candidate.model === grader.model && candidate.effort === grader.effort,
+  );
+  if (tier !== undefined) {
+    throw new CphError(`${where} must be an Off-Ladder Route; it matches the Tier ${tier.name}`);
+  }
+  return grader;
 }
 
 function validateHeadroom(value: unknown, where: string): HeadroomConfig {

@@ -3,6 +3,7 @@ import { runCollect } from './collector.js';
 import { configFromEnv } from './config.js';
 import { runAbandon, runDone, runEscalate, runMark, type CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
+import { runGrade } from './grader.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
 import { runStart } from './start.js';
@@ -30,6 +31,9 @@ Usage:
                         record a correction to an Attempt's end
   cph collect [--all]   read the transcripts of every Attempt that isn't Settled
                         (--all re-collects them too)
+  cph grade             collect, then give every Attempt that was escalated, abandoned or
+                        merged a Grader verdict (Sonnet via \`claude -p\`), if it has none at
+                        the current prompt version
   cph report [--json] [--days N]
                         print what needs you, a Tier table and Review tables (last 7 days)
   cph statusline        Claude Code's status-line command: reads its JSON on stdin, records
@@ -45,7 +49,7 @@ The Orca command overrides point at \`cph-claude\` and \`cph-dsh\`, which launch
 
 runMain(() => {
   const [command, ...rest] = process.argv.slice(2);
-  const context: CommandContext = { env: process.env, cwd: process.cwd(), stdout: process.stdout };
+  const context: CommandContext = { env: process.env, cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr };
 
   switch (command) {
     case undefined:
@@ -93,6 +97,9 @@ runMain(() => {
 
     case 'collect':
       return runCollect(rest, context);
+
+    case 'grade':
+      return runGrade(rest, context);
 
     case 'report':
       return runReport(rest, context);
