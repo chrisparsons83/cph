@@ -58,6 +58,8 @@ export interface Project {
   name: string;
   /** `owner/repo` on GitHub. */
   repo: string;
+  /** The repo's main worktree, as Orca spells it; null when Orca gave none. */
+  path: string | null;
 }
 
 /** `orca-ide repo list`, keeping only repos with a GitHub remote. */
@@ -77,7 +79,7 @@ export function listProjects(env: NodeJS.ProcessEnv = process.env, cwd = process
     if (id === null || slug === null) {
       continue;
     }
-    projects.push({ id, name: stringOrNull(repo['displayName']) ?? slug, repo: slug });
+    projects.push({ id, name: stringOrNull(repo['displayName']) ?? slug, repo: slug, path: stringOrNull(repo['path']) });
   }
   return projects;
 }
@@ -150,6 +152,18 @@ export function labelNames(value: unknown): string[] {
 /** The Orca CLI, which Orca names in `ORCA_CLI_COMMAND` inside its terminals. */
 export function orcaCommand(env: NodeJS.ProcessEnv): string {
   return env['ORCA_CLI_COMMAND']?.trim() || 'orca-ide';
+}
+
+/**
+ * A path Orca gave, as this machine sees it. Orca on Windows names WSL folders by their UNC
+ * path (`\\wsl.localhost\<distro>\home\...`), which is `/home/...` from inside WSL.
+ */
+export function localPath(path: string): string {
+  const unc = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)?$/i.exec(path);
+  if (unc === null) {
+    return path;
+  }
+  return (unc[1] ?? '\\').replaceAll('\\', '/');
 }
 
 /** A GitHub `owner/repo`. */

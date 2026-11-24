@@ -134,7 +134,15 @@ const STUB_API: Record<string, unknown> = {
         blockers: { allClosed: true, open: [] },
       },
     ],
-    maps: [{ number: 5, title: 'Widget roadmap', url: 'https://github.com/acme/widgets/issues/5', labels: ['wayfinder:map'] }],
+    maps: [
+      {
+        number: 5,
+        title: 'Widget roadmap',
+        url: 'https://github.com/acme/widgets/issues/5',
+        labels: ['wayfinder:map'],
+        tickets: [{ number: 9, title: 'Which knob shape?', url: 'https://github.com/acme/widgets/issues/9', labels: ['wayfinder:grilling'] }],
+      },
+    ],
   },
 };
 
@@ -145,6 +153,11 @@ before(() => {
     if (init?.method === 'POST') {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       posted.push({ path, body: sent });
+      if (path === '/api/planning') {
+        const kind = sent['button'] === 'triage' ? 'triage' : 'grill';
+        const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt: kind === 'triage' ? '/triage' : '/grill-with-docs' };
+        return new Response(JSON.stringify(planning), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       if (path === '/api/review') {
         const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };
         return new Response(JSON.stringify(review), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -353,6 +366,31 @@ test('the Review view shows the Router\'s Review pick and launches with an Overr
   assert.deepEqual(posted, [
     { path: '/api/review', body: { attempt: 'att_2', tier: null } },
     { path: '/api/review', body: { attempt: 'att_2', tier: 'sonnet-high' } },
+  ]);
+  await page.unmount();
+});
+
+function labelled(container: HTMLElement, label: string): HTMLButtonElement {
+  const found = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  assert.ok(found, `the page has a "${label}" button`);
+  return found;
+}
+
+test('the Planning buttons start New idea, Triage queue, Triage on an issue and Grill on a wayfinder ticket', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+  await waitForText('#9 Which knob shape?');
+
+  for (const label of ['New idea', 'Triage queue', 'Triage #1', 'Grill #9']) {
+    await page.act(() => labelled(page.container, label).click());
+    await waitForText('Opening in Orca');
+  }
+
+  assert.deepEqual(posted, [
+    { path: '/api/planning', body: { button: 'new-idea', repo: 'acme/widgets' } },
+    { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets' } },
+    { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets', issue: 1 } },
+    { path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 9 } },
   ]);
   await page.unmount();
 });
