@@ -132,13 +132,18 @@ export function classifyCommits(commits: readonly Commit[], outputs: readonly st
   return { harness, hand, uncertain };
 }
 
-/** The output names the commit in full, or by the short SHA `git commit` prints. */
+/**
+ * The output names the commit by its full SHA or an abbreviation of it. Git abbreviates to at
+ * least 7 characters, and more in a big repo (`git log --oneline` there can print 8 or more).
+ */
 function namesSha(output: string, sha: string): boolean {
-  if (output.includes(sha)) {
-    return true;
+  const full = sha.toLowerCase();
+  for (const match of output.matchAll(/(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])/gi)) {
+    if (full.startsWith(match[0].toLowerCase())) {
+      return true;
+    }
   }
-  const short = sha.slice(0, 7);
-  return short.length === 7 && new RegExp(`(^|[^0-9a-f])${short}([^0-9a-f]|$)`, 'i').test(output);
+  return false;
 }
 
 /** `git commit` prints the subject line, not the body. */
