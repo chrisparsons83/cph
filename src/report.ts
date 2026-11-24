@@ -51,6 +51,8 @@ export interface ReviewResultRow {
   withResult: number;
   avgFixed: number | null;
   avgJudgementCalls: number | null;
+  /** Averaged only over the results that recorded `applied`. */
+  avgApplied: number | null;
 }
 
 /** Review Grades for the Reviews that ran on one Tier. */
@@ -157,6 +159,7 @@ function reviewResultRows(attempts: readonly ProjectedAttempt[], config: Config)
     withResult: group.results.length,
     avgFixed: average(group.results.map((result) => result.fixed)),
     avgJudgementCalls: average(group.results.map((result) => result.judgementCalls)),
+    avgApplied: average(group.results.flatMap((result) => (result.applied === null ? [] : [result.applied]))),
   }));
 }
 
@@ -250,13 +253,14 @@ export function renderReport(report: ReportModel): string {
       '',
       "Review results by the Attempt's Tier",
       ...table(
-        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement'],
+        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement', 'avg applied'],
         report.reviewResults.map((row) => [
           row.name,
           String(row.reviewed),
           String(row.withResult),
           row.avgFixed === null ? '-' : row.avgFixed.toFixed(1),
           row.avgJudgementCalls === null ? '-' : row.avgJudgementCalls.toFixed(1),
+          row.avgApplied === null ? '-' : row.avgApplied.toFixed(1),
         ]),
       ),
     );

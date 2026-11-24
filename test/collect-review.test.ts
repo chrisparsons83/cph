@@ -258,7 +258,40 @@ function reviewResultOf(env: TestEnv, review: string): unknown {
   return snapshot(env, 'review.observed', 'review', review)['reviewResult'];
 }
 
-test('cph collect reads the Review result from the last summary line in the Review transcript', async (t) => {
+test('cph collect reads the judgements applied from the line just before the summary line', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), '/review 42')
+    .said(at(45), 'All done.\nJudgement calls applied: 2\nReview result: fixed 3, judgement calls 4\nPushed.')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 4, applied: 2 });
+});
+
+test('cph collect records applied as null when the Review wrote only the old summary line', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), '/review 42')
+    .said(at(45), 'Judgement calls applied: 1\n\nReview result: fixed 3, judgement calls 2')
+    .said(at(46), 'Done.\n  Review result: fixed 3, judgement calls 2  ')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 2, applied: null });
+});
+
+test('cph collect keeps the earliest Review result when the Review writes the line again', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   start(env, 'att_1', at(0));
@@ -268,11 +301,11 @@ test('cph collect reads the Review result from the last summary line in the Revi
   new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
     .human(at(41), '/review 42')
     .said(at(45), 'Review result: fixed 1, judgement calls 5\nA draft I then revised.')
-    .said(at(50), 'All done.\n  Review result: fixed 3, judgement calls 2  \nPushed.\nReview result: fixed 4, judgement calls 1')
+    .said(at(50), 'Judgement calls applied: 0\nReview result: fixed 15, judgement calls 0')
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 4, judgementCalls: 1 });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 1, judgementCalls: 5, applied: null });
 });
 
 test('cph collect records no Review result when the transcript has no summary line', async (t) => {
@@ -307,7 +340,7 @@ test('cph collect ignores summary lines outside the Review window and in subagen
   session.write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 2, judgementCalls: 0 });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 2, judgementCalls: 0, applied: null });
 });
 
 test('cph collect reads the Review result from a dsh-tui Review too', async (t) => {
@@ -336,5 +369,5 @@ test('cph collect reads the Review result from a dsh-tui Review too', async (t) 
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 0, judgementCalls: 3 });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 0, judgementCalls: 3, applied: null });
 });

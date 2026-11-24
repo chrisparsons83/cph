@@ -60,10 +60,14 @@ export interface HarnessActivity {
   reviewResult: ReviewResult | null;
 }
 
-/** What a Review found: the findings it fixed and the judgement calls it raised. */
+/**
+ * What a Review found: the findings it fixed, the judgement calls it raised (applied and left
+ * together), and how many of those it applied. `applied` is null when the Review did not say.
+ */
 export interface ReviewResult {
   fixed: number;
   judgementCalls: number;
+  applied: number | null;
 }
 
 export function emptyActivity(): HarnessActivity {
@@ -156,22 +160,33 @@ export class RouteDriftTracker {
 }
 
 const REVIEW_RESULT_LINE = /^\s*Review result: fixed (\d+), judgement calls (\d+)\s*$/;
+const JUDGEMENT_CALLS_APPLIED_LINE = /^\s*Judgement calls applied: (\d+)\s*$/;
 
-/** The Review result on the last line of the text that reads `Review result: fixed N, judgement calls M`. */
+/**
+ * The Review result on the last line of the text that reads `Review result: fixed N, judgement calls M`.
+ * Its `applied` comes from a `Judgement calls applied: K` line directly before it, else null.
+ */
 export function parseReviewResult(text: string): ReviewResult | null {
   let result: ReviewResult | null = null;
-  for (const line of text.split('\n')) {
+  const lines = text.split('\n');
+  lines.forEach((line, index) => {
     const match = REVIEW_RESULT_LINE.exec(line);
     if (match !== null) {
-      result = { fixed: Number(match[1]), judgementCalls: Number(match[2]) };
+      const before = index > 0 ? JUDGEMENT_CALLS_APPLIED_LINE.exec(lines[index - 1] ?? '') : null;
+      result = {
+        fixed: Number(match[1]),
+        judgementCalls: Number(match[2]),
+        applied: before === null ? null : Number(before[1]),
+      };
     }
-  }
+  });
   return result;
 }
 
 /**
- * Keeps the Review result from the latest assistant text that has one. Callers feed it the
- * Harness's own top-level text; a later timestamp wins, and the later record wins a tie.
+ * Keeps the Review result from the earliest assistant text that has one: a Review that writes
+ * the line again after the human asks for more work must not overwrite the real result. Callers
+ * feed it the Harness's own top-level text; the earlier timestamp wins, and the first record wins a tie.
  */
 export class ReviewResultTracker {
   result: ReviewResult | null = null;
@@ -179,7 +194,7 @@ export class ReviewResultTracker {
 
   apply(at: string, text: string): void {
     const found = parseReviewResult(text);
-    if (found !== null && (this.at === null || at >= this.at)) {
+    if (found !== null && (this.at === null || at < this.at)) {
       this.result = found;
       this.at = at;
     }
