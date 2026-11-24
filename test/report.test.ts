@@ -95,7 +95,7 @@ interface TierRow {
 interface ReportModel {
   window: { days: number; from: string; to: string };
   ladderVersion: number;
-  needsYou: Array<{ attempt: string; ticket: string; closedTab: boolean; command: string }>;
+  needsYou: Array<{ reason: string; attempt: string; ticket: string; closedTab: boolean; command: string }>;
   tiers: TierRow[];
   offLadder: TierRow[];
 }
@@ -111,9 +111,15 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
 
   assert.equal(report.window.days, 7);
   assert.equal(report.ladderVersion, 1);
-  assert.deepEqual(report.needsYou.map((item) => [item.attempt, item.ticket, item.command]), [
+  const unmarked = report.needsYou.filter((item) => item.reason === 'unmarked');
+  assert.deepEqual(unmarked.map((item) => [item.attempt, item.ticket, item.command]), [
     ['att_tab', 'acme/widgets#4', 'cph mark att_tab --reason <done|escalated|abandoned>'],
   ]);
+  // Done Attempts that no Review has been started for come after, whenever they started.
+  assert.deepEqual(
+    report.needsYou.filter((item) => item.reason === 'review').map((item) => item.attempt),
+    ['att_old', 'att_win', 'att_off'],
+  );
 
   const row = (name: string, counts: Partial<TierRow>): TierRow => ({
     name,
@@ -149,7 +155,7 @@ test('cph report counts annotations over the end menu and drops marked Attempts 
   append(env, 'attempt.annotated', ago(0.1), { attempt: 'att_tab', endReason: 'done' });
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReportModel;
-  assert.deepEqual(report.needsYou, []);
+  assert.deepEqual(report.needsYou.filter((item) => item.reason === 'unmarked'), []);
   const sonnet = report.tiers.find((tier) => tier.name === 'sonnet-high');
   assert.equal(sonnet?.done, 1);
   assert.equal(sonnet?.unmarked, 0);
@@ -247,4 +253,154 @@ test('cph report collects first, then shows Grade v1 per Tier', async (t) => {
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /clean +assisted +failed/);
   assert.match(text, /sonnet-high +4 +0 +1 +1 +1\b/);
+});
+
+/** A done Attempt in its own worktree, with the one Review it got (if any), collected from transcripts. */
+interface ReviewedSpec {
+  attempt: string;
+  issue: number;
+  route?: typeof SONNET;
+  tier?: string;
+  /** The Review's Tier and Route; no Review when absent. */
+  review?: { tier: string; route: typeof SONNET; override?: boolean };
+  /** Lines the Review's transcript says; no transcript when absent. */
+  said?: string;
+  /** Extra human messages in the Review, each a Follow-up turn. */
+  followUps?: number;
+}
+
+function reviewed(env: TestEnv, spec: ReviewedSpec): void {
+  const worktree = `${env.worktree}-${spec.attempt}`;
+  start(env, spec.attempt, spec.issue, ago(3), {
+    worktree,
+    ...(spec.route === undefined ? {} : { route: spec.route, tier: spec.tier }),
+  });
+  end(env, spec.attempt, ago(2.9));
+  if (spec.review === undefined) return;
+  append(env, 'review.started', ago(2), {
+    review: `rev_${spec.attempt}`,
+    attempt: spec.attempt,
+    ticket: { repo: 'acme/widgets', issue: spec.issue, key: `acme/widgets#${spec.issue}` },
+    worktree,
+    branch: `issue-${spec.issue}`,
+    head: 'a'.repeat(40),
+    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: 'rev', claudeConfigDir: env.claudeConfig },
+    route: spec.review.route,
+    tier: spec.review.tier,
+    ladderVersion: 1,
+    tags: spec.review.override === true ? ['override'] : [],
+    override: spec.review.override === true,
+  });
+  append(env, 'review.ended', ago(1.9), { review: `rev_${spec.attempt}`, via: 'exit', exitCode: 0 });
+  if (spec.said !== undefined) {
+    let session = new SessionFixture(env.claudeConfig, worktree).skill(ago(1.99), 'review', String(spec.issue));
+    for (let index = 0; index < (spec.followUps ?? 0) + 1; index += 1) {
+      session = session.human(ago(1.98 - index / 1000), `message ${index}`);
+    }
+    session.said(ago(1.95), spec.said).write();
+  }
+}
+
+interface ReviewReport extends Omit<ReportModel, 'needsYou'> {
+  needsYou: Array<{ attempt: string; reason: string }>;
+  reviewResults: Array<{
+    name: string;
+    reviewed: number;
+    withResult: number;
+    avgFixed: number | null;
+    avgJudgementCalls: number | null;
+  }>;
+  reviewGrades: Array<{
+    name: string;
+    reviews: number;
+    clean: number;
+    assisted: number;
+    failed: number;
+    ungraded: number;
+    overrides: number;
+  }>;
+}
+
+function seedReviews(env: TestEnv, withReviews = true): void {
+  const only = (spec: ReviewedSpec): ReviewedSpec => (withReviews ? spec : { ...spec, review: undefined });
+  const opusHigh = { tier: 'opus-high', route: OPUS };
+  reviewed(env, only({ attempt: 'att_a', issue: 1, review: opusHigh, said: 'Review result: fixed 3, judgement calls 1' }));
+  reviewed(env, only({ attempt: 'att_b', issue: 2, review: opusHigh, said: 'Review result: fixed 1, judgement calls 4', followUps: 3 }));
+  reviewed(env, only({ attempt: 'att_c', issue: 3, route: OPUS, tier: 'opus-medium', review: { tier: 'flash-high', route: HAIKU, override: true }, said: 'I looked around.' }));
+  reviewed(env, only({ attempt: 'att_d', issue: 4, review: opusHigh }));
+  reviewed(env, only({ attempt: 'att_e', issue: 5 }));
+}
+
+test('cph report groups Review results by the Attempt\'s Tier and Review Grades by the Review\'s Tier', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedReviews(env);
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReviewReport;
+  assert.deepEqual(report.reviewResults, [
+    { name: 'sonnet-high', reviewed: 3, withResult: 2, avgFixed: 2, avgJudgementCalls: 2.5 },
+    { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null },
+  ]);
+  assert.deepEqual(report.reviewGrades, [
+    { name: 'flash-high', reviews: 1, clean: 1, assisted: 0, failed: 0, ungraded: 0, overrides: 1 },
+    { name: 'opus-high', reviews: 3, clean: 1, assisted: 1, failed: 0, ungraded: 1, overrides: 0 },
+  ]);
+});
+
+test('cph report lists done Attempts with no Review in Needs you, after the unmarked ones', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedReviews(env);
+  start(env, 'att_tab', 9, ago(1));
+  end(env, 'att_tab', ago(1), { via: 'sighup', reason: null });
+  // An Attempt that ended in failure can't be reviewed, so it isn't asked for.
+  start(env, 'att_failed', 11, ago(1), { worktree: `${env.worktree}-failed` });
+  end(env, 'att_failed', ago(1), { reason: 'abandoned' });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReviewReport;
+  assert.deepEqual(report.needsYou.map((item) => [item.attempt, item.reason]), [
+    ['att_tab', 'unmarked'],
+    ['att_e', 'review'],
+  ]);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /att_e .*no Review/);
+  assert.doesNotMatch(text, /att_a .*no Review/);
+});
+
+test('cph report prints the Review sections after the Tier table, and nothing for them without Reviews', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedReviews(env);
+
+  const text = (await env.runCli(['report'])).output;
+  const tierTable = text.indexOf('\nTier ');
+  const results = text.indexOf('Review results by the Attempt\'s Tier');
+  const grades = text.indexOf('Review Grades by the Review\'s Tier');
+  assert.ok(tierTable > 0 && results > tierTable && grades > results, `sections out of order:\n${text}`);
+  assert.match(text, /sonnet-high +3 +2 +2\.0 +2\.5\b/);
+  assert.match(text, /opus-medium +1 +0 +- +-/);
+  assert.match(text, /opus-high +3 +1 +1 +0 +1 +0\b/);
+
+  const bare = createTestEnv();
+  t.after(() => bare.cleanup());
+  seed(bare);
+  const plain = (await bare.runCli(['report'])).output;
+  assert.doesNotMatch(plain, /Review results|Review Grades/);
+});
+
+test('cph report leaves the Tier table as it was when Reviews exist', async (t) => {
+  const withReviews = createTestEnv();
+  const without = createTestEnv();
+  t.after(() => {
+    withReviews.cleanup();
+    without.cleanup();
+  });
+  seedReviews(withReviews);
+  // The same Attempts, with no Review events at all.
+  seedReviews(without, false);
+  const a = JSON.parse((await withReviews.runCli(['report', '--json'])).output) as ReviewReport;
+  const b = JSON.parse((await without.runCli(['report', '--json'])).output) as ReviewReport;
+  assert.deepEqual(a.tiers, b.tiers);
+  assert.deepEqual(a.offLadder, b.offLadder);
 });

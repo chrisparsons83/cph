@@ -111,14 +111,23 @@ the split uncertain. A Review's Grade
 follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it assisted; no
 transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
 the Attempt's Grade.
+A Review's snapshot also holds its **Review result**: the Review's last top-level assistant line
+that reads exactly `Review result: fixed <N>, judgement calls <M>` (the last one wins, subagents
+and text outside the Review's window don't count). With no such line the snapshot's
+`reviewResult` is `null`; nothing is guessed.
 `cph collect` sweeps every Attempt that isn't Settled, and its Review (`--all` re-collects those
 too), and lists open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
 365) so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly
-closed tabs (with their `cph mark` command), then a Tier table in Ladder order for the last 7
+closed tabs (with their `cph mark` command), and done Attempts that aren't Settled and have no
+Review yet, then a Tier table in Ladder order for the last 7
 days, with Grade v1 (failed when escalated or abandoned; assisted after a Hand commit or more
-than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. `--json`
+than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. Once Reviews
+exist, two more tables follow: Review results by the Attempt's Tier (Attempts with a Review, how
+many gave a Review result, and the average findings fixed and judgement calls over those), and
+Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides). Like the Tier
+table, the first counts Attempts started in the window; the second counts Reviews started in it. `--json`
 prints the same report model.
 
 Still to come: the page's Planning buttons, end and mark buttons and its Report view, Escalation,

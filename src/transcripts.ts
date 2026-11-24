@@ -56,6 +56,14 @@ export interface HarnessActivity {
    */
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
+  /** The Review result the Harness's last summary line gave, or null when it gave none. */
+  reviewResult: ReviewResult | null;
+}
+
+/** What a Review found: the findings it fixed and the judgement calls it raised. */
+export interface ReviewResult {
+  fixed: number;
+  judgementCalls: number;
 }
 
 export function emptyActivity(): HarnessActivity {
@@ -69,6 +77,7 @@ export function emptyActivity(): HarnessActivity {
     tokens: [],
     notionalCostUSD: 0,
     routeDrift: [],
+    reviewResult: null,
   };
 }
 
@@ -142,6 +151,37 @@ export class RouteDriftTracker {
     if (typeof effort === 'string' && effort !== this.current.effort) {
       this.drift.push({ at, field: 'effort', from: this.current.effort, to: effort });
       this.current.effort = effort;
+    }
+  }
+}
+
+const REVIEW_RESULT_LINE = /^\s*Review result: fixed (\d+), judgement calls (\d+)\s*$/;
+
+/** The Review result on the last line of the text that reads `Review result: fixed N, judgement calls M`. */
+export function parseReviewResult(text: string): ReviewResult | null {
+  let result: ReviewResult | null = null;
+  for (const line of text.split('\n')) {
+    const match = REVIEW_RESULT_LINE.exec(line);
+    if (match !== null) {
+      result = { fixed: Number(match[1]), judgementCalls: Number(match[2]) };
+    }
+  }
+  return result;
+}
+
+/**
+ * Keeps the Review result from the latest assistant text that has one. Callers feed it the
+ * Harness's own top-level text; a later timestamp wins, and the later record wins a tie.
+ */
+export class ReviewResultTracker {
+  result: ReviewResult | null = null;
+  private at: string | null = null;
+
+  apply(at: string, text: string): void {
+    const found = parseReviewResult(text);
+    if (found !== null && (this.at === null || at >= this.at)) {
+      this.result = found;
+      this.at = at;
     }
   }
 }

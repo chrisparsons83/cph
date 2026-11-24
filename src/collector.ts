@@ -15,7 +15,7 @@ import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
 import { project, type ProjectedAttempt, type ProjectedReview, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
-import type { ActivityWindow, HarnessActivity, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
+import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
 
 /** The collector source each Harness's snapshot names. */
 const HARNESS_SOURCE: Record<Harness, string> = {
@@ -24,7 +24,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 3;
+export const COLLECTOR_VERSION = 4;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -64,6 +64,8 @@ export interface ReviewObservedEvent {
   tokens: TokenBucket[];
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
+  /** From the last `Review result: fixed N, judgement calls M` line; null when there is none. */
+  reviewResult: ReviewResult | null;
 }
 
 export interface SweepResult {
@@ -230,6 +232,7 @@ function collectReview(
     tokens: activity.tokens,
     notionalCostUSD: activity.notionalCostUSD,
     routeDrift: activity.routeDrift,
+    reviewResult: activity.reviewResult,
   };
   const unchanged = review.observed !== null && isDeepStrictEqual(withoutEnvelope(review.observed), snapshot);
   if (!unchanged) {

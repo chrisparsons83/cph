@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
+import { DshSessionFixture } from './helpers/dsh-session.js';
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
 
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -128,7 +129,7 @@ test('cph collect ends the Attempt at its Review and collects the Review over it
   assert.equal(review['humanTurns'], 5);
   assert.equal(review['followUpTurns'], 4);
   assert.deepEqual(review['commits'], { harness: [reviewSha], hand: [reviewHand], uncertain: false });
-  assert.equal((review['collector'] as { version: number }).version, 3);
+  assert.equal((review['collector'] as { version: number }).version, 4);
 });
 
 test('cph collect ends a Review at the next Attempt started in the same worktree', async (t) => {
@@ -251,4 +252,89 @@ test('cph collect cannot split commits when the Review recorded no HEAD, so neit
   await env.runCli(['collect']);
   assert.equal((snapshot(env, 'attempt.observed', 'attempt', 'att_1')['commits'] as { uncertain: boolean }).uncertain, true);
   assert.equal((snapshot(env, 'review.observed', 'review', 'rev_1')['commits'] as { uncertain: boolean }).uncertain, true);
+});
+
+function reviewResultOf(env: TestEnv, review: string): unknown {
+  return snapshot(env, 'review.observed', 'review', review)['reviewResult'];
+}
+
+test('cph collect reads the Review result from the last summary line in the Review transcript', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), '/review 42')
+    .said(at(45), 'Review result: fixed 1, judgement calls 5\nA draft I then revised.')
+    .said(at(50), 'All done.\n  Review result: fixed 3, judgement calls 2  \nPushed.\nReview result: fixed 4, judgement calls 1')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 4, judgementCalls: 1 });
+});
+
+test('cph collect records no Review result when the transcript has no summary line', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), 'Review result: fixed 9, judgement calls 9')
+    .said(at(45), 'I fixed some things. Review result: fixed many, judgement calls few')
+    .said(at(46), 'The line reads "Review result: fixed <N>, judgement calls <M>" in the skill.')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.equal(reviewResultOf(env, 'rev_1'), null);
+});
+
+test('cph collect ignores summary lines outside the Review window and in subagents', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  const session = new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .said(at(10), 'Review result: fixed 8, judgement calls 8')
+    .human(at(41), '/review 42')
+    .said(at(45), 'Review result: fixed 2, judgement calls 0');
+  session.subagent('sub').said(at(46), 'Review result: fixed 7, judgement calls 7');
+  session.write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 2, judgementCalls: 0 });
+});
+
+test('cph collect reads the Review result from a dsh-tui Review too', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  const DSH = { harness: 'dsh-tui', harnessVersion: '0.2.2', model: 'deepseek-flash', effort: 'high' };
+  append(env, 'review.started', at(40), {
+    review: 'rev_1',
+    attempt: 'att_1',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: env.worktree,
+    branch: 'issue-42',
+    head: git(env, ['rev-parse', 'HEAD']),
+    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: 'rev-pinned' },
+    route: DSH,
+    tier: 'flash-high',
+    ladderVersion: 1,
+    tags: [],
+    override: false,
+  });
+  new DshSessionFixture(env.dshHome, env.worktree)
+    .human(at(41), '/review 42')
+    .assistant(at(45), {}, { text: 'Review result: fixed 0, judgement calls 3' })
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 0, judgementCalls: 3 });
 });

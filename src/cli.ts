@@ -27,7 +27,7 @@ Usage:
   cph collect [--all]   read the transcripts of every Attempt that isn't Settled
                         (--all re-collects them too)
   cph report [--json] [--days N]
-                        print what needs you and a Tier table (last 7 days)
+                        print what needs you, a Tier table and Review tables (last 7 days)
   cph config [--json]   print the versioned Ladder and rule table
   cph paths [--json]    print where the event store lives
   cph --version         print the cph version
