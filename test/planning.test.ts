@@ -253,6 +253,11 @@ function append(env: TestEnv, type: string, ts: string, body: Record<string, unk
   env.appendEvent({ v: 1, id: `evt_${seq}`, ts, type, ...body });
 }
 
+/** The Claude session ID the wrapper pinned for a Planning session in these fixtures. */
+function claudeSession(session: string): string {
+  return `claude-${session}`;
+}
+
 /** A Planning session as an earlier wrapper run would have logged it. */
 function startSession(env: TestEnv, session: string, ts: string, patch: Record<string, unknown> = {}): void {
   append(env, 'session.started', ts, {
@@ -261,7 +266,7 @@ function startSession(env: TestEnv, session: string, ts: string, patch: Record<s
     project: { repo: 'acme/widgets' },
     issue: null,
     worktree: env.worktree,
-    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: 'pinned', claudeConfigDir: env.claudeConfig },
+    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: claudeSession(session), claudeConfigDir: env.claudeConfig },
     route: { ...PLANNING, harnessVersion: '2.1.328' },
     prompt: { sha256: 'a'.repeat(64) },
     headroomAtStart: null,
@@ -273,7 +278,7 @@ function sessionSnapshots(env: TestEnv, session: string): Array<Record<string, u
   return env.events().filter((event) => event['type'] === 'session.observed' && event['session'] === session);
 }
 
-test('cph collect writes a session.observed snapshot by the Attempt transcript rules, with no commits, PR or Route drift', async (t) => {
+test('cph collect writes a session.observed snapshot from the session\'s own transcript, with no commits, PR or Route drift', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   startSession(env, 'ses_1', at(0));
@@ -283,14 +288,20 @@ test('cph collect writes a session.observed snapshot by the Attempt transcript r
   env.appendQuotaSample({ at: at(0), sevenDay: [10, '2099-01-01T00:00:00Z'] });
   env.appendQuotaSample({ at: at(4), sevenDay: [12, '2099-01-01T00:00:00Z'] });
 
-  new SessionFixture(env.claudeConfig, env.worktree)
+  new SessionFixture(env.claudeConfig, env.worktree, claudeSession('ses_1'))
     .human(at(1), '/grill-with-docs')
     .assistant(at(2), 'claude-opus-5-5', 'medium', { input: 100, output: 50 })
     .human(at(3), 'yes, the second option')
     .assistant(at(4), 'claude-opus-5-5', 'medium', { input: 200, output: 70 })
     .costState(1.25)
     .write();
+  // A Claude session started by hand in the same worktree, inside ses_1's window, is not ses_1's.
   new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(10), 'what does this function do?')
+    .assistant(at(11), 'claude-opus-5-5', 'medium', { input: 9000, output: 900 })
+    .costState(4)
+    .write();
+  new SessionFixture(env.claudeConfig, env.worktree, claudeSession('ses_2'))
     .human(at(61), '/triage')
     .assistant(at(62), 'claude-opus-5-5', 'medium', { input: 5, output: 5 })
     .write();
@@ -306,7 +317,7 @@ test('cph collect writes a session.observed snapshot by the Attempt transcript r
   assert.equal(snapshot['notionalCostUSD'], 1.25);
   const tokens = snapshot['tokens'] as Array<{ inputMiss: number; output: number }>;
   assert.equal(tokens.reduce((sum, bucket) => sum + bucket.inputMiss + bucket.output, 0), 420);
-  assert.equal((snapshot['transcripts'] as unknown[]).length, 1, 'the later session\'s transcript is not this one\'s');
+  assert.equal((snapshot['transcripts'] as unknown[]).length, 1, 'neither the hand-run nor the later session\'s transcript is this one\'s');
   const quota = snapshot['quota'] as { sevenDay: { startPct: number; endPct: number } };
   assert.equal(quota.sevenDay.endPct - quota.sevenDay.startPct, 2);
   for (const field of ['commits', 'pr', 'routeDrift']) {
@@ -321,7 +332,7 @@ test('a Planning session is Settled once ended and collected, and is not collect
   startSession(env, 'ses_open', at(0), { worktree: `${env.worktree}-open` });
   startSession(env, 'ses_done', at(0));
   append(env, 'session.ended', at(10), { session: 'ses_done', via: 'sighup', exitCode: null });
-  const fixture = new SessionFixture(env.claudeConfig, env.worktree).human(at(1), '/grill-with-docs');
+  const fixture = new SessionFixture(env.claudeConfig, env.worktree, claudeSession('ses_done')).human(at(1), '/grill-with-docs');
   fixture.write();
 
   assert.equal((await env.runCli(['collect'])).code, 0);

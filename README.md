@@ -149,7 +149,9 @@ follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it 
 transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
 the Attempt's Grade.
 Planning sessions are collected by the same transcript rules, from their start until the next
-Attempt, Review or session in that worktree, into `session.observed` snapshots: turns, tokens,
+Attempt, Review or session in that worktree, but only from the Claude session the wrapper pinned
+(Triage shares the main worktree with sessions started there by hand; after a `/clear` the new
+session is not counted), into `session.observed` snapshots: turns, tokens,
 notional cost and quota, with no commits, PR or Route drift. A session is Settled, and no longer
 collected, once it has ended and been collected since.
 A Review's snapshot also holds its **Review result**: the Review's last top-level assistant line

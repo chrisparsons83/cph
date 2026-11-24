@@ -71,6 +71,9 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
 
   const folder = projectFolder(window.home, window.worktree);
   for (const session of sessionFiles(folder)) {
+    if (window.sessionId != null && claudeSessionId(session) !== window.sessionId) {
+      continue;
+    }
     const content = readFileSync(session, 'utf8');
     const records = parseJsonLines(content).filter(inWindow);
     const subagents = subagentFiles(session)

@@ -47,6 +47,11 @@ export interface ActivityWindow {
   until: Date | null;
   /** The pinned Route the Attempt was logged with; drift is measured from it. */
   route: Pick<Route, 'model' | 'effort'>;
+  /**
+   * Only this Harness session counts, when given: a Planning session in a shared worktree (the
+   * main one, for Triage) must not take in sessions started there by hand.
+   */
+  sessionId?: string | null;
 }
 
 export interface HarnessActivity {

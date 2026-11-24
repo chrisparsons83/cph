@@ -151,9 +151,11 @@ export function collectOne(
 }
 
 /**
- * Writes a whole `session.observed` snapshot by the Attempt transcript rules: from its start
- * until the next Attempt, Review or session in that worktree. Nothing is written when it
- * matches the newest one.
+ * Writes a whole `session.observed` snapshot by the Attempt transcript rules (from its start
+ * until the next Attempt, Review or session in that worktree), narrowed to the Claude session the
+ * wrapper pinned: Triage shares the main worktree with sessions started there by hand. A session
+ * started over with `/clear` gets a new ID, so what follows it is not counted. Nothing is written
+ * when the snapshot matches the newest one.
  */
 function collectSession(
   store: EventStore,
@@ -172,6 +174,7 @@ function collectSession(
     from: new Date(session.started.ts),
     until,
     route: session.route,
+    sessionId: pinnedSessionId(session.started),
   }, env);
 
   const snapshot: SessionObservedEvent = {
@@ -365,6 +368,12 @@ function classifyWithin(
 function reviewHeadOf(review: ProjectedReview | null): string | null {
   const head = review?.started['head'];
   return typeof head === 'string' && head !== '' ? head : null;
+}
+
+/** The Claude session ID the wrapper pinned at launch; null for dsh, which picks its own. */
+function pinnedSessionId(started: StoredEvent): string | null {
+  const launch = (started['launch'] ?? {}) as { sessionId?: unknown };
+  return typeof launch.sessionId === 'string' && launch.sessionId !== '' ? launch.sessionId : null;
 }
 
 /** Reads a Harness's logs; each Harness decides where its home is. */
