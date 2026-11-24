@@ -37,8 +37,9 @@ whose `Host` isn't localhost are refused, and a POST must be `application/json` 
 Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
 Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
 a pending-launch record into the store, then calls
-`orca-ide worktree create --issue N --agent <claude|dsh> --prompt <skill command>`. The prompt
-is `/implement N` or `/diagnosing-bugs N`.
+`orca-ide worktree create --no-parent --name <kind>-N --issue N --agent <claude|dsh> --prompt <skill command>`.
+The page path adds `--repo id:<repoId> --activate`. `--no-parent` makes each Attempt a top-level worktree,
+not a child of the worktree that ran the launch. The prompt is `/implement N` or `/diagnosing-bugs N`.
 
 The wrapper comes in two entry points, `cph-claude` and `cph-dsh`; each stands in for the Orca
 agent of the same name and routes **only** launches cph set up. It finds the pending-launch

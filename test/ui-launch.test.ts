@@ -114,6 +114,7 @@ for (const [kind, prompt] of [
       '--repo',
       'id:r1',
       '--activate',
+      '--no-parent',
       '--name',
       `${kind}-42`,
       '--issue',

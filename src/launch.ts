@@ -110,6 +110,8 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
         'worktree',
         'create',
         ...where,
+        // An Attempt is independent work for its own Ticket, so it is a top-level worktree.
+        '--no-parent',
         '--name',
         worktreeName(request.kind, request.issue),
         '--issue',
