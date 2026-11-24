@@ -168,14 +168,17 @@ transcripts, condensed and cut in the middle past 150k characters. Each verdict 
 as a `grader.verdict` (grade, blame of route/spec/environment/none, a one-line reason, confidence,
 `promptVersion`, and `transcriptSha256`: the SHA-256 of the graded transcripts' hashes, one per
 line), then one `grader.run` holds the batch's route, Attempts, tokens, notional cost and quota.
-A failed call is listed and makes the command exit 1; the verdicts already written stay.
+The run is written even when every call failed. `claude -p` runs no status line, so a quota window
+stays null unless another session sampled it during the run. A failed call is listed and makes the
+command exit 1; the verdicts already written stay.
 
 The report uses the verdicts beside Grade v1, never over it. Effective Blame is mine, else the
 grader's (marked inferred; its `none` is no Blame). Needs you adds, for Attempts started in the
 window, grader disagreements (both Grades and the grader's reason) and retro candidates
-(environment Blame, with their transcript paths), plus the count of Attempts still ungraded. A
-Grader line after the Tier table gives the agreement rate (over Attempts with both a Grade v1 and a
-verdict, using the newest verdict) and the window's grader runs, 7d quota and notional spend, which
+(environment Blame, with their transcript paths), plus the count of Attempts `cph grade` could
+still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
+stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
+rate (over Attempts with both a Grade v1 and a current verdict) and the window's grader runs, 7d quota and notional spend, which
 never count toward a Tier row or a Ticket's cost.
 
 Still to come: the page's Planning buttons (#43; a Planning session will record its Headroom at

@@ -149,3 +149,11 @@ _Avoid_: Closed, final, complete
 **Grader verdict**:
 An LLM's judgement of one Attempt, read from its transcript: a Grade, a Blame and a one-line reason. It sits next to the Grade and the human's Blame and never replaces either.
 _Avoid_: Auto-grade, review
+
+**Effective Blame**:
+The Blame a report uses for an Attempt: the human's when they gave one, else the Grader verdict's, marked as inferred. A Grader verdict that blames nobody gives no Blame.
+_Avoid_: Final blame, merged blame
+
+**Retro candidate**:
+An Attempt whose Effective Blame is the environment, listed in the report as worth a retro on the skills, tooling, repo or machine.
+_Avoid_: Environment failure, infra issue

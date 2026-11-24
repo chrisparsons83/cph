@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 
-import { BLAMES } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type RouteChoice } from './config.js';
 import type { CommandContext } from './end-commands.js';
@@ -9,23 +8,24 @@ import { messageOf } from './errors.js';
 import { runCommand } from './exec.js';
 import { applyClaudeProfile, findRealBinary } from './harness.js';
 import { record } from './json.js';
-import type { Grade, ProjectedAttempt } from './projection.js';
-import { handCommitCount, prState, project } from './projection.js';
+import { handCommitCount, needsGrading, prState, project, transcriptsOf, type ProjectedAttempt } from './projection.js';
 import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
 import { EventStore, sha256 } from './store.js';
-import { addTokens, hourOf, parseJsonLines, sortedTokens, type TokenBucket } from './transcripts.js';
+import { plural } from './text.js';
+import { addTokens, hourOf, sortedTokens, parseJsonLines, type TokenBucket } from './transcripts.js';
+import {
+  CONFIDENCES,
+  GRADER_BLAMES,
+  GRADER_PROMPT_VERSION,
+  GRADES,
+  parseJudgement,
+  type GraderVerdictEvent,
+} from './verdict.js';
 
 /**
  * The Grader: an LLM reads each gradable Attempt's transcript and gives its own Grade and Blame.
  * Its verdicts sit beside Grade v1 and my Blame and never replace either.
  */
-
-/** Bumped whenever the prompt or schema changes, so every Attempt is graded again. */
-export const GRADER_PROMPT_VERSION = 1;
-
-const GRADES: readonly Grade[] = ['clean', 'assisted', 'failed'];
-const GRADER_BLAMES = [...BLAMES, 'none'] as const;
-const CONFIDENCES = ['low', 'high'] as const;
 
 /** What `claude -p --json-schema` is held to. */
 export const VERDICT_SCHEMA = {
@@ -47,19 +47,6 @@ const MAX_TOOL_CHARS = 300;
 /** A grader call reads a whole transcript, so it gets far longer than a helper command. */
 const CALL_TIMEOUT_MS = 10 * 60 * 1000;
 
-export interface GraderVerdictEvent {
-  type: 'grader.verdict';
-  attempt: string;
-  run: string;
-  grade: Grade;
-  blame: (typeof GRADER_BLAMES)[number];
-  reason: string;
-  confidence: (typeof CONFIDENCES)[number];
-  promptVersion: number;
-  /** SHA-256 of the graded transcripts' own hashes, one per line in snapshot order. */
-  transcriptSha256: string;
-}
-
 export interface GraderRunEvent {
   type: 'grader.run';
   run: string;
@@ -70,13 +57,18 @@ export interface GraderRunEvent {
   tokens: TokenBucket[];
   /** Claude's own `total_cost_usd`, summed: a size measure, never dollars. */
   notionalCostUSD: number;
-  /** The Claude quota across the run, from the status line's samples. */
+  /**
+   * The Claude quota across the run, from the status line's samples. `claude -p` runs no status
+   * line, so a window stays null unless some other session sampled it after the run began.
+   */
   quota: ObservedQuota;
 }
 
-/** Gradable, and with no verdict at the current prompt version. */
-export function needsGrading(attempt: ProjectedAttempt): boolean {
-  return attempt.gradable && !attempt.verdicts.some((verdict) => verdict['promptVersion'] === GRADER_PROMPT_VERSION);
+/** What a run's calls used, summed as they land. */
+interface RunSpend {
+  buckets: Map<string, TokenBucket>;
+  notionalCostUSD: number;
+  sessions: string[];
 }
 
 /** `cph grade`: grades every Attempt that needs it, in one batch. */
@@ -101,9 +93,7 @@ export function runGrade(args: string[], context: CommandContext): number {
   const startedAt = new Date();
   const graded: string[] = [];
   const failures: string[] = [];
-  const sessions: string[] = [];
-  const buckets = new Map<string, TokenBucket>();
-  let notionalCostUSD = 0;
+  const spend: RunSpend = { buckets: new Map(), notionalCostUSD: 0, sessions: [] };
 
   for (const attempt of withTranscript) {
     let output: Record<string, unknown>;
@@ -120,22 +110,10 @@ export function runGrade(args: string[], context: CommandContext): number {
       failures.push(`${attempt.id}: ${messageOf(error)}`);
       continue;
     }
+    tallySpend(spend, output);
 
-    notionalCostUSD += typeof output['total_cost_usd'] === 'number' ? output['total_cost_usd'] : 0;
-    if (typeof output['session_id'] === 'string') sessions.push(output['session_id']);
-    for (const [model, usage] of Object.entries(record(output['modelUsage']))) {
-      const counts = record(usage);
-      const count = (field: string): number => (typeof counts[field] === 'number' ? counts[field] : 0);
-      addTokens(buckets, hourOf(Date.now()), model, {
-        inputMiss: count('inputTokens'),
-        inputHit: count('cacheReadInputTokens'),
-        cacheWrite: count('cacheCreationInputTokens'),
-        output: count('outputTokens'),
-      });
-    }
-
-    const verdict = parseVerdict(output['structured_output']);
-    if (verdict === null) {
+    const judgement = parseJudgement(output['structured_output']);
+    if (judgement === null) {
       failures.push(`${attempt.id}: the grader's answer did not match the verdict schema`);
       continue;
     }
@@ -143,7 +121,7 @@ export function runGrade(args: string[], context: CommandContext): number {
       type: 'grader.verdict',
       attempt: attempt.id,
       run,
-      ...verdict,
+      ...judgement,
       promptVersion: GRADER_PROMPT_VERSION,
       transcriptSha256: sha256(transcriptsOf(attempt).map((file) => file.sha256).join('\n')),
     };
@@ -159,27 +137,54 @@ export function runGrade(args: string[], context: CommandContext): number {
     route: config.grader,
     promptVersion: GRADER_PROMPT_VERSION,
     attempts: graded,
-    tokens: sortedTokens(buckets),
-    notionalCostUSD,
-    quota: observeQuota(readSamples(store), {
-      from: startedAt,
-      lastActivityAt: new Date(),
-      until: null,
-      ownSessions: sessions,
-      transcriptHits: [],
-    }),
+    tokens: sortedTokens(spend.buckets),
+    notionalCostUSD: spend.notionalCostUSD,
+    quota: runQuota(store, startedAt, spend.sessions),
   };
   store.append(runEvent);
 
-  context.stdout.write(`Graded ${plural(graded.length, 'Attempt')} (~$${notionalCostUSD.toFixed(2)} notional)\n`);
+  context.stdout.write(`Graded ${plural(graded.length, 'Attempt')} (~$${spend.notionalCostUSD.toFixed(2)} notional)\n`);
   if (skipped > 0) {
     context.stdout.write(`Skipped ${plural(skipped, 'gradable Attempt')} with no transcript\n`);
   }
   if (failures.length > 0) {
-    process.stderr.write(`Could not grade:\n${failures.map((line) => `  ${line}\n`).join('')}`);
+    context.stderr.write(`Could not grade:\n${failures.map((line) => `  ${line}\n`).join('')}`);
     return 1;
   }
   return 0;
+}
+
+/** Adds one `claude -p --output-format json` result's cost, session and per-model tokens. */
+function tallySpend(spend: RunSpend, output: Record<string, unknown>): void {
+  if (typeof output['total_cost_usd'] === 'number') spend.notionalCostUSD += output['total_cost_usd'];
+  if (typeof output['session_id'] === 'string') spend.sessions.push(output['session_id']);
+  for (const [model, usage] of Object.entries(record(output['modelUsage']))) {
+    const counts = record(usage);
+    const count = (field: string): number => (typeof counts[field] === 'number' ? counts[field] : 0);
+    addTokens(spend.buckets, hourOf(Date.now()), model, {
+      inputMiss: count('inputTokens'),
+      inputHit: count('cacheReadInputTokens'),
+      cacheWrite: count('cacheCreationInputTokens'),
+      output: count('outputTokens'),
+    });
+  }
+}
+
+/**
+ * The quota across the run. With no sample taken since the run began, the last earlier reading
+ * would pass for both ends and read as nothing used, so each window is left unmeasured instead.
+ */
+function runQuota(store: EventStore, startedAt: Date, sessions: string[]): ObservedQuota {
+  const samples = readSamples(store);
+  const quota = observeQuota(samples, {
+    from: startedAt,
+    lastActivityAt: new Date(),
+    until: null,
+    ownSessions: sessions,
+    transcriptHits: [],
+  });
+  const sampledSince = samples.some((sample) => Date.parse(sample.timestamp) >= startedAt.getTime());
+  return sampledSince ? quota : { ...quota, fiveHour: null, sevenDay: null };
 }
 
 function graderArgs(route: RouteChoice): string[] {
@@ -198,39 +203,6 @@ function graderArgs(route: RouteChoice): string[] {
     '',
     '--no-session-persistence',
   ];
-}
-
-function parseVerdict(value: unknown): Pick<GraderVerdictEvent, 'grade' | 'blame' | 'reason' | 'confidence'> | null {
-  const { grade, blame, reason, confidence } = record(value);
-  const oneOf = <T extends string>(choices: readonly T[], candidate: unknown): candidate is T =>
-    choices.includes(candidate as T);
-  if (
-    !oneOf(GRADES, grade) ||
-    !oneOf(GRADER_BLAMES, blame) ||
-    !oneOf(CONFIDENCES, confidence) ||
-    typeof reason !== 'string' ||
-    reason.trim() === ''
-  ) {
-    return null;
-  }
-  return { grade, blame, reason: reason.trim().split('\n', 1)[0]!, confidence };
-}
-
-export interface SnapshotTranscript {
-  path: string;
-  sha256: string;
-  subagent: boolean;
-}
-
-/** The transcripts the Attempt's last snapshot lists. */
-export function transcriptsOf(attempt: ProjectedAttempt): SnapshotTranscript[] {
-  const transcripts = attempt.observed?.['transcripts'];
-  return Array.isArray(transcripts)
-    ? transcripts.flatMap((entry) => {
-        const { path, sha256: hash, subagent } = record(entry);
-        return typeof path === 'string' && typeof hash === 'string' ? [{ path, sha256: hash, subagent: subagent === true }] : [];
-      })
-    : [];
 }
 
 const INSTRUCTIONS = `You grade one Attempt: one run of an AI coding agent against one Ticket. Judge from the transcript how much of the human it took, and why the human had to step in.
@@ -336,8 +308,4 @@ function cutMiddle(text: string, max: number): string {
   const head = Math.floor(max * 0.4);
   const tail = max - head;
   return `${text.slice(0, head)}\n[… ${text.length - max} characters cut …]\n${text.slice(-tail)}`;
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }

@@ -186,6 +186,21 @@ test('cph grade writes a grader.run for the batch even when every call fails', a
   assert.deepEqual(runs[0]?.['attempts'], []);
 });
 
+test('cph grade leaves the run\'s quota unmeasured when no sample landed during it', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_esc', 1, { reason: 'escalated' });
+  // Only a reading from before the run: it would otherwise pass for both ends and read as 0 used.
+  env.appendQuotaSample({ at: new Date(Date.now() - 60_000).toISOString(), sevenDay: [40, new Date(Date.now() + 86_400_000).toISOString()] });
+  env.setClaudePrint([{ output: printResult({ grade: 'failed', blame: 'route', reason: 'gave up', confidence: 'high' }) }]);
+
+  assert.equal((await env.runCli(['grade'])).code, 0);
+  const run = env.events().find((event) => event['type'] === 'grader.run');
+  const quota = run?.['quota'] as { fiveHour: unknown; sevenDay: unknown };
+  assert.equal(quota.sevenDay, null);
+  assert.equal(quota.fiveHour, null);
+});
+
 test('cph grade refuses a verdict that does not match the schema', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

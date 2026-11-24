@@ -1,8 +1,9 @@
-import { BLAMES, type AnnotatedEvent, type Blame, type EndReason } from './attempt.js';
+import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { BUILD_KINDS, type BuildKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
+import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
 
 export type Grade = 'clean' | 'assisted' | 'failed';
 
@@ -52,10 +53,14 @@ export interface ProjectedAttempt {
   /** The newest `attempt.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
-  verdicts: StoredEvent[];
-  /** The newest Grader verdict, by its own timestamp, whatever prompt version wrote it. */
-  verdict: StoredEvent | null;
-  /** Mine when I gave one, else the newest Grader verdict's, marked inferred. */
+  /** Every well-formed Grader verdict, whatever prompt version wrote it. */
+  verdicts: GraderVerdict[];
+  /**
+   * The newest Grader verdict at the current prompt version. An older prompt's verdict is
+   * stale: the Attempt counts as ungraded until `cph grade` runs again.
+   */
+  verdict: GraderVerdict | null;
+  /** Mine when I gave one, else the Grader verdict's, marked inferred. */
   effectiveBlame: EffectiveBlame;
   /**
    * Ended, and escalated or abandoned, or done with its PR merged: its outcome is known well
@@ -232,12 +237,15 @@ export function project(events: readonly StoredEvent[]): Projection {
           }
         }
         break;
-      case 'grader.verdict':
-        attempt.verdicts.push(event);
-        if (attempt.verdict === null || event.ts >= attempt.verdict.ts) {
-          attempt.verdict = event;
+      case 'grader.verdict': {
+        const verdict = verdictOf(event);
+        if (verdict === null) break;
+        attempt.verdicts.push(verdict);
+        if (verdict.promptVersion === GRADER_PROMPT_VERSION && (attempt.verdict === null || verdict.ts >= attempt.verdict.ts)) {
+          attempt.verdict = verdict;
         }
         break;
+      }
     }
   }
 
@@ -327,8 +335,29 @@ function effectiveBlame(attempt: ProjectedAttempt): EffectiveBlame {
     return { blame: attempt.blame, inferred: false };
   }
   // The grader's `none` says nobody is to blame, which is no Blame at all.
-  const graded = attempt.verdict?.['blame'];
-  return BLAMES.includes(graded as Blame) ? { blame: graded as Blame, inferred: true } : { blame: null, inferred: false };
+  const graded = attempt.verdict?.blame;
+  return graded === undefined || graded === 'none' ? { blame: null, inferred: false } : { blame: graded, inferred: true };
+}
+
+/** Gradable, and with no verdict at the current prompt version. */
+export function needsGrading(attempt: ProjectedAttempt): boolean {
+  return attempt.gradable && attempt.verdict === null;
+}
+
+export interface SnapshotTranscript {
+  path: string;
+  sha256: string;
+  subagent: boolean;
+}
+
+/** The transcripts the Attempt's last snapshot lists. */
+export function transcriptsOf(attempt: ProjectedAttempt): SnapshotTranscript[] {
+  const transcripts = attempt.observed?.['transcripts'];
+  if (!Array.isArray(transcripts)) return [];
+  return transcripts.flatMap((entry) => {
+    const { path, sha256, subagent } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
+    return typeof path === 'string' && typeof sha256 === 'string' ? [{ path, sha256, subagent: subagent === true }] : [];
+  });
 }
 
 function gradeV1(attempt: ProjectedAttempt): Grade | null {

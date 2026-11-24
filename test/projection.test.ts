@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { project } from '../src/projection.js';
+import { needsGrading, project } from '../src/projection.js';
 import type { StoredEvent } from '../src/store.js';
 
 let seq = 0;
@@ -444,17 +444,30 @@ test('effective Blame is mine when I gave one, else the grader\'s marked inferre
   assert.deepEqual(byId['att_ungraded']?.effectiveBlame, { blame: null, inferred: false });
 });
 
-test('the newest Grader verdict sits beside Grade v1 and never replaces it', () => {
+test('the newest Grader verdict at the current prompt version sits beside Grade v1 and never replaces it', () => {
   const { attempts } = project([
     started('att_1', '2026-11-20T09:00:00Z'),
     ended('att_1', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
-    verdict('att_1', '2026-11-22T09:00:00Z', { grade: 'assisted', promptVersion: 2 }),
+    verdict('att_1', '2026-11-22T09:00:00Z', { grade: 'assisted', promptVersion: 1 }),
     verdict('att_1', '2026-11-21T09:00:00Z', { grade: 'clean', promptVersion: 1 }),
+    verdict('att_1', '2026-11-23T09:00:00Z', { grade: 'failed', promptVersion: 0 }),
   ]);
   const attempt = attempts[0];
   assert.equal(attempt?.grade, 'failed');
-  assert.equal(attempt?.verdict?.['grade'], 'assisted');
-  assert.equal(attempt?.verdicts.length, 2);
+  assert.equal(attempt?.verdict?.grade, 'assisted');
+  assert.equal(attempt?.verdicts.length, 3);
+});
+
+test('a verdict from an older prompt is stale: no inferred Blame, and the Attempt needs grading', () => {
+  const { attempts } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'escalated' }),
+    verdict('att_1', '2026-11-21T09:00:00Z', { grade: 'failed', blame: 'environment', promptVersion: 0 }),
+  ]);
+  const attempt = attempts[0]!;
+  assert.equal(attempt.verdict, null);
+  assert.deepEqual(attempt.effectiveBlame, { blame: null, inferred: false });
+  assert.equal(needsGrading(attempt), true);
 });
 
 test('an Attempt is gradable once escalated or abandoned, or done with its PR merged', () => {

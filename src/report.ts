@@ -5,10 +5,10 @@ import { sweep } from './collector.js';
 import { configFromEnv, type Config, type Route } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
-import { needsGrading, transcriptsOf } from './grader.js';
-import { project, type Grade, type ProjectedAttempt, type Projection } from './projection.js';
+import { needsGrading, project, transcriptsOf, type Grade, type ProjectedAttempt, type Projection } from './projection.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
+import { plural } from './text.js';
 import type { ReviewResult } from './transcripts.js';
 
 export const DEFAULT_WINDOW_DAYS = 7;
@@ -77,7 +77,7 @@ export interface ReviewGradeRow {
   overrides: number;
 }
 
-/** An Attempt whose Grade v1 and newest Grader verdict differ: evidence for revising Grade v1. */
+/** An Attempt whose Grade v1 and Grader verdict differ: evidence for revising Grade v1. */
 export interface Disagreement {
   attempt: string;
   ticket: string;
@@ -187,9 +187,9 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     ladderVersion: config.version,
     needsYou,
     disagreements: inWindow.flatMap((attempt) => {
-      const graderGrade = attempt.verdict?.['grade'] as Grade | undefined;
-      return attempt.grade !== null && graderGrade !== undefined && graderGrade !== attempt.grade
-        ? [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, grade: attempt.grade, graderGrade, graderReason: graderReasonOf(attempt) ?? '' }]
+      const { grade, verdict } = attempt;
+      return grade !== null && verdict !== null && verdict.grade !== grade
+        ? [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, grade, graderGrade: verdict.grade, graderReason: verdict.reason }]
         : [];
     }),
     retroCandidates: inWindow
@@ -199,7 +199,7 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
         ticket: attempt.ticket,
         tier: attempt.tier,
         inferred: attempt.effectiveBlame.inferred,
-        graderReason: graderReasonOf(attempt),
+        graderReason: attempt.verdict?.reason ?? null,
         transcripts: transcriptsOf(attempt).map((file) => file.path),
       })),
     // Only what `cph grade` can grade: an Attempt with no transcript would never clear.
@@ -214,7 +214,7 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
 
 function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[], from: Date, now: Date): GraderLine {
   const compared = inWindow.filter((attempt) => attempt.grade !== null && attempt.verdict !== null);
-  const agreed = compared.filter((attempt) => attempt.verdict?.['grade'] === attempt.grade).length;
+  const agreed = compared.filter((attempt) => attempt.verdict?.grade === attempt.grade).length;
   const runs = projection.graderRuns.filter((run) => {
     const at = Date.parse(run.ts);
     return at >= from.getTime() && at <= now.getTime();
@@ -228,11 +228,6 @@ function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[
     notionalCostUSD: runs.reduce((sum, run) => sum + (typeof run['notionalCostUSD'] === 'number' ? run['notionalCostUSD'] : 0), 0),
     sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
   };
-}
-
-function graderReasonOf(attempt: ProjectedAttempt): string | null {
-  const reason = attempt.verdict?.['reason'];
-  return typeof reason === 'string' ? reason : null;
 }
 
 /** Attempts with a Review, grouped by the Attempt's Tier, in Ladder order. */
@@ -353,7 +348,7 @@ export function renderReport(report: ReportModel): string {
     }
   }
   if (report.ungraded > 0) {
-    lines.push(`Needs you: ${report.ungraded} Attempt${report.ungraded === 1 ? '' : 's'} ungraded; run \`cph grade\``);
+    lines.push(`Needs you: ${plural(report.ungraded, 'Attempt')} ungraded; run \`cph grade\``);
   }
   lines.push('');
 
@@ -414,7 +409,7 @@ function graderText(grader: GraderLine): string {
       ? 'nothing to compare yet'
       : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
   const quota = grader.sevenDayPct === null ? '-' : `${grader.sevenDayPct.toFixed(1)}%`;
-  return `Grader: ${agreement} · ${grader.runs} run${grader.runs === 1 ? '' : 's'} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional`;
+  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional`;
 }
 
 /** Left-aligned first column, right-aligned numbers, as the Tier table lays out. */

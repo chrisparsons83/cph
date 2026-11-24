@@ -49,7 +49,7 @@ The Orca command overrides point at \`cph-claude\` and \`cph-dsh\`, which launch
 
 runMain(() => {
   const [command, ...rest] = process.argv.slice(2);
-  const context: CommandContext = { env: process.env, cwd: process.cwd(), stdout: process.stdout };
+  const context: CommandContext = { env: process.env, cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr };
 
   switch (command) {
     case undefined:

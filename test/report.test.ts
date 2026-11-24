@@ -555,11 +555,11 @@ test('cph report --json gives a Grader line with the agreement rate and spend in
   seedGraded(env);
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as GraderReport;
-  // att_old_prompt's verdict still counts: it is the newest verdict that Attempt has.
+  // att_old_prompt's verdict is from an older prompt, so it is stale and not compared.
   assert.deepEqual(report.grader, {
-    compared: 4,
-    agreed: 3,
-    agreementRate: 0.75,
+    compared: 3,
+    agreed: 2,
+    agreementRate: 2 / 3,
     runs: 1,
     notionalCostUSD: 0.25,
     sevenDayPct: 1.5,
@@ -577,7 +577,7 @@ test('cph report prints the grader parts of Needs you and a Grader line after th
   assert.match(text, /att_disagree .*inferred.*the test runner hung/);
   assert.match(text, /2 Attempts ungraded; run `cph grade`/);
   const table = text.indexOf('\nTier ');
-  const graderLine = text.search(/^Grader: agreed on 3 of 4 \(75%\)/m);
+  const graderLine = text.search(/^Grader: agreed on 2 of 3 \(67%\)/m);
   assert.ok(table > 0 && graderLine > table, `Grader line should follow the Tier table:\n${text}`);
   assert.match(text, /Grader: .*1 run .*7d quota 1\.5% .*~\$0\.25 notional/);
 });
