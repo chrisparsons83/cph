@@ -102,8 +102,17 @@ output; a message-only match, such as after a rebase, marks the split uncertain)
 the linked PR's URL, number, state, `mergedAt` and merge SHA. The PR comes from Claude's
 `pr-link` record, or from `gh pr list --head <branch> --state all` otherwise, and its state is
 refreshed on every sweep, so a done Attempt whose PR is merged or closed becomes Settled.
-`cph collect` sweeps every Attempt that isn't Settled (`--all` re-collects those too) and lists
-open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
+Once an Attempt has a Review, everything on the branch from the Review's start belongs to the
+Review: the Attempt's window and commit range end at `review.started` (its recorded `head`), and a
+`review.observed` snapshot covers the Review's own window, from its start until the next Attempt
+or Review in that worktree. Its commits are split into Harness and Hand commits against its own
+transcripts. A commit the worktree doesn't have, or a Review start with no recorded `head`, marks
+the split uncertain. A Review's Grade
+follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it assisted; no
+transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
+the Attempt's Grade.
+`cph collect` sweeps every Attempt that isn't Settled, and its Review (`--all` re-collects those
+too), and lists open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
 365) so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly

@@ -103,6 +103,32 @@ export function localCommits(options: {
   return commits;
 }
 
+/**
+ * Splits a commit list at a Review's start: `before` holds the commits reachable from `head`
+ * (the Attempt's), `after` the rest (the Review's). A commit the worktree doesn't have can't
+ * be placed, so it goes to `after` and `unknown` says the split is a guess.
+ */
+export function splitAtHead(
+  commits: readonly Commit[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; head: string },
+): { before: Commit[]; after: Commit[]; unknown: boolean } {
+  const before: Commit[] = [];
+  const after: Commit[] = [];
+  let unknown = false;
+  for (const commit of commits) {
+    const git = { cwd: options.cwd, env: options.env };
+    if (tryRunCommand('git', ['cat-file', '-e', `${commit.sha}^{commit}`], git) === null) {
+      unknown = true;
+      after.push(commit);
+    } else if (tryRunCommand('git', ['merge-base', '--is-ancestor', commit.sha, options.head], git) !== null) {
+      before.push(commit);
+    } else {
+      after.push(commit);
+    }
+  }
+  return { before, after, unknown };
+}
+
 /** Splits a commit list into Harness commits and Hand commits. */
 export function classifyCommits(commits: readonly Commit[], outputs: readonly string[]): ObservedCommits {
   const harness: string[] = [];

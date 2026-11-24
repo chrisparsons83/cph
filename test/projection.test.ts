@@ -323,3 +323,85 @@ test('a Review links to its Attempt, and only a done, unsettled Attempt with no 
   assert.deepEqual(reviews.map((review) => review.attempt), ['att_reviewed']);
   assert.equal(byId['att_done']?.review, null);
 });
+
+function reviewStarted(review: string, attempt: string, ts: string): StoredEvent {
+  return event('review.started', ts, { review, attempt, route: SONNET, tier: 'sonnet-high', override: false });
+}
+
+function reviewObserved(review: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
+  return event('review.observed', ts, {
+    review,
+    transcripts: [{ path: 'a.jsonl', sha256: 'abc', copiedTo: 'blobs/abc.zst', subagent: false }],
+    followUpTurns: 0,
+    commits: { harness: [], hand: [], uncertain: false },
+    ...patch,
+  });
+}
+
+test('a Review is graded by the Attempt rule from its own snapshot, apart from the Attempt Grade', () => {
+  const { attempts, reviews } = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T10:01:00Z', { followUpTurns: 0 }),
+
+    reviewStarted('rev_clean', 'att_1', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_clean', '2026-11-20T10:30:00Z', { followUpTurns: 2 }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_clean', via: 'exit', exitCode: 0 }),
+
+    started('att_2', '2026-11-20T09:00:00Z'),
+    ended('att_2', '2026-11-20T10:00:00Z'),
+    reviewStarted('rev_follow_ups', 'att_2', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_follow_ups', '2026-11-20T10:30:00Z', { followUpTurns: 3 }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_follow_ups', via: 'exit', exitCode: 0 }),
+
+    started('att_3', '2026-11-20T09:00:00Z'),
+    ended('att_3', '2026-11-20T10:00:00Z'),
+    observedEvent('att_3', '2026-11-20T10:01:00Z', { followUpTurns: 0 }),
+    reviewStarted('rev_hand', 'att_3', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_hand', '2026-11-20T10:30:00Z', {
+      commits: { harness: ['a'.repeat(40)], hand: ['b'.repeat(40)], uncertain: false },
+    }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_hand', via: 'exit', exitCode: 0 }),
+
+    started('att_4', '2026-11-20T09:00:00Z'),
+    ended('att_4', '2026-11-20T10:00:00Z'),
+    reviewStarted('rev_open', 'att_4', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_open', '2026-11-20T10:30:00Z'),
+
+    started('att_5', '2026-11-20T09:00:00Z'),
+    ended('att_5', '2026-11-20T10:00:00Z'),
+    reviewStarted('rev_unobserved', 'att_5', '2026-11-20T10:05:00Z'),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_unobserved', via: 'exit', exitCode: 0 }),
+
+    started('att_6', '2026-11-20T09:00:00Z'),
+    ended('att_6', '2026-11-20T10:00:00Z'),
+    reviewStarted('rev_no_transcript', 'att_6', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_no_transcript', '2026-11-20T10:30:00Z', { transcripts: [] }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_no_transcript', via: 'exit', exitCode: 0 }),
+
+    started('att_7', '2026-11-20T09:00:00Z'),
+    ended('att_7', '2026-11-20T10:00:00Z'),
+    reviewStarted('rev_uncertain', 'att_7', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_uncertain', '2026-11-20T10:30:00Z', {
+      commits: { harness: ['a'.repeat(40)], hand: [], uncertain: true },
+    }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_uncertain', via: 'sighup', exitCode: null }),
+  ]);
+
+  assert.deepEqual(
+    reviews.map((review) => [review.id, review.grade]),
+    [
+      ['rev_clean', 'clean'],
+      ['rev_follow_ups', 'assisted'],
+      ['rev_hand', 'assisted'],
+      ['rev_open', null],
+      ['rev_unobserved', null],
+      ['rev_no_transcript', null],
+      ['rev_uncertain', null],
+    ],
+  );
+  assert.equal(reviews.find((review) => review.id === 'rev_uncertain')?.commitsUncertain, true);
+  // The Review's evidence never touches the Attempt's Grade.
+  assert.equal(attempts.find((attempt) => attempt.id === 'att_3')?.grade, 'clean');
+  assert.equal(attempts.find((attempt) => attempt.id === 'att_1')?.review?.grade, 'clean');
+});
