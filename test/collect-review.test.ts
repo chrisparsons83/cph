@@ -274,7 +274,7 @@ test('cph collect reads the judgement calls applied from the line just before th
   assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 4, applied: 2 });
 });
 
-test('cph collect records applied as null when the Review wrote only the old summary line', async (t) => {
+test('cph collect records applied as null when no applied line sits just before the summary line', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   start(env, 'att_1', at(0));

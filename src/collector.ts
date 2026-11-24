@@ -64,7 +64,7 @@ export interface ReviewObservedEvent {
   tokens: TokenBucket[];
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
-  /** From the last `Review result: fixed N, judgement calls M` line; null when there is none. */
+  /** From the earliest assistant text with a `Review result: fixed N, judgement calls M` line; null when there is none. */
   reviewResult: ReviewResult | null;
 }
 

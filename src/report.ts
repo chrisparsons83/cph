@@ -188,6 +188,10 @@ function inLadderOrder<T>(groups: Map<string, T>, config: Config): Array<[string
   ];
 }
 
+function oneDecimal(value: number | null): string {
+  return value === null ? '-' : value.toFixed(1);
+}
+
 function average(values: readonly number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
@@ -258,9 +262,9 @@ export function renderReport(report: ReportModel): string {
           row.name,
           String(row.reviewed),
           String(row.withResult),
-          row.avgFixed === null ? '-' : row.avgFixed.toFixed(1),
-          row.avgJudgementCalls === null ? '-' : row.avgJudgementCalls.toFixed(1),
-          row.avgApplied === null ? '-' : row.avgApplied.toFixed(1),
+          oneDecimal(row.avgFixed),
+          oneDecimal(row.avgJudgementCalls),
+          oneDecimal(row.avgApplied),
         ]),
       ),
     );

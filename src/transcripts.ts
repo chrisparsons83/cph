@@ -163,23 +163,24 @@ const REVIEW_RESULT_LINE = /^\s*Review result: fixed (\d+), judgement calls (\d+
 const JUDGEMENT_CALLS_APPLIED_LINE = /^\s*Judgement calls applied: (\d+)\s*$/;
 
 /**
- * The Review result on the last line of the text that reads `Review result: fixed N, judgement calls M`.
- * Its `applied` comes from a `Judgement calls applied: K` line directly before it, else null.
+ * The Review result from the last line of this one text that reads `Review result: fixed N, judgement calls M`
+ * (across texts, `ReviewResultTracker` keeps the earliest). Its `applied` comes from a
+ * `Judgement calls applied: K` line directly before it, else null.
  */
 export function parseReviewResult(text: string): ReviewResult | null {
   let result: ReviewResult | null = null;
   const lines = text.split('\n');
-  lines.forEach((line, index) => {
-    const match = REVIEW_RESULT_LINE.exec(line);
+  for (let index = 0; index < lines.length; index++) {
+    const match = REVIEW_RESULT_LINE.exec(lines[index] ?? '');
     if (match !== null) {
-      const before = index > 0 ? JUDGEMENT_CALLS_APPLIED_LINE.exec(lines[index - 1] ?? '') : null;
+      const appliedMatch = index > 0 ? JUDGEMENT_CALLS_APPLIED_LINE.exec(lines[index - 1] ?? '') : null;
       result = {
         fixed: Number(match[1]),
         judgementCalls: Number(match[2]),
-        applied: before === null ? null : Number(before[1]),
+        applied: appliedMatch === null ? null : Number(appliedMatch[1]),
       };
     }
-  });
+  }
   return result;
 }
 
