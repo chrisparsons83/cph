@@ -73,6 +73,15 @@ export interface ProjectedReview {
   tier: string | null;
   route: Route;
   override: boolean;
+  /** The newest `review.observed` snapshot, by its own timestamp. */
+  observed: StoredEvent | null;
+  /** The commit split was matched only by message, so the Review can't be graded from it. */
+  commitsUncertain: boolean;
+  /**
+   * The Review's own Grade, by the rule an Attempt uses. It is never blended into the Attempt's
+   * Grade. Null while the Review is open, or when its snapshot is missing or can't be trusted.
+   */
+  grade: Grade | null;
 }
 
 export interface ProjectedTicket {
@@ -109,7 +118,17 @@ export function project(events: readonly StoredEvent[]): Projection {
         tier: typeof event['tier'] === 'string' ? event['tier'] : null,
         route: event['route'] as Route,
         override: event['override'] === true,
+        observed: null,
+        commitsUncertain: false,
+        grade: null,
       });
+      continue;
+    }
+    if (event.type === 'review.observed') {
+      const review = reviews.get(String(event['review']));
+      if (review !== undefined && (review.observed === null || event.ts >= review.observed.ts)) {
+        review.observed = event;
+      }
       continue;
     }
     if (event.type === 'review.ended') {
@@ -213,6 +232,11 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.grade = attempt.open ? null : gradeV1(attempt);
   }
 
+  for (const review of reviews.values()) {
+    review.commitsUncertain = commitSplitUncertain(review.observed);
+    review.grade = review.open ? null : gradeEvidence(review.observed, review.commitsUncertain);
+  }
+
   // The first Review started for an Attempt is its Review; there is never meant to be a second.
   for (const review of reviews.values()) {
     const attempt = attempts.get(review.attempt);
@@ -256,22 +280,27 @@ function gradeV1(attempt: ProjectedAttempt): Grade | null {
   if (endedInFailure(attempt)) {
     return 'failed';
   }
-  if (attempt.endReason !== 'done' || attempt.observed === null) {
+  return attempt.endReason === 'done' ? gradeEvidence(attempt.observed, attempt.commitsUncertain) : null;
+}
+
+/** The part of Grade v1 an Attempt and a Review share: how much of the human the snapshot shows. */
+function gradeEvidence(observed: StoredEvent | null, commitsUncertain: boolean): Grade | null {
+  if (observed === null) {
     return null;
   }
   // A snapshot that found no transcript is no evidence of a clean Attempt.
-  const transcripts = attempt.observed['transcripts'];
+  const transcripts = observed['transcripts'];
   if (Array.isArray(transcripts) && transcripts.length === 0) {
     return null;
   }
   // Guessing which commits are the Harness's would make the Grade itself a guess.
-  if (attempt.commitsUncertain) {
+  if (commitsUncertain) {
     return null;
   }
-  if (handCommitCount(attempt.observed) > 0) {
+  if (handCommitCount(observed) > 0) {
     return 'assisted';
   }
-  const followUps = attempt.observed['followUpTurns'];
+  const followUps = observed['followUpTurns'];
   return typeof followUps === 'number' && followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
 }
 

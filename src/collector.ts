@@ -1,14 +1,21 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
 import { claudeConfigDir, readClaudeActivity } from './claude-transcripts.js';
-import { classifyCommits, localCommits, readGitCommitOutputs, type Commit, type ObservedCommits } from './commits.js';
+import {
+  classifyCommits,
+  localCommits,
+  readGitCommitOutputs,
+  splitAtHead,
+  type Commit,
+  type ObservedCommits,
+} from './commits.js';
 import type { Harness } from './config.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
-import { project, type ProjectedAttempt } from './projection.js';
+import { project, type ProjectedAttempt, type ProjectedReview, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
-import type { ActivityWindow, HarnessActivity, RouteDrift, TokenBucket } from './transcripts.js';
+import type { ActivityWindow, HarnessActivity, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
 
 /** The collector source each Harness's snapshot names. */
 const HARNESS_SOURCE: Record<Harness, string> = {
@@ -17,7 +24,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 2;
+export const COLLECTOR_VERSION = 3;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -41,6 +48,24 @@ export interface ObservedEvent {
   routeDrift: RouteDrift[];
 }
 
+/** What the collector saw of one Review, over the Review's own window. */
+export interface ReviewObservedEvent {
+  type: 'review.observed';
+  review: string;
+  collector: ObservedEvent['collector'];
+  transcripts: ObservedEvent['transcripts'];
+  startedAt: string | null;
+  lastActivityAt: string | null;
+  humanTurns: number;
+  commandTurns: number;
+  followUpTurns: number;
+  /** The commits made since the Review started, split into the Review's Harness commits and Hand commits. */
+  commits: ObservedCommits;
+  tokens: TokenBucket[];
+  notionalCostUSD: number;
+  routeDrift: RouteDrift[];
+}
+
 export interface SweepResult {
   /** Attempts that got a new snapshot; an unchanged one is not written again. */
   collected: string[];
@@ -55,17 +80,21 @@ export interface SweepResult {
 export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?: boolean } = {}): SweepResult {
   const now = new Date();
   const events = store.readEvents();
-  const { attempts } = project(events);
+  const projection = project(events);
   const result: SweepResult = { collected: [], stale: [] };
 
-  for (const attempt of attempts) {
+  for (const attempt of projection.attempts) {
     let lastActivityAt = lastActivity(attempt);
     if (options.all === true || !attempt.settled) {
-      const collected = collectAttempt(store, attempts, attempt, env);
+      const collected = collectAttempt(store, projection, attempt, env);
       if (collected?.written === true) {
         result.collected.push(attempt.id);
       }
       lastActivityAt = collected?.snapshot.lastActivityAt ?? lastActivityAt;
+      // A Review is collected for as long as its Attempt isn't Settled, as its Attempt is.
+      if (attempt.review !== null && collectReview(store, projection, attempt.review, env)?.written === true) {
+        result.collected.push(attempt.review.id);
+      }
     }
     if (attempt.open && now.getTime() - Date.parse(lastActivityAt) >= STALE_AFTER_MS) {
       result.stale.push({ attempt: attempt.id, ticket: attempt.ticket, lastActivityAt });
@@ -76,9 +105,9 @@ export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?
 
 /** Collects one Attempt by id, as the wrapper does right after the end menu. */
 export function collectOne(store: EventStore, env: NodeJS.ProcessEnv, attemptId: string): ObservedEvent | null {
-  const { attempts } = project(store.readEvents());
-  const attempt = attempts.find((candidate) => candidate.id === attemptId);
-  return attempt === undefined ? null : (collectAttempt(store, attempts, attempt, env)?.snapshot ?? null);
+  const projection = project(store.readEvents());
+  const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
+  return attempt === undefined ? null : (collectAttempt(store, projection, attempt, env)?.snapshot ?? null);
 }
 
 /**
@@ -87,7 +116,7 @@ export function collectOne(store: EventStore, env: NodeJS.ProcessEnv, attemptId:
  */
 function collectAttempt(
   store: EventStore,
-  attempts: readonly ProjectedAttempt[],
+  projection: Projection,
   attempt: ProjectedAttempt,
   env: NodeJS.ProcessEnv,
 ): { snapshot: ObservedEvent; written: boolean } | null {
@@ -98,10 +127,10 @@ function collectAttempt(
   const worktree = attempt.started['worktree'];
   const activity =
     typeof worktree === 'string'
-      ? readActivity(harness, attempt, {
+      ? readActivity(harness, claudeConfigDirFor(attempt.started, env), {
           worktree,
           from: new Date(attempt.started.ts),
-          until: nextStartOnPath(attempts, attempt, worktree),
+          until: nextStartOnPath(projection, attempt.started, attempt.id, worktree),
           route: attempt.route,
         }, env)
       : null;
@@ -109,7 +138,18 @@ function collectAttempt(
   const path = typeof worktree === 'string' ? worktree : null;
   const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : null;
   const lookup = findPr({ repo: attempt.repo, branch, files, cwd: path ?? process.cwd(), env });
-  const commits = classifyCommits(lookup?.commits ?? localCommitsFor(attempt, path, env), readGitCommitOutputs(files));
+  const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
+  const reviewHead = reviewHeadOf(attempt.review);
+  let commits: ObservedCommits;
+  if (attempt.review === null) {
+    commits = classifyCommits(listed, readGitCommitOutputs(files));
+  } else if (path !== null && reviewHead !== null) {
+    // The Attempt's commits stop where its Review started.
+    commits = classifyWithin(listed, files, { cwd: path, env, head: reviewHead }, 'before');
+  } else {
+    // Without the Review's start there is no telling which commits are the Attempt's.
+    commits = { ...classifyCommits(listed, readGitCommitOutputs(files)), uncertain: true };
+  }
 
   const snapshot: ObservedEvent = {
     type: 'attempt.observed',
@@ -138,40 +178,122 @@ function collectAttempt(
   return { snapshot, written: !unchanged };
 }
 
-/** Reads the Attempt's Harness logs; each Harness decides where its home is. */
+/**
+ * Writes a whole `review.observed` snapshot, over the Review's own window: from its start until
+ * the next Attempt or Review in that worktree. Nothing is written when it matches the newest one.
+ */
+function collectReview(
+  store: EventStore,
+  projection: Projection,
+  review: ProjectedReview,
+  env: NodeJS.ProcessEnv,
+): { snapshot: ReviewObservedEvent; written: boolean } | null {
+  const harness = review.route.harness;
+  const worktree = review.started['worktree'];
+  if ((harness !== 'claude-code' && harness !== 'dsh-tui') || typeof worktree !== 'string') {
+    return null;
+  }
+  const activity = readActivity(harness, claudeConfigDirFor(review.started, env), {
+    worktree,
+    from: new Date(review.started.ts),
+    until: nextStartOnPath(projection, review.started, review.id, worktree),
+    route: review.route,
+  }, env);
+  const head = reviewHeadOf(review);
+  const branch = typeof review.started['branch'] === 'string' ? review.started['branch'] : null;
+  const ticket = (review.started['ticket'] ?? {}) as { repo?: unknown };
+  const repo = typeof ticket.repo === 'string' ? ticket.repo : null;
+
+  // Without the Review's start there is no telling which commits are its own.
+  let commits: ObservedCommits = { harness: [], hand: [], uncertain: true };
+  if (head !== null) {
+    const lookup = findPr({ repo, branch, files: activity.files, cwd: worktree, env });
+    const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
+    // Only what came after the Review started is the Review's, however the list was found.
+    commits = classifyWithin(listed, activity.files, { cwd: worktree, env, head }, 'after');
+  }
+
+  const snapshot: ReviewObservedEvent = {
+    type: 'review.observed',
+    review: review.id,
+    collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness], 'git', 'github'] },
+    transcripts: activity.files.map((file) => {
+      const sha256 = store.putBlob(file.content);
+      return { path: file.path, sha256, copiedTo: `blobs/${sha256}.zst`, subagent: file.subagent };
+    }),
+    startedAt: activity.startedAt,
+    lastActivityAt: activity.lastActivityAt,
+    humanTurns: activity.humanTurns,
+    commandTurns: activity.commandTurns,
+    followUpTurns: activity.followUpTurns,
+    commits,
+    tokens: activity.tokens,
+    notionalCostUSD: activity.notionalCostUSD,
+    routeDrift: activity.routeDrift,
+  };
+  const unchanged = review.observed !== null && isDeepStrictEqual(withoutEnvelope(review.observed), snapshot);
+  if (!unchanged) {
+    store.append(snapshot);
+  }
+  return { snapshot, written: !unchanged };
+}
+
+/**
+ * Classifies one side of a Review's start: the commits before it for the Attempt, after it for
+ * the Review. A commit the worktree doesn't have can't be placed, so it makes the split uncertain.
+ */
+function classifyWithin(
+  listed: readonly Commit[],
+  files: readonly TranscriptFile[],
+  at: { cwd: string; env: NodeJS.ProcessEnv; head: string },
+  side: 'before' | 'after',
+): ObservedCommits {
+  const split = splitAtHead(listed, at);
+  const classified = classifyCommits(split[side], readGitCommitOutputs(files));
+  return { ...classified, uncertain: classified.uncertain || split.unknown };
+}
+
+/** The branch's HEAD as the Review started, or null when the wrapper couldn't read it. */
+function reviewHeadOf(review: ProjectedReview | null): string | null {
+  const head = review?.started['head'];
+  return typeof head === 'string' && head !== '' ? head : null;
+}
+
+/** Reads a Harness's logs; each Harness decides where its home is. */
 function readActivity(
   harness: Harness,
-  attempt: ProjectedAttempt,
+  claudeConfigDir: string,
   window: Omit<ActivityWindow, 'home'>,
   env: NodeJS.ProcessEnv,
 ): HarnessActivity {
   switch (harness) {
     case 'claude-code':
-      return readClaudeActivity({ ...window, home: claudeConfigDirFor(attempt, env) });
+      return readClaudeActivity({ ...window, home: claudeConfigDir });
     case 'dsh-tui':
       return readDshActivity({ ...window, home: dshHome(env) });
   }
 }
 
 /**
- * Where a Claude Attempt's transcripts landed: the config dir recorded at launch, since a
- * profile can move it away from the environment's default.
+ * Where a Claude Attempt's or Review's transcripts landed: the config dir recorded at launch,
+ * since a profile can move it away from the environment's default.
  */
-function claudeConfigDirFor(attempt: ProjectedAttempt, env: NodeJS.ProcessEnv): string {
-  const launch = (attempt.started['launch'] ?? {}) as { claudeConfigDir?: unknown };
+function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): string {
+  const launch = (started['launch'] ?? {}) as { claudeConfigDir?: unknown };
   return typeof launch.claudeConfigDir === 'string' ? launch.claudeConfigDir : claudeConfigDir(env);
 }
 
-/** The next Attempt that started in the same worktree path ends this one's window. */
-function nextStartOnPath(
-  attempts: readonly ProjectedAttempt[],
-  attempt: ProjectedAttempt,
-  worktree: string,
-): Date | null {
-  const later = attempts
+/**
+ * The next Attempt or Review that started in the same worktree path ends this one's window. An
+ * Attempt's own Review counts, so the Attempt's window stops where its Review begins.
+ */
+function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: string, worktree: string): Date | null {
+  const later = [
+    ...projection.attempts.map((other) => ({ id: other.id, started: other.started })),
+    ...projection.reviews.map((other) => ({ id: other.id, started: other.started })),
+  ]
     .filter(
-      (other) =>
-        other.id !== attempt.id && other.started['worktree'] === worktree && other.started.ts > attempt.started.ts,
+      (other) => other.id !== selfId && other.started['worktree'] === worktree && other.started.ts > started.ts,
     )
     .map((other) => other.started.ts)
     .sort();
