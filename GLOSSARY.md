@@ -47,7 +47,7 @@ One run of one Route against a Ticket, in its own worktree. A Ticket has one or 
 _Avoid_: Run, session, try
 
 **Review**:
-One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, commits those fixes to the branch, and reports the judgement calls to the human. A Review is not an Attempt and not a Planning session.
+One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session.
 _Avoid_: Code review step, review attempt
 
 **In flight**:
@@ -127,7 +127,7 @@ The verdict on one Attempt or one Review, judged by how much of the human it too
 _Avoid_: Success, score, result
 
 **Review result**:
-What a Review found in one Attempt's work: how many findings that break a documented rule it fixed, and how many judgement calls it raised. It sits beside the Attempt's Grade and is never blended into it.
+What a Review found in one Attempt's work: how many findings that break a documented rule it fixed, how many judgement calls it raised (applied and left together), and how many of those it applied. It sits beside the Attempt's Grade and is never blended into it.
 _Avoid_: Review grade, review score
 
 **Follow-up turn**:

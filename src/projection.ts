@@ -332,9 +332,13 @@ function reviewResultOf(observed: StoredEvent | null): ReviewResult | null {
   if (typeof result !== 'object' || result === null) {
     return null;
   }
-  const { fixed, judgementCalls } = result as { fixed?: unknown; judgementCalls?: unknown };
+  const { fixed, judgementCalls, applied } = result as { fixed?: unknown; judgementCalls?: unknown; applied?: unknown };
   return Number.isInteger(fixed) && Number.isInteger(judgementCalls)
-    ? { fixed: fixed as number, judgementCalls: judgementCalls as number }
+    ? {
+        fixed: fixed as number,
+        judgementCalls: judgementCalls as number,
+        applied: Number.isInteger(applied) ? (applied as number) : null,
+      }
     : null;
 }
 

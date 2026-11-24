@@ -309,6 +309,7 @@ interface ReviewReport extends Omit<ReportModel, 'needsYou'> {
     withResult: number;
     avgFixed: number | null;
     avgJudgementCalls: number | null;
+    avgApplied: number | null;
   }>;
   reviewGrades: Array<{
     name: string;
@@ -324,7 +325,7 @@ interface ReviewReport extends Omit<ReportModel, 'needsYou'> {
 function seedReviews(env: TestEnv, withReviews = true): void {
   const only = (spec: ReviewedSpec): ReviewedSpec => (withReviews ? spec : { ...spec, review: undefined });
   const opusHigh = { tier: 'opus-high', route: OPUS };
-  reviewed(env, only({ attempt: 'att_a', issue: 1, review: opusHigh, said: 'Review result: fixed 3, judgement calls 1' }));
+  reviewed(env, only({ attempt: 'att_a', issue: 1, review: opusHigh, said: 'Judgement calls applied: 1\nReview result: fixed 3, judgement calls 1' }));
   reviewed(env, only({ attempt: 'att_b', issue: 2, review: opusHigh, said: 'Review result: fixed 1, judgement calls 4', followUps: 3 }));
   reviewed(env, only({ attempt: 'att_c', issue: 3, route: OPUS, tier: 'opus-medium', review: { tier: 'flash-high', route: HAIKU, override: true }, said: 'I looked around.' }));
   reviewed(env, only({ attempt: 'att_d', issue: 4, review: opusHigh }));
@@ -338,8 +339,8 @@ test('cph report groups Review results by the Attempt\'s Tier and Review Grades 
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReviewReport;
   assert.deepEqual(report.reviewResults, [
-    { name: 'sonnet-high', reviewed: 3, withResult: 2, avgFixed: 2, avgJudgementCalls: 2.5 },
-    { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null },
+    { name: 'sonnet-high', reviewed: 3, withResult: 2, avgFixed: 2, avgJudgementCalls: 2.5, avgApplied: 1 },
+    { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null, avgApplied: null },
   ]);
   assert.deepEqual(report.reviewGrades, [
     { name: 'flash-high', reviews: 1, clean: 1, assisted: 0, failed: 0, ungraded: 0, overrides: 1 },
@@ -378,8 +379,8 @@ test('cph report prints the Review sections after the Tier table, and nothing fo
   const results = text.indexOf('Review results by the Attempt\'s Tier');
   const grades = text.indexOf('Review Grades by the Review\'s Tier');
   assert.ok(tierTable > 0 && results > tierTable && grades > results, `sections out of order:\n${text}`);
-  assert.match(text, /sonnet-high +3 +2 +2\.0 +2\.5\b/);
-  assert.match(text, /opus-medium +1 +0 +- +-/);
+  assert.match(text, /sonnet-high +3 +2 +2\.0 +2\.5 +1\.0\b/);
+  assert.match(text, /opus-medium +1 +0 +- +- +-/);
   assert.match(text, /opus-high +3 +1 +1 +0 +1 +0\b/);
 
   const bare = createTestEnv();

@@ -51,6 +51,8 @@ export interface ReviewResultRow {
   withResult: number;
   avgFixed: number | null;
   avgJudgementCalls: number | null;
+  /** Averaged only over the results that recorded `applied`. */
+  avgApplied: number | null;
 }
 
 /** Review Grades for the Reviews that ran on one Tier. */
@@ -157,6 +159,7 @@ function reviewResultRows(attempts: readonly ProjectedAttempt[], config: Config)
     withResult: group.results.length,
     avgFixed: average(group.results.map((result) => result.fixed)),
     avgJudgementCalls: average(group.results.map((result) => result.judgementCalls)),
+    avgApplied: average(group.results.flatMap((result) => (result.applied === null ? [] : [result.applied]))),
   }));
 }
 
@@ -183,6 +186,10 @@ function inLadderOrder<T>(groups: Map<string, T>, config: Config): Array<[string
     ...ladder.filter((name) => groups.has(name)).map((name): [string, T] => [name, groups.get(name)!]),
     ...[...groups].filter(([name]) => !ladder.includes(name)),
   ];
+}
+
+function oneDecimal(value: number | null): string {
+  return value === null ? '-' : value.toFixed(1);
 }
 
 function average(values: readonly number[]): number | null {
@@ -250,13 +257,14 @@ export function renderReport(report: ReportModel): string {
       '',
       "Review results by the Attempt's Tier",
       ...table(
-        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement'],
+        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement', 'avg applied'],
         report.reviewResults.map((row) => [
           row.name,
           String(row.reviewed),
           String(row.withResult),
-          row.avgFixed === null ? '-' : row.avgFixed.toFixed(1),
-          row.avgJudgementCalls === null ? '-' : row.avgJudgementCalls.toFixed(1),
+          oneDecimal(row.avgFixed),
+          oneDecimal(row.avgJudgementCalls),
+          oneDecimal(row.avgApplied),
         ]),
       ),
     );
