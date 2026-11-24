@@ -110,6 +110,8 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
         'worktree',
         'create',
         ...where,
+        '--name',
+        worktreeName(request.kind, request.issue),
         '--issue',
         String(request.issue),
         '--agent',
@@ -178,6 +180,11 @@ function writeBackScore(request: LaunchRequest, labels: readonly string[], optio
 /** The skill command the session starts on, which is also the prompt Orca passes to the wrapper. */
 export function promptFor(kind: BuildKind, issue: number): string {
   return kind === 'implement' ? `/implement ${issue}` : `/diagnosing-bugs ${issue}`;
+}
+
+/** The name Orca gives the new worktree, which it requires on every create. */
+export function worktreeName(kind: BuildKind, issue: number): string {
+  return `${kind}-${issue}`;
 }
 
 /** `claude` or `dsh`, the value Orca's `worktree create --agent` takes. */
