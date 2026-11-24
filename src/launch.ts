@@ -49,8 +49,8 @@ export interface LaunchPreview {
   score: TicketScore;
   /** The Router's own pick from the rule table. */
   pick: Tier;
-  /** The Tier a launch runs on without an Override: the carried Tier, or else the Router's pick. */
-  starting: Tier;
+  /** The Tier a launch defaults to without an Override: the carried Tier, or else the Router's pick (the Starting Tier). */
+  defaultTier: Tier;
   chosen: ChosenRoute;
 }
 
@@ -165,8 +165,8 @@ export function previewLaunch(
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
   const pick = pickTier(config, score);
-  const starting = carriedTier(new EventStore({ env: options.env }).readEvents(), config, request) ?? pick;
-  return { issue, score, pick, starting, chosen: chooseRoute(config, request, starting, score) };
+  const defaultTier = carriedTier(new EventStore({ env: options.env }).readEvents(), config, request) ?? pick;
+  return { issue, score, pick, defaultTier, chosen: chooseRoute(config, request, defaultTier, score) };
 }
 
 /**
@@ -251,7 +251,7 @@ export function orcaAgentFor(route: RouteChoice): 'claude' | 'dsh' {
 function chooseRoute(
   config: Config,
   request: LaunchRequest,
-  starting: Tier,
+  defaultTier: Tier,
   score: TicketScore,
 ): ChosenRoute {
   const unscored = isUnscored(score);
@@ -269,7 +269,7 @@ function chooseRoute(
     const tier = tierByName(config, request.escalation.toTier);
     return { route: routeChoice(tier), tier: tier.name, tags: tags([]), override: false };
   }
-  return { route: routeChoice(starting), tier: starting.name, tags: tags([]), override: false };
+  return { route: routeChoice(defaultTier), tier: defaultTier.name, tags: tags([]), override: false };
 }
 
 function mergeScore(labels: readonly string[], request: LaunchRequest): TicketScore {
