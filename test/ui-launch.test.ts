@@ -290,3 +290,43 @@ test('ready Tickets list Implement first, and Diagnose first when labelled bug',
     ['diagnose', 'implement'],
   ]);
 });
+
+test('after an abandon with Blame = spec, the pick API starts on the carried Tier and so does the launch', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+  env.appendEvent({
+    v: 1,
+    id: 'evt_started',
+    ts: '2026-11-22T09:30:00Z',
+    type: 'attempt.started',
+    attempt: 'att_one',
+    phase: 'build',
+    kind: 'implement',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: env.worktree,
+    tier: 'sonnet-high',
+    route: { ...SONNET, harnessVersion: null },
+  });
+  env.appendEvent({
+    v: 1,
+    id: 'evt_ended',
+    ts: '2026-11-22T10:00:00Z',
+    type: 'attempt.ended',
+    attempt: 'att_one',
+    via: 'cph abandon',
+    reason: 'abandoned',
+    routeAgain: null,
+    blame: 'spec',
+  });
+
+  const ui = await env.startUi();
+  const pick = (await ui.getJson('api/pick?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
+  assert.deepEqual(pick['pick'], { name: 'sonnet-high', route: SONNET });
+
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  const [launch] = env.readPendingLaunches();
+  assert.equal(launch!['tier'], 'sonnet-high');
+  assert.equal(launch!['override'], false);
+});

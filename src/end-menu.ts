@@ -6,17 +6,34 @@ const CTRL_D = '\u0004';
 /** The terminal closed (or stdin ended) before the menu was answered. */
 export const HANGUP = Symbol('hangup');
 
+/** The menu's answers, plus the note an escalating human typed (null when none). */
+export interface MenuAnswers extends EndAnswers {
+  escalationNote: string | null;
+}
+
+export interface EndMenuOptions {
+  /** Why escalating is refused here, shown if `e` is pressed; null when escalation can go ahead. */
+  escalationRefusal: string | null;
+}
+
 /**
- * The one-key end menu: done / abandon, then the optional "route again?" and Blame
- * questions, where any other key skips. Ctrl-C or Ctrl-D leaves with whatever is answered.
+ * The one-key end menu: done / escalate / abandon, then the optional "route again?" and Blame
+ * questions, where any other key skips. Escalating then asks for an optional note, ended by
+ * Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
  */
-export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
+export async function askEndMenu(
+  options: EndMenuOptions = { escalationRefusal: null },
+): Promise<MenuAnswers | typeof HANGUP> {
   const output = process.stdout;
   const keys = new KeyReader(process.stdin);
   const answers: EndAnswers = { ...NO_ANSWERS };
+  let escalationNote: string | null = null;
 
   try {
-    output.write('\r\nEnd of Attempt: [d]one  [a]bandon ');
+    const askReason = (): void => {
+      output.write('\r\nEnd of Attempt: [d]one  [e]scalate  [a]bandon ');
+    };
+    askReason();
     for (;;) {
       const key = await keys.next();
       if (key === HANGUP) {
@@ -24,7 +41,22 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
       }
       if (key === CTRL_C || key === CTRL_D) {
         output.write('\r\n');
-        return answers;
+        return { ...answers, escalationNote };
+      }
+      if (key.toLowerCase() === 'e' && options.escalationRefusal !== null) {
+        output.write(`\r\n${options.escalationRefusal}\r\n`);
+        askReason();
+        continue;
+      }
+      if (key.toLowerCase() === 'e') {
+        answers.reason = 'escalated';
+        output.write('escalated\r\n');
+        const note = await askNote(keys, output);
+        if (note === HANGUP) {
+          return HANGUP;
+        }
+        escalationNote = note;
+        break;
       }
       const reason = REASON_KEYS[key.toLowerCase()];
       if (reason !== undefined) {
@@ -42,7 +74,7 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
     answers.routeAgain = again.toLowerCase() === 'y' ? true : again.toLowerCase() === 'n' ? false : null;
     output.write(`${answers.routeAgain === null ? 'skipped' : answers.routeAgain ? 'yes' : 'no'}\r\n`);
     if (again === CTRL_C || again === CTRL_D) {
-      return answers;
+      return { ...answers, escalationNote };
     }
 
     output.write('Blame? [r]oute  [s]pec  [e]nvironment  (other key skips) ');
@@ -52,9 +84,39 @@ export async function askEndMenu(): Promise<EndAnswers | typeof HANGUP> {
     }
     answers.blame = BLAME_KEYS[blame.toLowerCase()] ?? null;
     output.write(`${answers.blame ?? 'skipped'}\r\n`);
-    return answers;
+    return { ...answers, escalationNote };
   } finally {
     keys.close();
+  }
+}
+
+/**
+ * Reads the optional note for the next Attempt, echoing it, until Enter. Backspace edits it, and
+ * Ctrl-C or Ctrl-D ends it early with what was typed. Null when nothing was typed.
+ */
+async function askNote(keys: KeyReader, output: NodeJS.WritableStream): Promise<string | null | typeof HANGUP> {
+  output.write('Note for the next Attempt (Enter skips): ');
+  let note = '';
+  for (;;) {
+    const key = await keys.next();
+    if (key === HANGUP) {
+      return HANGUP;
+    }
+    if (key === '\r' || key === '\n' || key === CTRL_C || key === CTRL_D) {
+      output.write('\r\n');
+      return note.trim() === '' ? null : note.trim();
+    }
+    if (key === '\u007f' || key === '\b') {
+      if (note !== '') {
+        note = Array.from(note).slice(0, -1).join('');
+        output.write('\b \b');
+      }
+      continue;
+    }
+    if (key >= ' ') {
+      note += key;
+      output.write(key);
+    }
   }
 }
 

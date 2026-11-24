@@ -59,6 +59,8 @@ export interface PendingLaunch {
   note: string | null;
   prevAttempt: string | null;
   escalation: { fromTier: string; toTier: string } | null;
+  /** The note an escalating human left, which is also in the prompt; null when there was none. */
+  escalationNote: string | null;
   prompt: string;
 }
 

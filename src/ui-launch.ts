@@ -96,11 +96,12 @@ export function readPick(url: URL, context: Context): LaunchPick {
 
   const config = configFromEnv(context.env);
   const preview = previewLaunch({ kind: 'implement', repo, issue, size, verifiable }, context, config);
-  const { score, pick } = preview;
+  // The Tier a launch with no Override runs: the carried Tier after a spec abandon, else the pick.
+  const { score, starting } = preview;
   return {
     score: { ...score, unscored: isUnscored(score) },
     missing: missingScore(preview.issue.labels),
-    pick: { name: pick.name, route: routeChoice(pick) },
+    pick: { name: starting.name, route: routeChoice(starting) },
     ladder: config.ladder.map((tier) => ({ name: tier.name, route: routeChoice(tier) })),
     efforts: HARNESS_EFFORTS,
   };

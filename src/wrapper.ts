@@ -3,11 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { canonical, findEnd, NO_ANSWERS, recordEnd } from './attempt.js';
+import { canonical, findEnd, NO_ANSWERS, recordEnd, type EndAnswers } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
 import type { Harness, Route, RouteChoice } from './config.js';
 import { dshLaunchArgs, writeDshPrefs } from './dsh.js';
+import {
+  escalationRefusal,
+  launchPrepared,
+  prepareEscalation,
+  type PreparedEscalation,
+} from './escalate.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError } from './errors.js';
 import { spawnInherited, tryRunCommand } from './exec.js';
@@ -47,7 +53,7 @@ interface StartedEvent {
   phase: 'build';
   kind: BuildKind;
   spec: { title: string; bodySha256: string; issueUpdatedAt: string };
-  prompt: { sha256: string; escalationNote: null };
+  prompt: { sha256: string; escalationNote: string | null };
   base: { branch: string; sha: string };
   worktree: string;
   branch: string;
@@ -193,7 +199,8 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     phase: 'build',
     kind: launch.kind,
     spec: launch.spec,
-    prompt: { sha256: store.putBlob(prompt), escalationNote: null },
+    // Pending records from before Escalation had a note field carry none.
+    prompt: { sha256: store.putBlob(prompt), escalationNote: launch.escalationNote ?? null },
     base: git.base,
     worktree: resolve(cwd),
     branch: git.branch,
@@ -226,7 +233,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   store.append(event);
   deletePendingLaunch(store, key);
 
-  return runAttempt(store, event.attempt, env, (onSpawn) =>
+  return runAttempt(store, event.attempt, env, cwd, (onSpawn) =>
     spawnHarness({ route: launch.route, binary: targetBinary, env: targetEnv, sessionId, prompt, argv, invokedHarness, cwd, onSpawn }),
   );
 }
@@ -422,6 +429,7 @@ async function runAttempt(
   store: EventStore,
   attempt: string,
   env: NodeJS.ProcessEnv,
+  cwd: string,
   launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
 ): Promise<number> {
   let harness: ChildProcess | null = null;
@@ -445,17 +453,54 @@ async function runAttempt(
     process.off('SIGINT', ignoreInterrupt);
 
     if (findEnd(store.readEvents(), attempt) === null) {
-      const answers = await askEndMenu();
-      if (answers === HANGUP) {
+      const menu = await askEndMenu({ escalationRefusal: escalationRefusal(store, env, attempt) });
+      if (menu === HANGUP) {
         return hangUp();
       }
-      recordEnd(store, attempt, 'menu', answers);
+      const { escalationNote, ...answers } = menu;
+      if (answers.reason === 'escalated') {
+        escalateFromMenu(store, attempt, answers, escalationNote, env, cwd);
+      } else {
+        recordEnd(store, attempt, 'menu', answers);
+      }
     }
     collectAfterEnd(store, attempt, env);
     return code;
   } finally {
     process.off('SIGHUP', hangUp);
     process.off('SIGINT', ignoreInterrupt);
+  }
+}
+
+/**
+ * Escalates from the end menu: the next rung is checked and its issue read before the end is
+ * recorded, so a failure leaves the Attempt open rather than ended with nothing started after it.
+ */
+function escalateFromMenu(
+  store: EventStore,
+  attempt: string,
+  answers: EndAnswers,
+  note: string | null,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): void {
+  let prepared: PreparedEscalation;
+  try {
+    prepared = prepareEscalation(store, { env, cwd }, attempt, { to: null, note });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`cph: could not escalate ${attempt} (${message}); it is still open, so run \`cph escalate\` or \`cph abandon\`\n`);
+    return;
+  }
+
+  recordEnd(store, attempt, 'menu', answers);
+  try {
+    launchPrepared(prepared, { env, cwd });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(
+      `cph: escalated ${attempt} but could not start the next Attempt (${message}); run \`cph start ${prepared.plan.issue} --tier ${prepared.plan.toTier}\`\n`,
+    );
   }
 }
 
