@@ -104,6 +104,22 @@ test('the starting point is the first sample in the window when none came before
   assert.deepEqual(snapshot.sevenDay, { startPct: 6, endPct: 7, resetsAt: RESET_7D, rolledOver: false });
 });
 
+test('a sample from before the Attempt whose window had already reset is not its starting point', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  new SessionFixture(env.claudeConfig, env.worktree).human(at(1), 'go').assistant(at(6), 'claude-sonnet-5-5', 'high', { output: 1 }).write();
+  sample(env, -600, 'sess-x', 80, 30, { fiveHour: '2026-11-20T04:00:00.000Z' }); // its 5h window ended before the Attempt
+  sample(env, 2, 'sess-x', 5, 31);
+  sample(env, 6, 'sess-x', 9, 32);
+
+  await env.runCli(['collect']);
+
+  const snapshot = quota(env);
+  assert.deepEqual(snapshot.fiveHour, { startPct: 5, endPct: 9, resetsAt: RESET_5H, rolledOver: false });
+  assert.deepEqual(snapshot.sevenDay, { startPct: 30, endPct: 32, resetsAt: RESET_7D, rolledOver: false });
+});
+
 test('a window that reset during the Attempt is marked, since its percentages no longer subtract', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

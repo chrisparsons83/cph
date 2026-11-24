@@ -245,7 +245,10 @@ export function observeQuota(samples: readonly QuotaSample[], query: QuotaWindow
     const readings = (list: readonly QuotaSample[]): Array<{ at: string; reading: WindowReading }> =>
       list.flatMap((sample) => (sample[window] === null ? [] : [{ at: sample.timestamp, reading: sample[window] }]));
     const inWindow = readings(inside);
-    const start = readings(before).at(-1) ?? inWindow[0];
+    // A reading whose window reset before the Attempt began describes a window that no longer exists.
+    const lastBefore = readings(before).at(-1);
+    const liveBefore = lastBefore !== undefined && Date.parse(lastBefore.reading.resetsAt) > from ? lastBefore : undefined;
+    const start = liveBefore ?? inWindow[0];
     const end = inWindow.at(-1) ?? start;
     if (start === undefined || end === undefined) return null;
     const drift = Math.abs(Date.parse(end.reading.resetsAt) - Date.parse(start.reading.resetsAt));
