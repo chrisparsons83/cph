@@ -46,6 +46,10 @@ _Avoid_: Testable, checked
 One run of one Route against a Ticket, in its own worktree. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
 
+**Review**:
+One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, commits those fixes to the branch, and reports the judgement calls to the human. A Review is not an Attempt and not a Planning session.
+_Avoid_: Code review step, review attempt
+
 **In flight**:
 Said of an Attempt that has started and not yet ended.
 _Avoid_: Running, active
@@ -92,11 +96,11 @@ The Claude subscription quota left before the next reset. Quota left over at a r
 _Avoid_: Budget, allowance
 
 **Router**:
-The part that picks the Route for a Ticket's first Attempt.
+The part that picks the Route for a Ticket's first Attempt, and for a Review. Each has its own rule table.
 _Avoid_: Classifier, dispatcher
 
 **Rule table**:
-The hand-written map from a Ticket's Size and Verifiable values to its Starting Tier.
+A hand-written map from a Ticket's Size and Verifiable values to a Tier. One rule table gives the Starting Tier; another gives the Tier a Review runs on.
 _Avoid_: Matrix, scoring table
 
 **Starting Tier**:
@@ -118,8 +122,12 @@ _Avoid_: Custom route, experimental tier
 ### Outcomes
 
 **Grade**:
-The verdict on one Attempt, judged by how much of the human it took: clean, assisted, or failed. Computed from recorded signals, never stored as fact.
+The verdict on one Attempt or one Review, judged by how much of the human it took: clean, assisted, or failed. Computed from recorded signals, never stored as fact. Review Grades are kept apart from Attempt Grades.
 _Avoid_: Success, score, result
+
+**Review result**:
+What a Review found in one Attempt's work: how many findings that break a documented rule it fixed, and how many judgement calls it raised. It sits beside the Attempt's Grade and is never blended into it.
+_Avoid_: Review grade, review score
 
 **Follow-up turn**:
 A message the human sends to an Attempt after the first one that asks for real work, not just a routine command.
@@ -130,7 +138,7 @@ A commit on an Attempt's branch that the Harness did not make.
 _Avoid_: Manual fix, human commit
 
 **Blame**:
-The human's optional judgement of why they had to step into an Attempt: the Route, the spec, or the environment.
+The human's optional judgement of why they had to step into an Attempt: the Route, the spec, or the environment. The environment is everything the Attempt runs inside other than the Route and the spec: skills, tooling, the repo and the machine.
 _Avoid_: Fault, cause
 
 **Settled**:
