@@ -8,14 +8,10 @@ import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
 import type { Harness, Route, RouteChoice } from './config.js';
 import { dshLaunchArgs, writeDshPrefs } from './dsh.js';
-import {
-  escalationRefusal,
-  launchPrepared,
-  prepareEscalation,
-  type PreparedEscalation,
-} from './escalate.js';
+import { escalate, escalationRefusal } from './escalate.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
-import { CphError } from './errors.js';
+import { CphError, messageOf } from './errors.js';
+import type { LaunchOptions } from './launch.js';
 import { spawnInherited, tryRunCommand } from './exec.js';
 import { readGitContext } from './git.js';
 import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
@@ -459,7 +455,7 @@ async function runAttempt(
       }
       const { escalationNote, ...answers } = menu;
       if (answers.reason === 'escalated') {
-        escalateFromMenu(store, attempt, answers, escalationNote, env, cwd);
+        escalateFromMenu(store, attempt, answers, escalationNote, { env, cwd });
       } else {
         recordEnd(store, attempt, 'menu', answers);
       }
@@ -473,35 +469,25 @@ async function runAttempt(
 }
 
 /**
- * Escalates from the end menu: the next rung is checked and its issue read before the end is
- * recorded, so a failure leaves the Attempt open rather than ended with nothing started after it.
+ * Escalates from the end menu: the next Attempt is launched first and the end recorded after, so
+ * a refusal or failed launch leaves this Attempt open for `cph escalate` to try again.
  */
 function escalateFromMenu(
   store: EventStore,
   attempt: string,
   answers: EndAnswers,
   note: string | null,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
+  options: LaunchOptions,
 ): void {
-  let prepared: PreparedEscalation;
   try {
-    prepared = prepareEscalation(store, { env, cwd }, attempt, { to: null, note });
+    escalate(store, options, attempt, { to: null, note });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`cph: could not escalate ${attempt} (${message}); it is still open, so run \`cph escalate\` or \`cph abandon\`\n`);
+    process.stderr.write(
+      `cph: could not escalate ${attempt} (${messageOf(error)}); run \`cph escalate\` or \`cph abandon\`\n`,
+    );
     return;
   }
-
   recordEnd(store, attempt, 'menu', answers);
-  try {
-    launchPrepared(prepared, { env, cwd });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(
-      `cph: escalated ${attempt} but could not start the next Attempt (${message}); run \`cph start ${prepared.plan.issue} --tier ${prepared.plan.toTier}\`\n`,
-    );
-  }
 }
 
 /** A failed collection must not cost the Attempt its exit code; `cph collect` retries it. */

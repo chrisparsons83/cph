@@ -388,8 +388,8 @@ function LaunchView({
   if (error) return <p className="blocked">{error.message}</p>;
   if (data === undefined) return <p className="muted">Asking the Router…</p>;
 
-  const selected = overrideTier ?? data.pick.name;
-  const route = offLadderRoute ?? data.pick.route;
+  const selected = overrideTier ?? data.defaultTier.name;
+  const route = offLadderRoute ?? data.defaultTier.route;
   return (
     <form
       className="launch"
@@ -401,7 +401,7 @@ function LaunchView({
           kind,
           size,
           verifiable,
-          tier: selected === OFF_LADDER || selected === data.pick.name ? null : selected,
+          tier: selected === OFF_LADDER || selected === data.defaultTier.name ? null : selected,
           route: selected === OFF_LADDER ? route : null,
         });
       }}
@@ -429,7 +429,7 @@ function LaunchView({
         </select>
       )}
       <span>
-        Router picks {data.pick.name}
+        Starts on {data.defaultTier.name}
         {data.score.unscored && <span className="muted"> (unscored)</span>}
       </span>
       <select
@@ -437,8 +437,8 @@ function LaunchView({
         value={selected}
         onChange={(event) => {
           const value = event.target.value;
-          setOverrideTier(value === data.pick.name ? null : value);
-          if (value === OFF_LADDER && offLadderRoute === null) setOffLadderRoute(data.pick.route);
+          setOverrideTier(value === data.defaultTier.name ? null : value);
+          if (value === OFF_LADDER && offLadderRoute === null) setOffLadderRoute(data.defaultTier.route);
         }}
       >
         {data.ladder.map((tier) => (

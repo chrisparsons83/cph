@@ -80,20 +80,24 @@ drops Orca's Claude-only arguments, and starts `dsh-tui . -- <skill command>`.
   tag `off-ladder`;
 - `--note <text>` is logged on the Attempt.
 
-When Claude exits, a one-key end menu asks done / escalate / abandon, then the optional "route
-again?" and Blame questions (any other key skips), and appends `attempt.ended`. Escalating asks
-for an optional note (Enter skips), then starts the next Attempt one Tier up with the same kind;
-at the top Tier it is refused with a message. Closing the tab records the end with no reason.
+When Claude exits, a one-key end menu asks done / escalate / abandon, then for done or abandon the
+optional "route again?" and Blame questions (any other key skips), and appends `attempt.ended`. Escalating asks
+only for an optional note (Enter skips), then starts the next Attempt one Tier up with the same
+kind; at the top Tier it is refused with a message. If the next Attempt can't be started, the
+Attempt stays open, so `cph escalate` can try again. Closing the tab records the end with no reason.
 From a worktree's shell:
 
 - `cph done` and `cph abandon [--blame route|spec|environment]` end that worktree's Attempt
   (the end menu is then skipped);
 - `cph escalate [--to <tier>] [--note <text>]` ends it as escalated and starts the next Attempt
   on the next Tier up, or on the named higher one. The note is logged and added to the next
-  Attempt's prompt. Escalating an Off-Ladder Attempt is refused. An Attempt abandoned with Blame =
-  spec makes the next launch for that Ticket start on the same Tier, not the Router's pick;
+  Attempt's prompt. Escalating an Off-Ladder Attempt is refused;
 - `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]` appends a
   correction (`attempt.annotated`) afterwards.
+
+A spec gap is not an Escalation: after an Attempt is abandoned with Blame = spec, the next launch
+of the same kind for that Ticket (page or `cph start`) starts on the same Tier, not the Router's
+pick. An Override still wins.
 
 After the end menu, the wrapper collects the Attempt. For Claude Code it reads every transcript
 in the worktree's project folder (and subagent files); for dsh it reads every top-level session

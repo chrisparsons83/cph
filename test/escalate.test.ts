@@ -31,7 +31,7 @@ function eventsOf(env: TestEnv): Event[] {
   return (env.events() as Event[]).filter((event) => event.type !== 'attempt.observed');
 }
 
-test('cph escalate ends the Attempt as escalated and starts the next rung with the same kind and note', async (t) => {
+test('cph escalate ends the Attempt as escalated and starts the next Tier with the same kind and note', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   seedStarted(env, 'att_one', 'haiku-high');
@@ -48,7 +48,7 @@ test('cph escalate ends the Attempt as escalated and starts the next rung with t
   assert.equal(ended?.['via'], 'cph escalate');
 
   const [launch] = env.readPendingLaunches();
-  assert.ok(launch, 'a pending launch for the next rung was written');
+  assert.ok(launch, 'a pending launch for the next Tier was written');
   assert.equal(launch['kind'], 'implement');
   assert.equal(launch['tier'], 'sonnet-high');
   assert.equal(launch['prevAttempt'], 'att_one');
@@ -75,7 +75,7 @@ test('escalating from the top Tier is refused with a message, and nothing is wri
   assert.equal(env.logs('orca-ide').filter((call) => call.argv[1] === 'create').length, 0);
 });
 
-test('--to must name a Tier above the current one, and a higher Tier skips rungs', async (t) => {
+test('--to must name a Tier above the current one, and a higher Tier skips Tiers', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   seedStarted(env, 'att_one', 'sonnet-high');
@@ -188,6 +188,32 @@ test('after an abandon with Blame = spec, the next launch defaults to the same T
   });
 });
 
+test('a cph escalate whose launch fails leaves the Attempt open, so it can be run again', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedStarted(env, 'att_one', 'haiku-high');
+
+  const failed = await env.runCli(['escalate'], { env: { STUB_ORCA_CREATE_FAIL: '1' } });
+  assert.notEqual(failed.code, 0);
+  assert.match(failed.output, /could not start the next Attempt .*att_one is still open/);
+  assert.equal(eventsOf(env).length, 1);
+  assert.deepEqual(env.readPendingLaunches(), []);
+
+  const retried = await env.runCli(['escalate']);
+  assert.equal(retried.code, 0, retried.output);
+  assert.equal(eventsOf(env).find((event) => event.type === 'attempt.ended')?.['reason'], 'escalated');
+});
+
+test('the carried Tier only applies to a launch of the same kind', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedStarted(env, 'att_one', 'sonnet-high');
+  seedEnded(env, 'att_one', 'abandoned', 'spec');
+
+  assert.equal((await env.runCli(['start', '42', '--kind', 'diagnose'])).code, 0);
+  assert.equal(env.readPendingLaunches()[0]?.['tier'], 'haiku-high');
+});
+
 test('an abandon with any other Blame, or none, leaves the next launch on the Router pick', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -222,7 +248,7 @@ test('an Override Tier still beats the carried Tier', async (t) => {
   assert.deepEqual(launch?.['tags'], ['override']);
 });
 
-test('the end menu escalates one rung up with the typed note, then asks Route again and Blame', async (t) => {
+test('the end menu escalates one Tier up with the typed note and asks nothing more', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   await env.planLaunch();
@@ -232,19 +258,16 @@ test('the end menu escalates one rung up with the typed note, then asks Route ag
   session.type('e');
   await session.waitFor(/Note for the next Attempt/);
   session.type('tests fail\r');
-  await session.waitFor(/Route again\?/);
-  session.type('n');
-  await session.waitFor(/Blame\?/);
-  session.type('r');
   const result = await session.exited;
   assert.equal(result.code, 0, result.output);
+  assert.doesNotMatch(result.output, /Route again\?|Blame\?/);
 
   const started = eventsOf(env).find((event) => event.type === 'attempt.started');
   const ended = eventsOf(env).find((event) => event.type === 'attempt.ended');
   assert.equal(ended?.['reason'], 'escalated');
   assert.equal(ended?.['via'], 'menu');
-  assert.equal(ended?.['routeAgain'], false);
-  assert.equal(ended?.['blame'], 'route');
+  assert.equal(ended?.['routeAgain'], null);
+  assert.equal(ended?.['blame'], null);
   assert.equal(ended?.attempt, started?.attempt);
 
   const [launch] = env.readPendingLaunches();
@@ -252,6 +275,23 @@ test('the end menu escalates one rung up with the typed note, then asks Route ag
   assert.equal(launch?.['prevAttempt'], started?.attempt);
   assert.equal(launch?.['escalationNote'], 'tests fail');
   assert.match(String(launch?.['prompt']), /tests fail/);
+});
+
+test('a failed launch from the end menu leaves the Attempt open and says to escalate again', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await env.planLaunch();
+
+  const session = env.startWrapper({ args: ['--prefill', '/implement 42'], env: { STUB_ORCA_CREATE_FAIL: '1' } });
+  await session.waitFor(/\[e\]scalate/);
+  session.type('e');
+  await session.waitFor(/Note for the next Attempt/);
+  session.type('\r');
+  const result = await session.exited;
+  assert.match(result.output, /still open\); run `cph escalate`/);
+
+  assert.equal(eventsOf(env).find((event) => event.type === 'attempt.ended'), undefined);
+  assert.deepEqual(env.readPendingLaunches(), []);
 });
 
 test('the end menu refuses escalation from the top Tier with a message and keeps asking', async (t) => {
@@ -285,10 +325,6 @@ test('escalating with an empty note logs no note on the next Attempt', async (t)
   session.type('e');
   await session.waitFor(/Note for the next Attempt/);
   session.type('\r');
-  await session.waitFor(/Route again\?/);
-  session.type('x');
-  await session.waitFor(/Blame\?/);
-  session.type('x');
   assert.equal((await session.exited).code, 0);
 
   const [launch] = env.readPendingLaunches();

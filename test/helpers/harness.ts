@@ -695,6 +695,7 @@ if (name === 'claude') {
       process.stderr.write('Missing required --name\\n');
       process.exit(1);
     }
+    if (process.env.STUB_ORCA_CREATE_FAIL) fail('worktree create failed');
     process.stdout.write(JSON.stringify({ ok: true, result: { worktree: { id: 'wt-new' } } }) + '\\n');
     process.exit(0);
   }

@@ -18,11 +18,11 @@ const LADDER = [
 ];
 const EFFORTS = { 'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'], 'dsh-tui': ['off', 'low', 'high', 'max'] };
 
-function stubPick(size: string | null, verifiable: boolean | null, pick: { name: string; route: unknown }) {
+function stubPick(size: string | null, verifiable: boolean | null, defaultTier: { name: string; route: unknown }) {
   return {
     score: { size, verifiable, source: size === null && verifiable === null ? 'default' : 'flag', unscored: size === null || verifiable === null },
     missing: { size: true, verifiable: true },
-    pick,
+    defaultTier,
     ladder: LADDER,
     efforts: EFFORTS,
   };
@@ -256,10 +256,10 @@ test('the launch view asks for missing scores, follows the pick and launches', a
   const page = await renderProject();
 
   await page.act(() => button(page.container, 6, 'Diagnose').click());
-  await waitForText('Router picks sonnet-high');
+  await waitForText('Starts on sonnet-high');
   await page.act(() => choose(control(page.container, 'Size'), 's'));
   await page.act(() => choose(control(page.container, 'Verifiable'), 'yes'));
-  await waitForText('Router picks flash-high');
+  await waitForText('Starts on flash-high');
   assert.equal(control<HTMLSelectElement>(page.container, 'Route').value, 'flash-high', 'the Route follows the pick');
 
   await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
@@ -275,13 +275,13 @@ test('the launch view sends an Override Tier or an Off-Ladder Route', async () =
   const page = await renderProject();
 
   await page.act(() => button(page.container, 6, 'Implement').click());
-  await waitForText('Router picks sonnet-high');
+  await waitForText('Starts on sonnet-high');
   await page.act(() => choose(control(page.container, 'Route'), 'opus-medium'));
   await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
   await waitForText('Opening in Orca');
 
   await page.act(() => button(page.container, 6, 'Implement').click());
-  await waitForText('Router picks sonnet-high');
+  await waitForText('Starts on sonnet-high');
   await page.act(() => choose(control(page.container, 'Route'), 'off-ladder'));
   await page.act(() => choose(control(page.container, 'Harness'), 'dsh-tui'));
   await page.act(() => choose(control(page.container, 'Model'), 'deepseek-flash'));

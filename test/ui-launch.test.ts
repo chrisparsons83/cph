@@ -41,7 +41,7 @@ test('the pick API shows the Router pick from the labels, the Ladder and what is
   const body = pick.body as Record<string, unknown>;
   assert.deepEqual(body['score'], { size: 'M', verifiable: true, source: 'label', unscored: false });
   assert.deepEqual(body['missing'], { size: false, verifiable: false });
-  assert.deepEqual(body['pick'], { name: 'haiku-high', route: HAIKU });
+  assert.deepEqual(body['defaultTier'], { name: 'haiku-high', route: HAIKU });
   assert.deepEqual(
     (body['ladder'] as Array<{ name: string }>).map((tier) => tier.name),
     ['flash-high', 'haiku-high', 'sonnet-high', 'opus-medium', 'opus-high'],
@@ -58,15 +58,15 @@ test('the pick API takes missing scores from the page and stays unscored while o
   const blank = (await ui.getJson('api/pick?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
   assert.deepEqual(blank['missing'], { size: true, verifiable: true });
   assert.deepEqual(blank['score'], { size: null, verifiable: null, source: 'default', unscored: true });
-  assert.deepEqual(blank['pick'], { name: 'sonnet-high', route: SONNET });
+  assert.deepEqual(blank['defaultTier'], { name: 'sonnet-high', route: SONNET });
 
   const half = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s')).body as Record<string, unknown>;
   assert.deepEqual(half['score'], { size: 'S', verifiable: null, source: 'flag', unscored: true });
-  assert.equal((half['pick'] as { name: string }).name, 'sonnet-high');
+  assert.equal((half['defaultTier'] as { name: string }).name, 'sonnet-high');
 
   const full = (await ui.getJson('api/pick?repo=acme/widgets&issue=42&size=s&verifiable=yes')).body as Record<string, unknown>;
   assert.deepEqual(full['score'], { size: 'S', verifiable: true, source: 'flag', unscored: false });
-  assert.deepEqual(full['pick'], { name: 'flash-high', route: FLASH });
+  assert.deepEqual(full['defaultTier'], { name: 'flash-high', route: FLASH });
   assert.deepEqual(full['missing'], { size: true, verifiable: true }, 'missing describes the issue, not the page');
 });
 
@@ -322,7 +322,7 @@ test('after an abandon with Blame = spec, the pick API starts on the carried Tie
 
   const ui = await env.startUi();
   const pick = (await ui.getJson('api/pick?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
-  assert.deepEqual(pick['pick'], { name: 'sonnet-high', route: SONNET });
+  assert.deepEqual(pick['defaultTier'], { name: 'sonnet-high', route: SONNET });
 
   const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
   assert.equal(launched.status, 200, JSON.stringify(launched.body));

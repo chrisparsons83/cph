@@ -12,7 +12,7 @@ import {
   type EndReason,
   type EndVia,
 } from './attempt.js';
-import { prepareEscalation, launchPrepared } from './escalate.js';
+import { escalate } from './escalate.js';
 import { CphError } from './errors.js';
 import { tryRunCommand } from './exec.js';
 import { EventStore } from './store.js';
@@ -37,8 +37,9 @@ export function runAbandon(args: string[], context: CommandContext): number {
 }
 
 /**
- * `cph escalate [--to <tier>] [--note <text>]`: ends the current worktree's Attempt as escalated
- * and starts the next Attempt one rung up (or on the named higher Tier) with the same kind.
+ * `cph escalate [--to <tier>] [--note <text>]`: starts the next Attempt one Tier up (or on the
+ * named higher Tier) with the same kind, then ends the current worktree's Attempt as escalated.
+ * A refusal or a failed launch leaves the Attempt open, so the command can simply be run again.
  */
 export function runEscalate(args: string[], context: CommandContext): number {
   const { values } = parseArgs({
@@ -49,14 +50,13 @@ export function runEscalate(args: string[], context: CommandContext): number {
 
   const store = new EventStore({ env: context.env });
   const attempt = currentAttempt(store, context);
-  const prepared = prepareEscalation(store, context, attempt, {
+  const { request, result } = escalate(store, context, attempt, {
     to: values.to ?? null,
     note: values.note ?? null,
   });
 
   recordEnd(store, attempt, 'cph escalate', { reason: 'escalated', routeAgain: null, blame: null });
-  const { launch } = launchPrepared(prepared, context);
-  context.stdout.write(`${attempt}: escalated to ${String(launch.tier)} - ${launch.key}\n`);
+  context.stdout.write(`${attempt}: escalated to ${request.escalation.toTier} - ${result.launch.key}\n`);
   return 0;
 }
 

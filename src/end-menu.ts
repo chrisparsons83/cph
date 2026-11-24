@@ -1,4 +1,4 @@
-import { NO_ANSWERS, type Blame, type EndAnswers, type EndReason } from './attempt.js';
+import { NO_ANSWERS, normalizeNote, type Blame, type EndAnswers, type EndReason } from './attempt.js';
 
 const CTRL_C = '\u0003';
 const CTRL_D = '\u0004';
@@ -17,9 +17,9 @@ export interface EndMenuOptions {
 }
 
 /**
- * The one-key end menu: done / escalate / abandon, then the optional "route again?" and Blame
- * questions, where any other key skips. Escalating then asks for an optional note, ended by
- * Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
+ * The one-key end menu: done / escalate / abandon. Done and abandon go on to the optional "route
+ * again?" and Blame questions, where any other key skips; escalate asks only for an optional
+ * note, ended by Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
  */
 export async function askEndMenu(
   options: EndMenuOptions = { escalationRefusal: null },
@@ -27,7 +27,6 @@ export async function askEndMenu(
   const output = process.stdout;
   const keys = new KeyReader(process.stdin);
   const answers: EndAnswers = { ...NO_ANSWERS };
-  let escalationNote: string | null = null;
 
   try {
     const askReason = (): void => {
@@ -41,29 +40,25 @@ export async function askEndMenu(
       }
       if (key === CTRL_C || key === CTRL_D) {
         output.write('\r\n');
-        return { ...answers, escalationNote };
+        return { ...answers, escalationNote: null };
       }
-      if (key.toLowerCase() === 'e' && options.escalationRefusal !== null) {
+      const reason = REASON_KEYS[key.toLowerCase()];
+      if (reason === 'escalated' && options.escalationRefusal !== null) {
         output.write(`\r\n${options.escalationRefusal}\r\n`);
         askReason();
         continue;
       }
-      if (key.toLowerCase() === 'e') {
-        answers.reason = 'escalated';
-        output.write('escalated\r\n');
+      if (reason === undefined) {
+        continue;
+      }
+      answers.reason = reason;
+      output.write(`${reason}\r\n`);
+      if (reason === 'escalated') {
+        // The next Attempt already answers "route again?", so the follow-up questions are skipped.
         const note = await askNote(keys, output);
-        if (note === HANGUP) {
-          return HANGUP;
-        }
-        escalationNote = note;
-        break;
+        return note === HANGUP ? HANGUP : { ...answers, escalationNote: note };
       }
-      const reason = REASON_KEYS[key.toLowerCase()];
-      if (reason !== undefined) {
-        answers.reason = reason;
-        output.write(`${reason}\r\n`);
-        break;
-      }
+      break;
     }
 
     output.write('Route again? [y]es  [n]o  (other key skips) ');
@@ -74,7 +69,7 @@ export async function askEndMenu(
     answers.routeAgain = again.toLowerCase() === 'y' ? true : again.toLowerCase() === 'n' ? false : null;
     output.write(`${answers.routeAgain === null ? 'skipped' : answers.routeAgain ? 'yes' : 'no'}\r\n`);
     if (again === CTRL_C || again === CTRL_D) {
-      return { ...answers, escalationNote };
+      return { ...answers, escalationNote: null };
     }
 
     output.write('Blame? [r]oute  [s]pec  [e]nvironment  (other key skips) ');
@@ -84,7 +79,7 @@ export async function askEndMenu(
     }
     answers.blame = BLAME_KEYS[blame.toLowerCase()] ?? null;
     output.write(`${answers.blame ?? 'skipped'}\r\n`);
-    return { ...answers, escalationNote };
+    return { ...answers, escalationNote: null };
   } finally {
     keys.close();
   }
@@ -104,7 +99,7 @@ async function askNote(keys: KeyReader, output: NodeJS.WritableStream): Promise<
     }
     if (key === '\r' || key === '\n' || key === CTRL_C || key === CTRL_D) {
       output.write('\r\n');
-      return note.trim() === '' ? null : note.trim();
+      return normalizeNote(note);
     }
     if (key === '\u007f' || key === '\b') {
       if (note !== '') {
@@ -120,7 +115,7 @@ async function askNote(keys: KeyReader, output: NodeJS.WritableStream): Promise<
   }
 }
 
-const REASON_KEYS: Record<string, EndReason> = { d: 'done', a: 'abandoned' };
+const REASON_KEYS: Record<string, EndReason> = { d: 'done', e: 'escalated', a: 'abandoned' };
 const BLAME_KEYS: Record<string, Blame> = { r: 'route', s: 'spec', e: 'environment' };
 
 /** Reads single keypresses in raw mode; keys typed ahead are queued, one per question. */

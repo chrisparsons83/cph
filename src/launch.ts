@@ -1,3 +1,4 @@
+import { normalizeNote } from './attempt.js';
 import { CphError } from './errors.js';
 import { runCommand, tryRunCommand } from './exec.js';
 import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
@@ -9,9 +10,9 @@ import {
   type BuildKind,
   type PendingLaunch,
 } from './pending.js';
-import { project } from './projection.js';
+import { carriedTierName, project } from './projection.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
-import { EventStore, type StoredEvent } from './store.js';
+import { EventStore } from './store.js';
 
 export interface LaunchRequest {
   kind: BuildKind;
@@ -72,21 +73,8 @@ export interface LaunchResult {
  */
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
   const config = configFromEnv(options.env);
-  return launchPreviewed(request, previewLaunch(request, options, config), options, config);
-}
-
-/**
- * Launches a preview that was already worked out, so a caller can check the launch is possible
- * before it writes anything else (as Escalation does before it ends the Attempt).
- */
-export function launchPreviewed(
-  request: LaunchRequest,
-  preview: LaunchPreview,
-  options: LaunchOptions,
-  config: Config = configFromEnv(options.env),
-): LaunchResult {
   const store = new EventStore({ env: options.env });
-  const { issue, score, pick, chosen } = preview;
+  const { issue, score, pick, chosen } = previewLaunch(request, options, config);
 
   if (options.writeBackLabels === true) {
     writeBackScore(request, issue.labels, options);
@@ -165,27 +153,9 @@ export function previewLaunch(
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
   const pick = pickTier(config, score);
-  const defaultTier = carriedTier(new EventStore({ env: options.env }).readEvents(), config, request) ?? pick;
+  const carried = carriedTierName(project(new EventStore({ env: options.env }).readEvents()), request);
+  const defaultTier = config.ladder.find((tier) => tier.name === carried) ?? pick;
   return { issue, score, pick, defaultTier, chosen: chooseRoute(config, request, defaultTier, score) };
-}
-
-/**
- * The Tier a Ticket's next launch starts on when its latest Attempt was abandoned with Blame =
- * spec: the spec gets fixed, so the same Tier is tried again. Null when there is nothing to carry.
- */
-function carriedTier(
-  events: readonly StoredEvent[],
-  config: Config,
-  request: LaunchRequest,
-): Tier | null {
-  const attempts = project(events).attempts.filter(
-    (attempt) => attempt.repo === request.repo && attempt.issue === request.issue,
-  );
-  const last = attempts.at(-1);
-  if (last === undefined || last.endReason !== 'abandoned' || last.blame !== 'spec' || last.tier === null) {
-    return null;
-  }
-  return config.ladder.find((tier) => tier.name === last.tier) ?? null;
 }
 
 /** Which of Size and Verifiable the issue has no label for. */
@@ -230,12 +200,6 @@ export function promptFor(kind: BuildKind, issue: number, escalationNote: string
     return command;
   }
   return `${command}\n\nEscalated from the previous Attempt. Note from the human: ${escalationNote}`;
-}
-
-/** A blank note is no note at all. */
-export function normalizeNote(note: string | null | undefined): string | null {
-  const trimmed = note?.trim() ?? '';
-  return trimmed === '' ? null : trimmed;
 }
 
 /** The name Orca gives the new worktree, which it requires on every create. */
