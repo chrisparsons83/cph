@@ -1,4 +1,5 @@
 import type { Route } from './config.js';
+import type { QuotaWindow } from './quota.js';
 
 /** The parts of a Harness's leftover transcripts that every collector reads the same way. */
 
@@ -26,6 +27,14 @@ export interface RouteDrift {
   field: 'model' | 'effort';
   from: string;
   to: string;
+}
+
+/** Where a hit was read from: the transcript's own message, or a quota sample near 100%. */
+export interface RateLimitHit {
+  at: string;
+  /** The window the limit belongs to, or null when the message doesn't say. */
+  window: QuotaWindow | null;
+  source: 'transcript' | 'samples';
 }
 
 export interface ActivityWindow {
@@ -56,6 +65,8 @@ export interface HarnessActivity {
    */
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
+  /** Times the subscription's usage limit stopped a request, from the Harness's own messages. */
+  rateLimitHits: RateLimitHit[];
   /** The Review result the Harness's last summary line gave, or null when it gave none. */
   reviewResult: ReviewResult | null;
 }
@@ -81,6 +92,7 @@ export function emptyActivity(): HarnessActivity {
     tokens: [],
     notionalCostUSD: 0,
     routeDrift: [],
+    rateLimitHits: [],
     reviewResult: null,
   };
 }

@@ -25,6 +25,7 @@ import {
   type PendingLaunch,
   type PendingReview,
 } from './pending.js';
+import { quotaAtStart, readSamples, spendsClaudeQuota, type QuotaAtStart } from './quota.js';
 import { EventStore } from './store.js';
 
 export interface WrapperOptions {
@@ -74,7 +75,8 @@ interface StartedEvent {
   overrideNote: string | null;
   prevAttempt: string | null;
   escalation: { fromTier: string; toTier: string } | null;
-  headroomAtStart: null;
+  /** The Claude quota used as the Attempt started (Headroom is what's left); null for a dsh Route or before any sample. */
+  headroomAtStart: QuotaAtStart | null;
 }
 
 /** A Review starting in a done Attempt's worktree. It links to that Attempt and never to a new one. */
@@ -223,7 +225,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     overrideNote: launch.note,
     prevAttempt: launch.prevAttempt,
     escalation: launch.escalation,
-    headroomAtStart: null,
+    headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
   };
 
   store.append(event);

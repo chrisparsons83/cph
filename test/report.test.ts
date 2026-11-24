@@ -90,6 +90,8 @@ interface TierRow {
   clean: number;
   assisted: number;
   failed: number;
+  sevenDayPct: number | null;
+  sevenDayMeasured: number;
 }
 
 interface ReportModel {
@@ -134,6 +136,8 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
     open: 0,
     unmarked: 0,
     overrides: 0,
+    sevenDayPct: null,
+    sevenDayMeasured: 0,
     ...counts,
   });
   assert.deepEqual(report.tiers, [
@@ -404,4 +408,41 @@ test('cph report leaves the Tier table as it was when Reviews exist', async (t) 
   const b = JSON.parse((await without.runCli(['report', '--json'])).output) as ReviewReport;
   assert.deepEqual(a.tiers, b.tiers);
   assert.deepEqual(a.offLadder, b.offLadder);
+});
+
+test('cph report sums the 7d quota each Tier used, over the Attempts that were measured', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const sampleAt = (iso: string, offsetMs: number, usedPct: number): void =>
+    env.appendQuotaSample({
+      at: new Date(Date.parse(iso) + offsetMs).toISOString(),
+      fiveHour: [5, ago(-1)],
+      sevenDay: [usedPct, ago(-4)],
+    });
+
+  // Two sonnet Attempts measured at 4 and 2.5 points, one never sampled, and an opus one whose window rolled over.
+  start(env, 'att_a', 1, ago(3));
+  sampleAt(ago(3), -60_000, 10);
+  sampleAt(ago(3), 30_000, 14);
+  start(env, 'att_b', 2, ago(2));
+  sampleAt(ago(2), 30_000, 16.5);
+  start(env, 'att_c', 3, ago(1.5));
+  start(env, 'att_d', 4, ago(1), { route: OPUS, tier: 'opus-medium' });
+  env.appendQuotaSample({ at: new Date(Date.parse(ago(1)) - 60_000).toISOString(), sevenDay: [97, ago(-0.01)] });
+  env.appendQuotaSample({ at: new Date(Date.parse(ago(1)) + 30_000).toISOString(), sevenDay: [2, ago(-7)] });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReportModel;
+  const rows = Object.fromEntries(report.tiers.map((row) => [row.name, row]));
+
+  // att_c starts after att_b's last sample (16.5) and has none of its own, so its window holds no change: 0 points, still measured.
+  assert.equal(rows['sonnet-high']?.sevenDayPct, 6.5);
+  assert.equal(rows['sonnet-high']?.sevenDayMeasured, 3);
+  assert.equal(rows['opus-medium']?.sevenDayPct, null, 'a rolled-over window cannot be subtracted');
+  assert.equal(rows['opus-medium']?.sevenDayMeasured, 0);
+  assert.equal(rows['flash-high']?.sevenDayPct, null);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /7d quota/);
+  assert.match(text, /sonnet-high .* 6\.5%$/m);
+  assert.match(text, /flash-high .* -$/m);
 });

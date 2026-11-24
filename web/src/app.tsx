@@ -432,6 +432,11 @@ function LaunchView({
         Starts on {data.defaultTier.name}
         {data.score.unscored && <span className="muted"> (unscored)</span>}
       </span>
+      {data.headroom && (
+        <span className={data.headroom.hint ? undefined : 'muted'}>
+          {data.headroom.hint ? <strong>{data.headroom.summary}</strong> : data.headroom.summary}
+        </span>
+      )}
       <select
         aria-label="Route"
         value={selected}

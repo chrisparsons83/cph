@@ -18,13 +18,25 @@ const LADDER = [
 ];
 const EFFORTS = { 'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'], 'dsh-tui': ['off', 'low', 'high', 'max'] };
 
-function stubPick(size: string | null, verifiable: boolean | null, defaultTier: { name: string; route: unknown }) {
+const HEADROOM = {
+  sevenDay: { usedPct: 20, headroomPct: 80, resetsAt: '2026-11-24T10:00:00.000Z', hoursToReset: 10 },
+  hint: true,
+  summary: '7d Headroom 80% left, resets in 10h - consider a Claude Tier',
+};
+
+function stubPick(
+  size: string | null,
+  verifiable: boolean | null,
+  defaultTier: { name: string; route: unknown },
+  headroom: unknown = null,
+) {
   return {
     score: { size, verifiable, source: size === null && verifiable === null ? 'default' : 'flag', unscored: size === null || verifiable === null },
     missing: { size: true, verifiable: true },
     defaultTier,
     ladder: LADDER,
     efforts: EFFORTS,
+    headroom,
   };
 }
 
@@ -34,7 +46,7 @@ const posted: Array<{ path: string; body: unknown }> = [];
 const STUB_API: Record<string, unknown> = {
   '/api/pick?repo=acme%2Fwidgets&issue=6': stubPick(null, null, { name: 'sonnet-high', route: SONNET }),
   '/api/pick?repo=acme%2Fwidgets&issue=6&size=s': stubPick('S', null, { name: 'sonnet-high', route: SONNET }),
-  '/api/pick?repo=acme%2Fwidgets&issue=6&size=s&verifiable=yes': stubPick('S', true, { name: 'flash-high', route: FLASH }),
+  '/api/pick?repo=acme%2Fwidgets&issue=6&size=s&verifiable=yes': stubPick('S', true, { name: 'flash-high', route: FLASH }, HEADROOM),
   '/api/projects': {
     projects: [
       { id: 'r1', name: 'widgets', repo: 'acme/widgets' },
@@ -257,9 +269,11 @@ test('the launch view asks for missing scores, follows the pick and launches', a
 
   await page.act(() => button(page.container, 6, 'Diagnose').click());
   await waitForText('Starts on sonnet-high');
+  assert.ok(!page.container.textContent?.includes('Headroom'), 'a Claude pick shows no Headroom');
   await page.act(() => choose(control(page.container, 'Size'), 's'));
   await page.act(() => choose(control(page.container, 'Verifiable'), 'yes'));
   await waitForText('Starts on flash-high');
+  await waitForText('7d Headroom 80% left, resets in 10h - consider a Claude Tier');
   assert.equal(control<HTMLSelectElement>(page.container, 'Route').value, 'flash-high', 'the Route follows the pick');
 
   await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());

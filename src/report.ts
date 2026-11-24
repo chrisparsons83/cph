@@ -6,6 +6,7 @@ import { configFromEnv, type Config, type Route } from './config.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { project, type ProjectedAttempt, type Projection } from './projection.js';
+import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import type { ReviewResult } from './transcripts.js';
 
@@ -27,6 +28,13 @@ export interface TierRow {
   open: number;
   unmarked: number;
   overrides: number;
+  /**
+   * Percentage points of the 7d quota the row's Attempts used, summed over those that were
+   * measured. Other sessions spend the same quota, so it can overstate; null with none measured.
+   */
+  sevenDayPct: number | null;
+  /** How many Attempts the 7d quota figure covers. */
+  sevenDayMeasured: number;
 }
 
 export interface NeedsYouItem {
@@ -196,7 +204,7 @@ function average(values: readonly number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name'>, string]> = [
+const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name' | 'sevenDayPct' | 'sevenDayMeasured'>, string]> = [
   ['attempts', 'Attempts'],
   ['viaEscalation', 'via Esc'],
   ['clean', 'clean'],
@@ -209,6 +217,8 @@ const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name'>, string]> = [
   ['unmarked', 'unmarked'],
   ['overrides', 'Override'],
 ];
+
+const QUOTA_LABEL = '7d quota';
 
 export function renderReport(report: ReportModel): string {
   const lines: string[] = [];
@@ -240,12 +250,14 @@ export function renderReport(report: ReportModel): string {
 
   const rows = [...report.tiers, ...report.offLadder];
   const nameWidth = Math.max('Tier'.length, ...rows.map((row) => row.name.length));
+  const labels = [...COLUMNS.map(([, label]) => label), QUOTA_LABEL];
   const format = (name: string, cells: string[]): string =>
-    [name.padEnd(nameWidth), ...cells.map((cell, index) => cell.padStart(COLUMNS[index]![1].length))]
+    [name.padEnd(nameWidth), ...cells.map((cell, index) => cell.padStart(labels[index]!.length))]
       .join('  ')
       .trimEnd();
-  const header = format('Tier', COLUMNS.map(([, label]) => label));
-  const body = (row: TierRow): string => format(row.name, COLUMNS.map(([key]) => String(row[key])));
+  const header = format('Tier', labels);
+  const body = (row: TierRow): string =>
+    format(row.name, [...COLUMNS.map(([key]) => String(row[key])), row.sevenDayPct === null ? '-' : `${row.sevenDayPct.toFixed(1)}%`]);
 
   lines.push(header, ...report.tiers.map(body));
   if (report.offLadder.length > 0) {
@@ -319,7 +331,7 @@ export function runReport(args: string[], context: CommandContext): number {
 }
 
 function emptyRow(name: string): TierRow {
-  return { name, attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0 };
+  return { name, attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0, sevenDayPct: null, sevenDayMeasured: 0 };
 }
 
 function count(row: TierRow, attempt: ProjectedAttempt): void {
@@ -330,7 +342,13 @@ function count(row: TierRow, attempt: ProjectedAttempt): void {
   if (attempt.open) row.open += 1;
   if (attempt.unmarked) row.unmarked += 1;
   if (attempt.override) row.overrides += 1;
+  const used = sevenDayUsedPct(attempt.observed);
+  if (used !== null) {
+    row.sevenDayPct = (row.sevenDayPct ?? 0) + used;
+    row.sevenDayMeasured += 1;
+  }
 }
+
 
 function routeName({ harness, model, effort }: Route): string {
   return `${harness} ${model} ${effort}`;

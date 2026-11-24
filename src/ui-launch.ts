@@ -10,6 +10,7 @@ import {
 } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import { missingScore, planAndLaunch, previewLaunch } from './launch.js';
+import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
 import { BUILD_KINDS, type BuildKind } from './pending.js';
@@ -32,6 +33,8 @@ export interface LaunchPick {
   defaultTier: { name: string; route: RouteChoice };
   ladder: Array<{ name: string; route: RouteChoice }>;
   efforts: Record<Harness, readonly Effort[]>;
+  /** 7d Headroom and the reset beside a non-Claude pick, with a hint when the config thresholds are met. */
+  headroom: HeadroomNote | null;
 }
 
 /** What the page sends to start an Implement or Diagnose Attempt. */
@@ -104,6 +107,7 @@ export function readPick(url: URL, context: Context): LaunchPick {
     defaultTier: { name: defaultTier.name, route: routeChoice(defaultTier) },
     ladder: config.ladder.map((tier) => ({ name: tier.name, route: routeChoice(tier) })),
     efforts: HARNESS_EFFORTS,
+    headroom: preview.headroom,
   };
 }
 

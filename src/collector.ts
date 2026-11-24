@@ -1,6 +1,6 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
-import { claudeConfigDir, readClaudeActivity } from './claude-transcripts.js';
+import { claudeConfigDir, claudeSessionId, readClaudeActivity } from './claude-transcripts.js';
 import {
   classifyCommits,
   localCommits,
@@ -13,6 +13,7 @@ import type { Harness } from './config.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
+import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedReview, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
@@ -24,7 +25,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 4;
+export const COLLECTOR_VERSION = 5;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -46,6 +47,8 @@ export interface ObservedEvent {
   tokens: TokenBucket[];
   notionalCostUSD: number;
   routeDrift: RouteDrift[];
+  /** The Claude quota across the Attempt; null for a Harness with no subscription quota. */
+  quota: ObservedQuota | null;
 }
 
 /** What the collector saw of one Review, over the Review's own window. */
@@ -127,12 +130,13 @@ function collectAttempt(
     return null;
   }
   const worktree = attempt.started['worktree'];
+  const nextStart = typeof worktree === 'string' ? nextStartOnPath(projection, attempt.started, attempt.id, worktree) : null;
   const activity =
     typeof worktree === 'string'
       ? readActivity(harness, claudeConfigDirFor(attempt.started, env), {
           worktree,
           from: new Date(attempt.started.ts),
-          until: nextStartOnPath(projection, attempt.started, attempt.id, worktree),
+          until: nextStart,
           route: attempt.route,
         }, env)
       : null;
@@ -171,6 +175,7 @@ function collectAttempt(
     tokens: activity?.tokens ?? [],
     notionalCostUSD: activity?.notionalCostUSD ?? 0,
     routeDrift: activity?.routeDrift ?? [],
+    quota: spendsClaudeQuota(harness) ? quotaFor(store, attempt, activity, nextStart) : null,
   };
 
   const unchanged = attempt.observed !== null && isDeepStrictEqual(withoutEnvelope(attempt.observed), snapshot);
@@ -178,6 +183,23 @@ function collectAttempt(
     store.append(snapshot);
   }
   return { snapshot, written: !unchanged };
+}
+
+/** The Claude quota over the Attempt's window, read from the status line's samples. */
+function quotaFor(
+  store: EventStore,
+  attempt: ProjectedAttempt,
+  activity: HarnessActivity | null,
+  until: Date | null,
+): ObservedQuota {
+  return observeQuota(readSamples(store), {
+    from: new Date(attempt.started.ts),
+    lastActivityAt: activity?.lastActivityAt == null ? null : new Date(activity.lastActivityAt),
+    until,
+    // Subagents share their parent's session ID.
+    ownSessions: (activity?.files ?? []).filter((file) => !file.subagent).map((file) => claudeSessionId(file.path)),
+    transcriptHits: activity?.rateLimitHits ?? [],
+  });
 }
 
 /**

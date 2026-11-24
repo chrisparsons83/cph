@@ -37,7 +37,7 @@ interface StartedEvent {
   overrideNote: null;
   prevAttempt: null;
   escalation: null;
-  headroomAtStart: null;
+  headroomAtStart: unknown;
 }
 
 const PREFILL = '/implement 42';
@@ -357,3 +357,39 @@ function startedEvents(env: TestEnv): StartedEvent[] {
 function hash(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
+
+test('a Claude Attempt records Headroom at start from the latest quota sample', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const now = Date.now();
+  const iso = (offsetMs: number): string => new Date(now + offsetMs).toISOString();
+  env.appendQuotaSample({ at: iso(-3 * 60_000), fiveHour: [10, iso(3_600_000)], sevenDay: [30, iso(86_400_000)] });
+  env.appendQuotaSample({ at: iso(-60_000), session: 'sess-newer', fiveHour: [12, iso(3_600_000)], sevenDay: [31, iso(86_400_000)] });
+  await env.planLaunch();
+
+  const result = await env.runWrapper({ args: ORCA_ARGS });
+  assert.equal(result.code, 0, result.output);
+
+  assert.deepEqual(startedEvents(env)[0]?.headroomAtStart, {
+    sampledAt: iso(-60_000),
+    fiveHour: { usedPct: 12, resetsAt: iso(3_600_000) },
+    sevenDay: { usedPct: 31, resetsAt: iso(86_400_000) },
+  });
+});
+
+test('Headroom at start leaves out a window that has already reset', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const now = Date.now();
+  const iso = (offsetMs: number): string => new Date(now + offsetMs).toISOString();
+  env.appendQuotaSample({ at: iso(-60_000), fiveHour: [90, iso(-1_000)], sevenDay: [31, iso(86_400_000)] });
+  await env.planLaunch();
+
+  await env.runWrapper({ args: ORCA_ARGS });
+
+  assert.deepEqual(startedEvents(env)[0]?.headroomAtStart, {
+    sampledAt: iso(-60_000),
+    fiveHour: null,
+    sevenDay: { usedPct: 31, resetsAt: iso(86_400_000) },
+  });
+});

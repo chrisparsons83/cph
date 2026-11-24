@@ -11,6 +11,7 @@ import {
   type PendingLaunch,
 } from './pending.js';
 import { carriedTierName, project } from './projection.js';
+import { headroomNote, readSamples, spendsClaudeQuota, type HeadroomNote } from './quota.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
 import { EventStore } from './store.js';
 
@@ -42,6 +43,8 @@ export interface LaunchOptions {
   orcaRepoId?: string;
   /** Write a Size or Verifiable value given for a missing label back to the issue as a label. */
   writeBackLabels?: boolean;
+  /** Called with the preview before anything is written or launched, so a caller can show it first. */
+  onPreview?: (preview: LaunchPreview) => void;
 }
 
 /** What the Router makes of an issue, and what a launch would run, without launching. */
@@ -53,6 +56,8 @@ export interface LaunchPreview {
   /** The Tier a launch defaults to without an Override: the carried Tier, or else the Router's pick (the Starting Tier). */
   defaultTier: Tier;
   chosen: ChosenRoute;
+  /** 7d Headroom beside a Flash-high pick; see `headroomFor`. */
+  headroom: HeadroomNote | null;
 }
 
 interface ChosenRoute {
@@ -74,7 +79,9 @@ export interface LaunchResult {
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
   const config = configFromEnv(options.env);
   const store = new EventStore({ env: options.env });
-  const { issue, score, pick, chosen } = previewLaunch(request, options, config);
+  const preview = previewLaunch(request, options, config);
+  options.onPreview?.(preview);
+  const { issue, score, pick, chosen } = preview;
 
   if (options.writeBackLabels === true) {
     writeBackScore(request, issue.labels, options);
@@ -153,9 +160,24 @@ export function previewLaunch(
   const issue = readIssue(request.repo, request.issue, options.env, options.cwd);
   const score = mergeScore(issue.labels, request);
   const pick = pickTier(config, score);
-  const carried = carriedTierName(project(new EventStore({ env: options.env }).readEvents()), request);
+  const store = new EventStore({ env: options.env });
+  const carried = carriedTierName(project(store.readEvents()), request);
   const defaultTier = config.ladder.find((tier) => tier.name === carried) ?? pick;
-  return { issue, score, pick, defaultTier, chosen: chooseRoute(config, request, defaultTier, score) };
+  const chosen = chooseRoute(config, request, defaultTier, score);
+  return { issue, score, pick, defaultTier, chosen, headroom: headroomFor(routeChoice(pick), chosen.route, config, store) };
+}
+
+/**
+ * 7d Headroom and the reset, when the Router picked a Tier that doesn't spend Claude quota
+ * (Flash-high) and the launch would run it: the quota is going to waste unless a Claude Tier runs
+ * instead. Null when either the pick or the chosen Route (a carried Tier or an Override) is a
+ * Claude one, or while no 7d quota has been sampled.
+ */
+function headroomFor(pick: RouteChoice, chosen: RouteChoice, config: Config, store: EventStore): HeadroomNote | null {
+  if (spendsClaudeQuota(pick.harness) || spendsClaudeQuota(chosen.harness)) {
+    return null;
+  }
+  return headroomNote(readSamples(store), config.headroom, new Date());
 }
 
 /** Which of Size and Verifiable the issue has no label for. */

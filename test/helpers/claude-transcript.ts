@@ -225,6 +225,27 @@ export class TranscriptBuilder {
     return this;
   }
 
+  /**
+   * The record Claude Code writes when the subscription's usage limit stops a request: a
+   * synthetic API-error assistant message whose `error` is `rate_limit`.
+   */
+  rateLimited(at: string, text: string): this {
+    this.records.push({
+      ...this.base('assistant', at),
+      error: 'rate_limit',
+      isApiErrorMessage: true,
+      message: {
+        model: '<synthetic>',
+        id: randomUUID(),
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 },
+      },
+    });
+    return this;
+  }
+
   /** The running session total Claude Code appends; the last one in a file is the session's. */
   costState(totalCostUSD: number): this {
     this.records.push({

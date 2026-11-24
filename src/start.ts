@@ -63,7 +63,14 @@ export function runStart(args: string[], context: CommandContext): number {
       route,
       note: values.note,
     },
-    { env: context.env, cwd: context.cwd },
+    {
+      env: context.env,
+      cwd: context.cwd,
+      // Shown before the worktree is created, so it reads as advice on this launch.
+      onPreview: ({ headroom }) => {
+        if (headroom !== null) context.stdout.write(`${headroom.summary}\n`);
+      },
+    },
   );
 
   const { launch } = result;
