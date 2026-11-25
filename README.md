@@ -183,8 +183,8 @@ API-error message with `error: "rate_limit"`, or one that says the limit was rea
 window it names (`fiveHour`, `sevenDay` or null); when the transcript has none, a sample at 99% or more stands in, once per window
 reset. A dsh Attempt has `quota: null`, and with no samples both windows are null.
 `cph collect` sweeps every Attempt that isn't Settled, and its Review (`--all` re-collects those
-too), and lists open Attempts with no activity for 3 days. Raise Claude Code's `cleanupPeriodDays` (e.g. to
-365) so a missed sweep can't lose a transcript.
+too), and lists open Attempts with no activity for 3 days. `cph setup` raises Claude Code's
+`cleanupPeriodDays` to 365 (never lowering it), so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly
 closed tabs (with their `cph mark` command), and done Attempts that aren't Settled and have no
@@ -305,6 +305,24 @@ Everything is written to `$CPH_HOME`:
 
 `$CPH_HOME` defaults to `$XDG_DATA_HOME/cph`, then `~/.local/share/cph`. Nothing is written
 into project repos. `cph paths` prints the resolved locations.
+
+### Backup
+
+Make the store a git repo with a private GitHub remote, then run `cph backup` when you want a
+backup:
+
+```sh
+cd "$(cph paths --json | jq -r .home)"
+git init -b main && git remote add origin git@github.com:<you>/cph-store.git
+cph backup
+cph setup   # once: raise Claude Code's transcript retention to a year
+```
+
+`cph backup` first deletes every blob whose hash appears in no event and no waiting pending
+launch (blobs written in the last hour are kept, since their event may not have landed yet), then
+commits everything in the store and pushes it (setting the upstream on the first push). It stops
+with a clear error if the store isn't a git repo or has no remote. Nothing else in cph ever
+commits.
 
 ## Tests
 
