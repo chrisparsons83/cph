@@ -117,6 +117,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T10:00:00.000Z',
         worktree: '/worktrees/issue-7',
         endedAt: null,
+        open: true,
         endReason: null,
         review: { available: false, reason: 'the Attempt is still in flight' },
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
@@ -136,6 +137,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T11:00:00.000Z',
         worktree: '/worktrees/issue-10',
         endedAt: null,
+        open: true,
         endReason: null,
         review: { available: false, reason: 'the Attempt is still in flight' },
         escalation: { refused: 'opus-high is the top Tier; there is no higher Tier to escalate to', tiers: [] },
@@ -149,6 +151,26 @@ const STUB_API: Record<string, unknown> = {
   '/api/recent': {
     attempts: [
       {
+        id: 'att_marked',
+        ticket: 'acme/widgets#13',
+        repo: 'acme/widgets',
+        issue: 13,
+        kind: 'implement',
+        tier: 'haiku-high',
+        route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+        startedAt: '2026-11-21T09:15:00.000Z',
+        worktree: '/worktrees/issue-13',
+        endedAt: null,
+        open: false,
+        endReason: 'abandoned',
+        review: { available: false, reason: 'the Attempt was abandoned' },
+        escalation: null,
+        needsMark: false,
+        routeAgain: false,
+        blame: 'spec',
+        note: null,
+      },
+      {
         id: 'att_2',
         ticket: 'acme/widgets#8',
         repo: 'acme/widgets',
@@ -159,6 +181,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T09:00:00.000Z',
         worktree: '/worktrees/issue-8',
         endedAt: '2026-11-21T09:30:00.000Z',
+        open: false,
         endReason: 'done',
         review: { available: true, reason: null },
         escalation: null,
@@ -178,6 +201,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T08:00:00.000Z',
         worktree: '/worktrees/issue-9',
         endedAt: '2026-11-21T08:30:00.000Z',
+        open: false,
         endReason: 'escalated',
         review: { available: false, reason: 'the Attempt was escalated' },
         escalation: null,
@@ -197,6 +221,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T07:00:00.000Z',
         worktree: '/worktrees/issue-11',
         endedAt: '2026-11-21T07:30:00.000Z',
+        open: false,
         endReason: null,
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
         escalation: null,
@@ -216,6 +241,7 @@ const STUB_API: Record<string, unknown> = {
         startedAt: '2026-11-21T06:00:00.000Z',
         worktree: '/worktrees/issue-12',
         endedAt: '2026-11-21T06:30:00.000Z',
+        open: false,
         endReason: null,
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
         escalation: null,
@@ -596,6 +622,23 @@ test('an Attempt ended by closing the tab is highlighted with the mark form open
     { path: '/api/mark', body: { attempt: 'att_closed', endReason: 'done', note: 'closed by accident' } },
     { path: '/api/mark', body: { attempt: 'att_2', blame: 'route' } },
   ]);
+  await page.unmount();
+});
+
+test('an Attempt ended by an annotation alone is shown as ended, with no in-flight buttons and its recorded end in the mark form', async () => {
+  const page = await renderProject();
+  await waitForText('acme/widgets#13');
+
+  const row = page.container.querySelector('[data-attempt="att_marked"]');
+  assert.ok(row, 'the annotation-ended Attempt is in Recent');
+  const labels = [...row.querySelectorAll('button')].map((button) => button.textContent);
+  for (const label of ['Done', 'Escalate', 'Abandon']) {
+    assert.ok(!labels.includes(label), `the ended Attempt does not offer ${label}`);
+  }
+
+  await page.act(() => attemptButton(page.container, 'att_marked', 'Mark').click());
+  const mark = page.container.querySelector('[data-attempt="att_marked"]')!;
+  assert.equal(mark.querySelector<HTMLSelectElement>('[aria-label="End reason"]')?.value, 'abandoned', 'the mark form starts from the recorded end');
   await page.unmount();
 });
 

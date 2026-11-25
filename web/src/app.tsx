@@ -216,8 +216,10 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     setPanel(null);
     onMessage(message);
   };
-  const inFlight = attempt.endedAt === null;
-  const when = inFlight ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt!).toLocaleString()}`;
+  const inFlight = attempt.open;
+  const when = inFlight
+    ? `since ${new Date(attempt.startedAt).toLocaleString()}`
+    : `${attempt.endReason ?? 'ended'}${attempt.endedAt === null ? '' : ` ${new Date(attempt.endedAt).toLocaleString()}`}`;
   return (
     <li ref={item} data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
       {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
