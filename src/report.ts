@@ -502,7 +502,7 @@ export function renderReport(report: ReportModel): string {
   if (report.tickets.length > 0) {
     lines.push(
       '',
-      'Ticket cost (all Attempts of each Ticket started in the window; Winner is the newest done Attempt)',
+      'Ticket cost (each Ticket with an Attempt in the window, over all its Attempts; Winner is the newest done Attempt)',
       ...table(
         ['Ticket', 'Attempts', QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL, 'Winner', `win ${QUOTA_LABEL}`, `win ${DEEPSEEK_LABEL}`, `win ${NOTIONAL_LABEL}`],
         report.tickets.map((row) => [
