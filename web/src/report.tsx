@@ -44,7 +44,7 @@ export function ReportView({
   onTier: (tier: string | null) => void;
 }) {
   const { data, error } = useQuery(reportQuery(days));
-  if (error) return <p className="blocked">{error.message}</p>;
+  if (error) return <p className="danger">{error.message}</p>;
   if (data === undefined) return <p className="muted">Collecting…</p>;
 
   const windows = WINDOWS.includes(days) ? WINDOWS : [...WINDOWS, days].sort((a, b) => a - b);
@@ -79,7 +79,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
   if (needsYou.length === 0 && disagreements.length === 0 && retroCandidates.length === 0 && ungraded === 0) {
     return (
       <section className="space-y-2">
-        <h2 className="text-base font-semibold">Needs you</h2>
+        <h2>Needs you</h2>
         <p className="muted">Nothing.</p>
       </section>
     );
@@ -87,13 +87,13 @@ function NeedsYou({ report }: { report: ReportModel }) {
   const where = (item: { attempt: string; ticket: string; tier: string | null }) => `${item.ticket} · ${item.tier ?? 'Off-Ladder'}`;
   return (
     <section className="needs-you space-y-2">
-      <h2 className="text-base font-semibold">Needs you</h2>
+      <h2>Needs you</h2>
       <ul className="space-y-1.5 text-sm">
         {needsYou.map((item) => (
           <li
             key={`${item.reason}-${item.attempt}`}
             data-needs={item.attempt}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-card px-2.5 py-1.5"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 card-row"
           >
             {where(item)}{' '}
             {item.reason === 'unmarked' ? (
@@ -116,7 +116,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
           </li>
         ))}
         {disagreements.map((item) => (
-          <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="rounded-md border border-border bg-card px-2.5 py-1.5">
+          <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="card-row">
             <details>
               <summary>
                 {where(item)} · Grade v1 {item.grade}, grader {item.graderGrade}
@@ -126,7 +126,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
           </li>
         ))}
         {retroCandidates.map((item) => (
-          <li key={`retro-${item.attempt}`} data-needs={item.attempt} className="rounded-md border border-border bg-card px-2.5 py-1.5">
+          <li key={`retro-${item.attempt}`} data-needs={item.attempt} className="card-row">
             {where(item)}{' '}
             <span className="muted">retro candidate, environment Blame {item.inferred ? '(inferred)' : '(mine)'}</span>
             {item.graderReason !== null && <>: {item.graderReason}</>}
@@ -143,7 +143,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
           </li>
         ))}
         {ungraded > 0 && (
-          <li className="rounded-md border border-border bg-card px-2.5 py-1.5">
+          <li className="card-row">
             {plural(ungraded, 'Attempt')} ungraded; run <code>cph grade</code>
           </li>
         )}
@@ -161,15 +161,15 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
           {tier.name}
         </Button>
       </TableCell>
-      <TableCell className="muted whitespace-nowrap">{tier.model ?? '-'}</TableCell>
+      <TableCell className="muted">{tier.model ?? '-'}</TableCell>
       {COUNT_COLUMNS.map(([key]) => (
-        <TableCell key={key} className="whitespace-nowrap">
+        <TableCell key={key}>
           {String(tier[key])}
         </TableCell>
       ))}
-      <TableCell className="whitespace-nowrap">{quota(tier.sevenDayPct)}</TableCell>
-      <TableCell className="whitespace-nowrap">{usd(tier.deepseekUSD)}</TableCell>
-      <TableCell className="whitespace-nowrap">{notional(tier.notionalCostUSD)}</TableCell>
+      <TableCell>{quota(tier.sevenDayPct)}</TableCell>
+      <TableCell>{usd(tier.deepseekUSD)}</TableCell>
+      <TableCell>{notional(tier.notionalCostUSD)}</TableCell>
     </TableRow>
   );
   return (
@@ -206,7 +206,7 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
   const shown = tier === null ? tickets : tickets.filter((ticket) => ticket.path.some((step) => step.rowName === tier));
   return (
     <section className="space-y-2">
-      <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+      <h2 className="flex flex-wrap items-center gap-2">
         {tier === null ? 'Tickets' : `Tickets through ${tier}`}{' '}
         {tier !== null && (
           <Button type="button" variant="link" size="sm" onClick={() => onTier(null)}>
@@ -250,9 +250,9 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                     </span>
                   ))}
                 </TableCell>
-                <TableCell className="whitespace-nowrap">{withWinner(ticket, (cost) => quota(cost.sevenDayPct))}</TableCell>
-                <TableCell className="whitespace-nowrap">{withWinner(ticket, (cost) => usd(cost.deepseekUSD))}</TableCell>
-                <TableCell className="whitespace-nowrap">{withWinner(ticket, (cost) => notional(cost.notionalCostUSD))}</TableCell>
+                <TableCell>{withWinner(ticket, (cost) => quota(cost.sevenDayPct))}</TableCell>
+                <TableCell>{withWinner(ticket, (cost) => usd(cost.deepseekUSD))}</TableCell>
+                <TableCell>{withWinner(ticket, (cost) => notional(cost.notionalCostUSD))}</TableCell>
               </TableRow>
             ))}
           </TableBody>

@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils.ts';
 export function Table({ className, ...props }: ComponentProps<'table'>) {
   return (
     <div data-slot="table-container" className="table-scroll relative w-full overflow-x-auto">
-      <table data-slot="table" className={cn('w-full caption-bottom border-collapse text-sm', className)} {...props} />
+      <table data-slot="table" className={cn('w-full border-collapse text-sm', className)} {...props} />
     </div>
   );
 }
@@ -26,7 +26,7 @@ export function TableRow({ className, ...props }: ComponentProps<'tr'>) {
   return (
     <tr
       data-slot="table-row"
-      className={cn('border-b border-border transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted', className)}
+      className={cn('border-b border-border transition-colors hover:bg-muted/50', className)}
       {...props}
     />
   );

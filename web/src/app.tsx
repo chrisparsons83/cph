@@ -140,7 +140,7 @@ function ProjectPicker() {
   const current = params.owner !== undefined && params.repo !== undefined ? `${params.owner}/${params.repo}` : '';
   const { data, error } = useQuery(projectsQuery);
 
-  if (error) return <span className="blocked text-sm">{error.message}</span>;
+  if (error) return <span className="danger text-sm">{error.message}</span>;
   return (
     <NativeSelect
       aria-label="Project"
@@ -174,7 +174,7 @@ function Attempts() {
   const [message, setMessage] = useState<string | null>(null);
 
   const error = inFlight.error ?? recent.error;
-  if (error) return <p className="blocked">{error.message}</p>;
+  if (error) return <p className="danger">{error.message}</p>;
   const rows = (attempts: AttemptRow[]) =>
     attempts.map((attempt) => <AttemptItem key={attempt.id} attempt={attempt} onMessage={setMessage} />);
   return (
@@ -236,8 +236,8 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       ref={item}
       data-attempt={attempt.id}
       className={cn(
-        'flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-card px-2.5 py-2 text-sm',
-        // Plain utilities, not a component class: Tailwind sorts each longhand after its shorthand above.
+        'card-row flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-sm',
+        // Utilities, so the warning edge beats the card-row component border.
         attempt.needsMark && 'needs-mark border-l-2 border-l-warning pl-2',
       )}
     >
@@ -335,7 +335,7 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
   });
   return (
     <form
-      className="launch w-full"
+      className="panel"
       onSubmit={(event) => {
         event.preventDefault();
         end.mutate({ attempt: attempt.id, reason, routeAgain, blame });
@@ -349,7 +349,7 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {end.error && <span className="blocked text-xs">{end.error.message}</span>}
+      {end.error && <span className="danger text-xs">{end.error.message}</span>}
     </form>
   );
 }
@@ -370,8 +370,8 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
   const refused = attempt.escalation?.refused ?? (tiers.length === 0 ? 'there is no higher Tier to escalate to' : null);
   if (refused !== null) {
     return (
-      <p className="launch w-full">
-        <span className="blocked text-xs">{refused}</span>
+      <p className="panel">
+        <span className="danger text-xs">{refused}</span>
         <Button type="button" variant="link" size="sm" onClick={onCancel}>
           Close
         </Button>
@@ -380,7 +380,7 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
   }
   return (
     <form
-      className="launch w-full"
+      className="panel"
       onSubmit={(event) => {
         event.preventDefault();
         escalate.mutate({ attempt: attempt.id, to: to === tiers[0] ? null : to, note: note.trim() === '' ? null : note });
@@ -400,7 +400,7 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {escalate.error && <span className="blocked text-xs">{escalate.error.message}</span>}
+      {escalate.error && <span className="danger text-xs">{escalate.error.message}</span>}
     </form>
   );
 }
@@ -427,7 +427,7 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
   };
   return (
     <form
-      className="launch w-full"
+      className="panel"
       onSubmit={(event) => {
         event.preventDefault();
         mark.mutate({ attempt: attempt.id, ...changes });
@@ -450,7 +450,7 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {mark.error && <span className="blocked text-xs">{mark.error.message}</span>}
+      {mark.error && <span className="danger text-xs">{mark.error.message}</span>}
     </form>
   );
 }
@@ -476,13 +476,13 @@ function ReviewView({
     },
   });
 
-  if (error) return <p className="blocked">{error.message}</p>;
+  if (error) return <p className="danger">{error.message}</p>;
   if (data === undefined) return <p className="muted">Asking the Router…</p>;
 
   const selected = overrideTier ?? data.pick.name;
   return (
     <form
-      className="launch w-full"
+      className="panel"
       onSubmit={(event) => {
         event.preventDefault();
         start.mutate({ attempt: attempt.id, tier: selected === data.pick.name ? null : selected });
@@ -506,7 +506,7 @@ function ReviewView({
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {start.error && <span className="blocked text-xs">{start.error.message}</span>}
+      {start.error && <span className="danger text-xs">{start.error.message}</span>}
     </form>
   );
 }
@@ -528,7 +528,7 @@ function ProjectIssues() {
   });
   const plan = (request: Omit<PagePlanningRequest, 'repo'>) => planning.mutate({ ...request, repo: slug });
 
-  if (error) return <p className="blocked">{error.message}</p>;
+  if (error) return <p className="danger">{error.message}</p>;
   if (isPending) return <p className="muted">Loading issues…</p>;
   return (
     <div className="space-y-6">
@@ -539,7 +539,7 @@ function ProjectIssues() {
         <Button type="button" variant="outline" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
           Triage queue
         </Button>
-        {planning.error && <span className="blocked text-sm"> {planning.error.message}</span>}
+        {planning.error && <span className="danger text-sm"> {planning.error.message}</span>}
       </p>
       {launched !== null && (
         <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
@@ -552,7 +552,7 @@ function ProjectIssues() {
         </p>
       )}
       <section className="space-y-2">
-        <h2 className="text-base font-semibold">Ready to build</h2>
+        <h2>Ready to build</h2>
         {data.ready.length === 0 ? (
           <p className="muted">Nothing ready.</p>
         ) : (
@@ -632,12 +632,12 @@ function ReadyRow({
             `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`
           )}
         </TableCell>
-        <TableCell className="whitespace-nowrap">{startingTier.name}</TableCell>
+        <TableCell>{startingTier.name}</TableCell>
         <TableCell>
           {blockers.allClosed ? (
             <span className="muted">clear</span>
           ) : (
-            <span className="blocked">
+            <span className="danger">
               blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
             </span>
           )}
@@ -694,14 +694,14 @@ function LaunchView({
     },
   });
 
-  if (error) return <p className="blocked">{error.message}</p>;
+  if (error) return <p className="danger">{error.message}</p>;
   if (data === undefined) return <p className="muted">Asking the Router…</p>;
 
   const selected = overrideTier ?? data.defaultTier.name;
   const route = offLadderRoute ?? data.defaultTier.route;
   return (
     <form
-      className="launch w-full"
+      className="panel"
       onSubmit={(event) => {
         event.preventDefault();
         start.mutate({
@@ -800,7 +800,7 @@ function LaunchView({
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {start.error && <span className="blocked text-xs">{start.error.message}</span>}
+      {start.error && <span className="danger text-xs">{start.error.message}</span>}
     </form>
   );
 }
@@ -813,10 +813,10 @@ function IssueSection({ title, issues, action }: { title: string; issues: IssueS
   if (issues.length === 0) return null;
   return (
     <section className="space-y-2">
-      <h2 className="text-base font-semibold">{title}</h2>
+      <h2>{title}</h2>
       <ul className="space-y-1.5">
         {issues.map((issue) => (
-          <li key={issue.number} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm">
+          <li key={issue.number} className="flex flex-wrap items-center gap-2 card-row text-sm">
             <IssueLink issue={issue} /> {action(issue)}
           </li>
         ))}
@@ -830,10 +830,10 @@ function MapsSection({ maps, onGrill }: { maps: WayfinderMap[]; onGrill: (map: n
   if (maps.length === 0) return null;
   return (
     <section className="space-y-2">
-      <h2 className="text-base font-semibold">Wayfinder maps</h2>
+      <h2>Wayfinder maps</h2>
       <ul className="space-y-1.5">
         {maps.map((map) => (
-          <li key={map.number} className="rounded-md border border-border bg-card px-2.5 py-1.5 text-sm">
+          <li key={map.number} className="card-row text-sm">
             <IssueLink issue={map} />
             {map.tickets.length > 0 && (
               <ul className="space-y-1.5">
