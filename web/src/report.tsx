@@ -120,7 +120,10 @@ function NeedsYou({ report }: { report: ReportModel }) {
             <ul>
               {item.transcripts.map((path) => (
                 <li key={path}>
-                  <a href={`file://${path}`}>{path}</a>
+                  <code>{path}</code>{' '}
+                  <button type="button" className="link" aria-label={`Copy ${path}`} onClick={() => void navigator.clipboard?.writeText(path)}>
+                    Copy
+                  </button>
                 </li>
               ))}
             </ul>

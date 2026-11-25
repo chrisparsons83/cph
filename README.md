@@ -39,7 +39,7 @@ Ticket shows its score, the Tiers its Attempts went through with each Grade, and
 the total with the winning Attempt's cost in brackets; clicking a Tier filters the list to the
 Tickets that went through it. Needs you items link to their fix: an unmarked Attempt to its mark
 form, a done one to its Review view, a grader disagreement opens to the grader's reason, and a
-retro candidate lists its transcript paths.
+retro candidate lists its transcript paths, each with a Copy button.
 
 Each listed Attempt has a **Review** button, enabled only when the Attempt ended as done, isn't
 Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a view

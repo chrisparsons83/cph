@@ -692,8 +692,11 @@ test('Needs you items link to their action: the mark form, the Review, the disag
   const disagreement = item('att_3').querySelector('details');
   assert.ok(disagreement?.textContent?.includes('the escalation was premature'), 'the disagreement opens to the grader\'s reason');
 
-  const transcript = item('att_9').querySelector<HTMLAnchorElement>('a');
-  assert.equal(transcript?.getAttribute('href'), 'file:///home/me/.claude/projects/x/abc.jsonl');
-  assert.equal(transcript?.textContent, '/home/me/.claude/projects/x/abc.jsonl');
+  // A browser won't follow a file:// link from this page, so the path is shown to copy.
+  assert.equal(item('att_9').querySelector('code')?.textContent, '/home/me/.claude/projects/x/abc.jsonl');
+  const copied: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+  await page.act(() => item('att_9').querySelector<HTMLButtonElement>('[aria-label="Copy /home/me/.claude/projects/x/abc.jsonl"]')!.click());
+  assert.deepEqual(copied, ['/home/me/.claude/projects/x/abc.jsonl']);
   await page.unmount();
 });
