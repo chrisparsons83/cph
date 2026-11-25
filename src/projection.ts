@@ -1,5 +1,6 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
+import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
 import { BUILD_KINDS, isPlanningKind, type BuildKind, type PlanningKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
@@ -71,6 +72,10 @@ export interface ProjectedAttempt {
   routeAgain: boolean | null;
   blame: Blame | null;
   note: string | null;
+  /** What the Attempt cost: quota, DeepSeek dollars and notional dollars, priced from its newest snapshot. */
+  cost: Cost;
+  /** The model ID its transcripts resolved to, by most tokens; null when no tokens were counted. */
+  resolvedModel: string | null;
   /** The Review of this Attempt, if one has started. An Attempt has at most one. */
   review: ProjectedReview | null;
   /** Ended as done, not Settled and with no Review yet, so a Review can start. */
@@ -127,9 +132,22 @@ export interface EffectiveBlame {
   inferred: boolean;
 }
 
+/** The Attempt a Ticket's cost is compared against, with its own cost. */
+export interface WinningAttempt {
+  attempt: string;
+  cost: Cost;
+}
+
 export interface ProjectedTicket {
   key: string;
   attemptIds: string[];
+  /** The sum over all the Ticket's Attempts. Reviews, Planning sessions and the grader are not in it. */
+  cost: Cost;
+  /**
+   * The newest Attempt that ended as done, preferring one whose PR merged, with its own cost;
+   * null while none has ended as done.
+   */
+  winning: WinningAttempt | null;
 }
 
 export interface Projection {
@@ -261,12 +279,14 @@ export function project(events: readonly StoredEvent[]): Projection {
         routeAgain: null,
         blame: null,
         note: null,
+        cost: emptyCost(),
+        resolvedModel: null,
         review: null,
         reviewable: false,
       });
       let ticket = tickets.get(key);
       if (ticket === undefined) {
-        ticket = { key, attemptIds: [] };
+        ticket = { key, attemptIds: [], cost: emptyCost(), winning: null };
         tickets.set(key, ticket);
       }
       ticket.attemptIds.push(id);
@@ -321,7 +341,27 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.commitsUncertain = commitSplitUncertain(attempt.observed);
     attempt.grade = attempt.open ? null : gradeV1(attempt);
     attempt.effectiveBlame = effectiveBlame(attempt);
+    attempt.cost = costOf(attempt.observed);
+    attempt.resolvedModel = resolvedModelOf(attempt.observed);
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
+  }
+
+  for (const ticket of tickets.values()) {
+    let newestDone: ProjectedAttempt | null = null;
+    let newestMerged: ProjectedAttempt | null = null;
+    for (const id of ticket.attemptIds) {
+      const attempt = attempts.get(id)!;
+      ticket.cost = addCost(ticket.cost, attempt.cost);
+      if (attempt.endReason !== 'done') continue;
+      newestDone = attempt;
+      if (prState(attempt) === 'merged') {
+        newestMerged = attempt;
+      }
+    }
+    const winner = newestMerged ?? newestDone;
+    if (winner !== null) {
+      ticket.winning = { attempt: winner.id, cost: winner.cost };
+    }
   }
 
   for (const session of sessions.values()) {

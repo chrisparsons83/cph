@@ -22,6 +22,19 @@ export interface TokenBucket {
 
 export type TokenCounts = Omit<TokenBucket, 'hour' | 'model'>;
 
+/** The token buckets a snapshot holds, with a missing count read as 0. */
+export function bucketsOf(observed: Record<string, unknown> | null): TokenBucket[] {
+  const tokens = observed?.['tokens'];
+  if (!Array.isArray(tokens)) return [];
+  return tokens.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { hour, model, inputMiss, inputHit, cacheWrite, output } = entry as Record<string, unknown>;
+    if (typeof hour !== 'string' || typeof model !== 'string') return [];
+    const count = (value: unknown): number => (typeof value === 'number' ? value : 0);
+    return [{ hour, model, inputMiss: count(inputMiss), inputHit: count(inputHit), cacheWrite: count(cacheWrite), output: count(output) }];
+  });
+}
+
 export interface RouteDrift {
   at: string;
   field: 'model' | 'effort';

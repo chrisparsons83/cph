@@ -180,10 +180,23 @@ exist, two more tables follow: Review results by the Attempt's Tier (Attempts wi
 many gave a Review result, and the average findings fixed and judgement calls over those), and
 Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides). Like the Tier
 table, the first counts Attempts started in the window; the second counts Reviews started in it. `--json`
-prints the same report model. The Tier table ends with a **7d quota** column: the percentage
+prints the same report model. The Tier table's **7d quota** column gives the percentage
 points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed over the Attempts
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
 overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.
+
+The Tier table splits a Tier into one row per resolved model ID (the model its transcripts
+recorded, by most tokens, not the alias the Route pinned) and shows the other two cost parts
+beside quota, never blended: **DeepSeek $** and **~notional $**. DeepSeek dollars are priced at
+report time from `src/pricing.ts`, a versioned table of per-model peak and off-peak rates, so a
+corrected table re-prices old Attempts; `priceTable` in the JSON gives its version and check date. Each hourly token bucket is
+priced at the rate for its UTC hour: peak is Monday to Friday 01:00-04:00 and 06:00-10:00, and
+Chinese public holidays are priced as peak, which can overstate. Cache writes count as missed
+input; a DeepSeek model the table lacks is listed as unpriced tokens rather than guessed at.
+Notional dollars (Claude Code's own estimate) are never added to dollars. A Ticket cost table
+follows: each Ticket with an Attempt in the window, summed over all its Attempts, with the
+winning (newest done, preferring a merged PR) Attempt's cost beside it. Reviews, Planning sessions and grader runs are
+not in a Ticket's cost.
 
 `cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
 abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
@@ -204,12 +217,11 @@ window, grader disagreements (both Grades and the grader's reason) and retro can
 (environment Blame, with their transcript paths), plus the count of Attempts `cph grade` could
 still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
-rate (over Attempts with both a Grade v1 and a current verdict) and the window's grader runs, 7d quota and notional spend, which
-never count toward a Tier row or a Ticket's cost. A Planning line follows it: the Planning
+rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, 7d quota and notional spend, which
+never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
 sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
 
-Still to come: the page's end and mark buttons and its Report view, and costs in the
-report. Planning a Route that needs `dsh-tui`
+Still to come: the page's end and mark buttons and its Report view. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
 

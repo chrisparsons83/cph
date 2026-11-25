@@ -3,20 +3,29 @@ import { parseArgs } from 'node:util';
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type Config, type Route } from './config.js';
+import { addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
-import { needsGrading, project, transcriptsOf, type Grade, type ProjectedAttempt, type Projection } from './projection.js';
+import {
+  needsGrading,
+  project,
+  transcriptsOf,
+  type Grade,
+  type ProjectedAttempt,
+  type Projection,
+  type WinningAttempt,
+} from './projection.js';
+import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
 import { PLANNING_KINDS, type PlanningKind } from './pending.js';
-import type { ReviewResult, TokenBucket } from './transcripts.js';
+import { bucketsOf, type ReviewResult } from './transcripts.js';
 
 export const DEFAULT_WINDOW_DAYS = 7;
 
-export interface TierRow {
-  /** The Tier name, or the Route (`harness model effort`) for an Off-Ladder row. */
-  name: string;
+/** The outcome counts a Tier row shows, beside the cost parts it also is. */
+interface TierCounts {
   attempts: number;
   /** How many of those Attempts arrived by Escalation. */
   viaEscalation: number;
@@ -30,13 +39,25 @@ export interface TierRow {
   open: number;
   unmarked: number;
   overrides: number;
+}
+
+export interface TierRow extends TierCounts, Cost {
+  /** The Tier name, or the Route (`harness model effort`) for an Off-Ladder row. */
+  name: string;
   /**
-   * Percentage points of the 7d quota the row's Attempts used, summed over those that were
-   * measured. Other sessions spend the same quota, so it can overstate; null with none measured.
+   * The resolved model ID the row's Attempts ran on, as their transcripts recorded it; a Tier
+   * gets one row per model. Null for a row with no Attempts, or whose Attempts counted no tokens.
    */
-  sevenDayPct: number | null;
-  /** How many Attempts the 7d quota figure covers. */
-  sevenDayMeasured: number;
+  model: string | null;
+}
+
+/** One Ticket's cost over all its Attempts, with the winning Attempt's cost beside it. */
+export interface TicketCostRow {
+  ticket: string;
+  attempts: number;
+  cost: Cost;
+  /** The winning Attempt, with the row it ran on; null while none has ended as done. */
+  winning: (WinningAttempt & { rowName: string }) | null;
 }
 
 export interface NeedsYouItem {
@@ -127,6 +148,8 @@ export interface PlanningLine {
 export interface ReportModel {
   window: { days: number; from: string; to: string };
   ladderVersion: number;
+  /** The DeepSeek price table the dollars were priced from. */
+  priceTable: { version: number; checkedOn: string };
   /**
    * Attempts ended with no end reason (mostly closed tabs) and not yet marked, then done
    * Attempts with no Review yet, whenever they started.
@@ -140,9 +163,14 @@ export interface ReportModel {
   ungraded: number;
   grader: GraderLine;
   planning: PlanningLine;
-  /** Ladder order, then any Tier seen in the window that the current Ladder no longer has. */
+  /**
+   * Ladder order, then any Tier seen in the window that the current Ladder no longer has. A Tier
+   * has a row per resolved model ID, or one empty row when it had no Attempts.
+   */
   tiers: TierRow[];
   offLadder: TierRow[];
+  /** Tickets with an Attempt started in the window, in the order they started; each costs all its Attempts. */
+  tickets: TicketCostRow[];
   /** Attempts started in the window, by the Attempt's Tier. Only Tiers with a Review. */
   reviewResults: ReviewResultRow[];
   /** Reviews started in the window, by the Review's Tier. Only Tiers with a Review. */
@@ -157,15 +185,17 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     return started >= from.getTime() && started <= now.getTime();
   });
 
-  const tierRows = new Map<string, TierRow>(config.ladder.map((tier) => [tier.name, emptyRow(tier.name)]));
-  const offLadderRows = new Map<string, TierRow>();
+  const tierRows: RowGroups = new Map(config.ladder.map((tier) => [tier.name, new Map()]));
+  const offLadderRows: RowGroups = new Map();
   for (const attempt of inWindow) {
-    const rows = attempt.offLadder ? offLadderRows : tierRows;
+    const groups = attempt.offLadder ? offLadderRows : tierRows;
     const name = rowName(attempt);
-    let row = rows.get(name);
+    const byModel = groups.get(name) ?? new Map<string | null, TierRow>();
+    groups.set(name, byModel);
+    let row = byModel.get(attempt.resolvedModel);
     if (row === undefined) {
-      row = emptyRow(name);
-      rows.set(name, row);
+      row = emptyRow(name, attempt.resolvedModel);
+      byModel.set(attempt.resolvedModel, row);
     }
     count(row, attempt);
   }
@@ -198,6 +228,7 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
   return {
     window: { days, from: from.toISOString(), to: now.toISOString() },
     ladderVersion: config.version,
+    priceTable: { version: DEEPSEEK_PRICES.version, checkedOn: DEEPSEEK_PRICES.checkedOn },
     needsYou,
     disagreements: inWindow.flatMap((attempt) => {
       const { grade, verdict } = attempt;
@@ -219,11 +250,41 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     ungraded: projection.attempts.filter((attempt) => needsGrading(attempt) && transcriptsOf(attempt).length > 0).length,
     grader: graderLine(projection, inWindow, from, now),
     planning: planningLine(projection, from, now),
-    tiers: [...tierRows.values()],
-    offLadder: [...offLadderRows.values()],
+    tiers: flattenRows(tierRows),
+    offLadder: flattenRows(offLadderRows),
+    tickets: ticketCostRows(projection, inWindow),
     reviewResults: reviewResultRows(inWindow, config),
     reviewGrades: reviewGradeRows(projection, config, from, now),
   };
+}
+
+/** A Tier's rows by resolved model; a null model means none was resolved. */
+type RowGroups = Map<string, Map<string | null, TierRow>>;
+
+/** In group order, each group's rows by model name with the unresolved row last; an empty group is one empty row. */
+function flattenRows(groups: RowGroups): TierRow[] {
+  return [...groups].flatMap(([name, byModel]) =>
+    byModel.size === 0
+      ? [emptyRow(name, null)]
+      : [...byModel.values()].sort((a, b) => (a.model === null ? 1 : b.model === null ? -1 : a.model.localeCompare(b.model))),
+  );
+}
+
+/** Tickets with an Attempt started in the window, each costing every one of its Attempts. */
+function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAttempt[]): TicketCostRow[] {
+  const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const inWindowTickets = new Set(inWindow.map((attempt) => attempt.ticket));
+  return projection.tickets
+    .filter((ticket) => inWindowTickets.has(ticket.key))
+    .map((ticket) => ({
+      ticket: ticket.key,
+      attempts: ticket.attemptIds.length,
+      cost: ticket.cost,
+      winning:
+        ticket.winning === null
+          ? null
+          : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
+    }));
 }
 
 function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[], from: Date, now: Date): GraderLine {
@@ -258,9 +319,8 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
       byKind[session.kind] += 1;
     }
     const observed = session.observed;
-    const buckets = Array.isArray(observed?.['tokens']) ? (observed['tokens'] as Array<Partial<TokenBucket>>) : [];
-    for (const bucket of buckets) {
-      tokens += (bucket.inputMiss ?? 0) + (bucket.inputHit ?? 0) + (bucket.cacheWrite ?? 0) + (bucket.output ?? 0);
+    for (const bucket of bucketsOf(session.observed)) {
+      tokens += bucket.inputMiss + bucket.inputHit + bucket.cacheWrite + bucket.output;
     }
     const cost = observed?.['notionalCostUSD'];
     if (typeof cost === 'number') {
@@ -334,7 +394,7 @@ function average(values: readonly number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name' | 'sevenDayPct' | 'sevenDayMeasured'>, string]> = [
+const COLUMNS: ReadonlyArray<[keyof TierCounts, string]> = [
   ['attempts', 'Attempts'],
   ['viaEscalation', 'via Esc'],
   ['clean', 'clean'],
@@ -349,6 +409,12 @@ const COLUMNS: ReadonlyArray<[keyof Omit<TierRow, 'name' | 'sevenDayPct' | 'seve
 ];
 
 const QUOTA_LABEL = '7d quota';
+const DEEPSEEK_LABEL = 'DeepSeek $';
+const NOTIONAL_LABEL = '~notional $';
+
+const usd = (value: number): string => `$${value.toFixed(2)}`;
+const notional = (value: number): string => `~$${value.toFixed(2)}`;
+const quotaCell = (pct: number | null): string => (pct === null ? '-' : `${pct.toFixed(1)}%`);
 
 export function renderReport(report: ReportModel): string {
   const lines: string[] = [];
@@ -404,20 +470,54 @@ export function renderReport(report: ReportModel): string {
 
   const rows = [...report.tiers, ...report.offLadder];
   const nameWidth = Math.max('Tier'.length, ...rows.map((row) => row.name.length));
-  const labels = [...COLUMNS.map(([, label]) => label), QUOTA_LABEL];
-  const format = (name: string, cells: string[]): string =>
-    [name.padEnd(nameWidth), ...cells.map((cell, index) => cell.padStart(labels[index]!.length))]
+  const modelWidth = Math.max('Model'.length, ...rows.map((row) => (row.model ?? '-').length));
+  const labels = [...COLUMNS.map(([, label]) => label), QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL];
+  const format = (name: string, model: string, cells: string[]): string =>
+    [name.padEnd(nameWidth), model.padEnd(modelWidth), ...cells.map((cell, index) => cell.padStart(labels[index]!.length))]
       .join('  ')
       .trimEnd();
-  const header = format('Tier', labels);
+  const header = format('Tier', 'Model', labels);
   const body = (row: TierRow): string =>
-    format(row.name, [...COLUMNS.map(([key]) => String(row[key])), row.sevenDayPct === null ? '-' : `${row.sevenDayPct.toFixed(1)}%`]);
+    format(row.name, row.model ?? '-', [
+      ...COLUMNS.map(([key]) => String(row[key])),
+      quotaCell(row.sevenDayPct),
+      usd(row.deepseekUSD),
+      notional(row.notionalCostUSD),
+    ]);
 
   lines.push(header, ...report.tiers.map(body));
   if (report.offLadder.length > 0) {
     lines.push('-'.repeat(header.length), ...report.offLadder.map(body));
   }
-  lines.push('', graderText(report.grader), planningText(report.planning));
+  lines.push(
+    '',
+    'DeepSeek $ uses peak and off-peak rates (Chinese public holidays are priced as peak, which can overstate); ~notional $ is Claude\'s own estimate, not money, and is never added to it.',
+  );
+  const unpriced = rows.reduce((sum, row) => sum + row.unpricedTokens, 0);
+  if (unpriced > 0) {
+    lines.push(`${unpriced.toLocaleString('en-US')} DeepSeek tokens ran on a model the price table lacks, so DeepSeek $ is short by their cost.`);
+  }
+  if (report.tickets.length > 0) {
+    lines.push(
+      '',
+      'Ticket cost (each Ticket with an Attempt in the window, over all its Attempts; Winner is the newest done Attempt)',
+      ...table(
+        ['Ticket', 'Attempts', QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL, 'Winner', `win ${QUOTA_LABEL}`, `win ${DEEPSEEK_LABEL}`, `win ${NOTIONAL_LABEL}`],
+        report.tickets.map((row) => [
+          row.ticket,
+          String(row.attempts),
+          quotaCell(row.cost.sevenDayPct),
+          usd(row.cost.deepseekUSD),
+          notional(row.cost.notionalCostUSD),
+          row.winning?.rowName ?? '-',
+          quotaCell(row.winning?.cost.sevenDayPct ?? null),
+          row.winning === null ? '-' : usd(row.winning.cost.deepseekUSD),
+          row.winning === null ? '-' : notional(row.winning.cost.notionalCostUSD),
+        ]),
+      ),
+    );
+  }
+  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning));
 
   if (report.reviewResults.length > 0) {
     lines.push(
@@ -453,13 +553,13 @@ export function renderReport(report: ReportModel): string {
 }
 
 /** The Grader line; its spend is shown here alone and never counted toward a Ticket's cost. */
-function graderText(grader: GraderLine): string {
+function graderText(grader: GraderLine, priceTable: ReportModel['priceTable']): string {
   const agreement =
     grader.agreementRate === null
       ? 'nothing to compare yet'
       : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
   const quota = grader.sevenDayPct === null ? '-' : `${grader.sevenDayPct.toFixed(1)}%`;
-  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional`;
+  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
 }
 
 /** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
@@ -502,8 +602,23 @@ export function runReport(args: string[], context: CommandContext): number {
   return 0;
 }
 
-function emptyRow(name: string): TierRow {
-  return { name, attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0, sevenDayPct: null, sevenDayMeasured: 0 };
+function emptyRow(name: string, model: string | null): TierRow {
+  return {
+    name,
+    model,
+    ...emptyCost(),
+    attempts: 0,
+    viaEscalation: 0,
+    clean: 0,
+    assisted: 0,
+    failed: 0,
+    done: 0,
+    escalated: 0,
+    abandoned: 0,
+    open: 0,
+    unmarked: 0,
+    overrides: 0,
+  };
 }
 
 function count(row: TierRow, attempt: ProjectedAttempt): void {
@@ -514,11 +629,7 @@ function count(row: TierRow, attempt: ProjectedAttempt): void {
   if (attempt.open) row.open += 1;
   if (attempt.unmarked) row.unmarked += 1;
   if (attempt.override) row.overrides += 1;
-  const used = sevenDayUsedPct(attempt.observed);
-  if (used !== null) {
-    row.sevenDayPct = (row.sevenDayPct ?? 0) + used;
-    row.sevenDayMeasured += 1;
-  }
+  addCostInto(row, attempt.cost);
 }
 
 
