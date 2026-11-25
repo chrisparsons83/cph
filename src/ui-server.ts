@@ -12,6 +12,7 @@ import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
+import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
@@ -20,6 +21,8 @@ const WEB_ROOT = fileURLToPath(new URL('./web/', import.meta.url));
 export interface UiServerOptions {
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** The address the server was bound to; loopback is always allowed as well. */
+  host?: UiHost;
 }
 
 type ApiHandler = (url: URL) => unknown;
@@ -40,6 +43,7 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 export function createUiServer(options: UiServerOptions): Server {
   const { env, cwd } = options;
+  const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
     '/api/projects': () => ({ projects: listProjects(env, cwd) }),
@@ -73,9 +77,10 @@ export function createUiServer(options: UiServerOptions): Server {
 
   return createServer((request, response) => {
     // Only this machine's own pages may talk to the server: a foreign Host header means DNS
-    // rebinding, so it is refused even though the socket is loopback-only.
-    if (!isLocalHost(request.headers.host)) {
-      sendJson(response, 403, { error: 'cph ui only answers requests for localhost' });
+    // rebinding, so it is refused even though the socket is loopback-only by default. When the
+    // human opens a Tailscale address with --host, exactly that Host is allowed as well.
+    if (!isAllowedHost(request.headers.host, allowedHost)) {
+      sendJson(response, 403, { error: 'cph ui only answers requests for localhost or the host it was started with' });
       return;
     }
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -210,12 +215,24 @@ function isFile(path: string): boolean {
   }
 }
 
-function isLocalHost(host: string | undefined): boolean {
-  if (host === undefined) {
-    return false;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+/** The name in a `Host` header, without a port or the brackets around an IPv6 literal. */
+function hostName(header: string | undefined): string | null {
+  if (header === undefined) {
+    return null;
   }
-  const name = host.replace(/:\d+$/, '');
-  return name === 'localhost' || name === '127.0.0.1' || name === '[::1]';
+  try {
+    const name = new URL(`http://${header}`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return name.endsWith('.') ? name.slice(0, -1) : name;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedHost(header: string | undefined, configuredName: string): boolean {
+  const name = hostName(header);
+  return name !== null && (LOOPBACK_HOSTS.has(name) || name === configuredName);
 }
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {

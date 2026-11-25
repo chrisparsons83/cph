@@ -7,10 +7,12 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
 ## Current state
 
-`cph ui [--port N] [--no-open]` serves the page on `127.0.0.1` only (port 4747 by default) and
-opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise `xdg-open` or
-`open`). It runs until Ctrl-C. Pick a project (an Orca repo with a GitHub remote; others are
-hidden) to see its open issues, read through your `gh` login, in three groups:
+`cph ui [--port N] [--host ADDRESS] [--no-open]` serves the page on `127.0.0.1` (port 4747 by
+default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise
+`xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to bind a Tailscale address and reach
+the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
+project (an Orca repo with a GitHub remote; others are hidden) to see its open issues, read
+through your `gh` login, in three groups:
 
 - **Ready to build** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the
   Router's pick and whether all of its blockers are closed;
@@ -86,8 +88,8 @@ The page talks to a small JSON API on the same server: `GET /api/projects`,
 `POST /api/escalate` (`{ attempt, to?, note? }`) and
 `POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`). The in-flight list
 carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry `needsMark`. Requests
-whose `Host` isn't localhost are refused, and a POST must be `application/json` with no foreign
-`Origin`.
+whose `Host` isn't loopback or the address named with `--host` are refused, and a POST must be
+`application/json` with no foreign `Origin`.
 
 Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
 Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
@@ -248,6 +250,30 @@ sessions started in the window, by kind, with their tokens, 7d quota and notiona
 Still to come: the page's Report view. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
+
+### Phone access over Tailscale
+
+Loopback is the default, so the page is not reachable from another machine. To use it from a
+phone on the same tailnet, pass the machine's Tailscale IP or MagicDNS name:
+
+```sh
+cph ui --host 100.101.102.103      # or my-laptop.tailnet.ts.net
+```
+
+The server binds only that address and prints the URL the phone opens. Give the exact name the
+phone will open: only that one is allowed, so starting with the `100.x` IP and opening the
+MagicDNS name (or the other way round) is refused. A name binds the first address it resolves to;
+if the phone can't connect, pass the IP instead. Nothing checks that a name is a tailnet one, so a
+name that resolves to a LAN address opens the page to the LAN. `0.0.0.0`, `::` and any
+address this machine cannot bind are refused with an error, so the page is never served on every
+interface. The `Host` allowlist stays narrow: loopback names plus exactly the address given to
+`--host`, so a DNS-rebinding page is still refused. POSTs keep their `application/json` and
+matching-`Origin` checks.
+
+There is no app-level login. **The tailnet is the boundary: any device on it can read every
+Project and perform every action** — launch, end, escalate, mark and review — with the same
+authority as you, bounded only by the tailnet's own access control. See
+[ADR 0002](./docs/adr/0002-phone-access-over-tailscale.md).
 
 ## Quota
 

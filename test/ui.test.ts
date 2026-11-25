@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { test } from 'node:test';
+import { networkInterfaces } from 'node:os';
+import { test, type TestContext } from 'node:test';
 
 import { createTestEnv } from './helpers/harness.js';
 
@@ -12,6 +13,50 @@ async function eventually<T>(read: () => T, done: (value: T) => boolean): Promis
     value = read();
   }
   return value;
+}
+
+/** A non-loopback address this machine owns in that family, when it has one. */
+function localAddress(family: 'IPv4' | 'IPv6' = 'IPv4'): string | undefined {
+  for (const addresses of Object.values(networkInterfaces())) {
+    for (const address of addresses ?? []) {
+      // A link-local IPv6 address needs a zone to bind, so only global ones count.
+      if (address.family === family && !address.internal && !address.address.startsWith('fe80:')) {
+        return address.address;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** A non-loopback address to bind in that family, or a skip when this machine has none. */
+function addressOrSkip(t: TestContext, family: 'IPv4' | 'IPv6' = 'IPv4'): string | undefined {
+  const address = localAddress(family);
+  if (address === undefined) {
+    t.skip(`this machine has no non-loopback ${family} address`);
+  }
+  return address;
+}
+
+/** An IPv6 address with all eight groups written out in four digits. */
+function spelledOut(address: string): string {
+  const [head = '', tail = ''] = address.split('::');
+  const before = head === '' ? [] : head.split(':');
+  const after = tail === '' ? [] : tail.split(':');
+  const groups = address.includes('::') ? [...before, ...Array<string>(8 - before.length - after.length).fill('0'), ...after] : before;
+  return groups.map((group) => group.padStart(4, '0')).join(':');
+}
+
+/** Asks for a path with a chosen `Host`, so a test can impersonate another name on the socket. */
+function getWithHost(pageUrl: string, host: string, path = 'api/projects'): Promise<number | undefined> {
+  const url = new URL(path, pageUrl);
+  return new Promise((resolve, reject) => {
+    request({ host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port, path: url.pathname, headers: { host } }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    })
+      .once('error', reject)
+      .end();
+  });
 }
 
 function orcaRepo(id: string, displayName: string, remote: Record<string, unknown> | null): Record<string, unknown> {
@@ -33,16 +78,111 @@ test('cph ui listens on localhost only and opens the browser at the page', async
   assert.equal(projects.status, 200);
 
   // A page on another site that rebinds its own name to 127.0.0.1 still sends its own Host.
-  const status = await new Promise<number | undefined>((resolve, reject) => {
-    const url = new URL('api/projects', ui.url);
-    request({ host: url.hostname, port: url.port, path: url.pathname, headers: { host: 'evil.example:80' } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    })
-      .once('error', reject)
-      .end();
+  assert.equal(await getWithHost(ui.url, 'evil.example:80'), 403);
+});
+
+test('cph ui --host binds that address, prints its URL and accepts it alongside loopback', async (t) => {
+  const address = addressOrSkip(t);
+  if (address === undefined) {
+    return;
+  }
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi({ args: ['--host', address] });
+  const page = new URL(ui.url);
+  assert.equal(page.hostname, address);
+  assert.equal(ui.url, `http://${address}:${page.port}/`);
+
+  // The phone opens the printed URL, so its Host is the configured address.
+  assert.equal((await ui.getJson('api/projects')).status, 200);
+  // Loopback names stay allowed even when the server names another address.
+  assert.equal(await getWithHost(ui.url, `127.0.0.1:${page.port}`), 200);
+  assert.equal(await getWithHost(ui.url, `localhost:${page.port}`), 200);
+  // A DNS-rebinding page still sends a foreign Host.
+  assert.equal(await getWithHost(ui.url, 'evil.example'), 403);
+});
+
+test('cph ui refuses a wildcard --host with a clear error', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  // Names that resolve to every interface are caught once the socket reports what it bound.
+  for (const host of ['0.0.0.0', '::', '0:0::0', '::ffff:0.0.0.0', '0', '0x0']) {
+    await assert.rejects(env.startUi({ args: ['--host', host] }), (error: Error) => {
+      assert.match(error.message, /--host must name one address/);
+      assert.ok(error.message.includes(host), `the error names ${host}: ${error.message}`);
+      return true;
+    });
+  }
+});
+
+test('cph ui --host prints an IPv6 literal in the canonical form the phone sends', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi({ args: ['--host', '0:0:0:0:0:0:0:1'] });
+  assert.match(ui.url, /^http:\/\/\[::1\]:\d+\/$/);
+  assert.equal((await ui.getJson('api/projects')).status, 200);
+});
+
+test('cph ui --host accepts a long-form IPv6 address under its canonical Host', async (t) => {
+  const address = addressOrSkip(t, 'IPv6');
+  if (address === undefined) {
+    return;
+  }
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  // Spell every group out in full, as a human might paste it from `ip addr`.
+  const long = spelledOut(new URL(`http://[${address}]`).hostname.slice(1, -1));
+  const ui = await env.startUi({ args: ['--host', long] });
+  const page = new URL(ui.url);
+  assert.equal(await getWithHost(ui.url, page.host), 200);
+});
+
+test('cph ui reports a --host name that does not resolve', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  await assert.rejects(env.startUi({ args: ['--host', 'no-such-host.invalid'] }), (error: Error) => {
+    assert.match(error.message, /cannot bind to "no-such-host\.invalid": the name does not resolve/);
+    return true;
   });
-  assert.equal(status, 403);
+});
+
+test('cph ui reports an address this machine cannot bind', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  await assert.rejects(env.startUi({ args: ['--host', '203.0.113.7'] }), (error: Error) => {
+    assert.match(error.message, /cannot bind to "203\.0\.113\.7"/);
+    assert.match(error.message, /Tailscale|no such address/i);
+    return true;
+  });
+});
+
+test('a configured host still refuses non-JSON and foreign-origin posts', async (t) => {
+  const address = addressOrSkip(t);
+  if (address === undefined) {
+    return;
+  }
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi({ args: ['--host', address] });
+  const page = new URL(ui.url);
+  const post = (headers: Record<string, string>) =>
+    fetch(new URL('api/launch', ui.url), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    }).then((response) => response.status);
+
+  assert.equal(await post({ 'content-type': 'text/plain' }), 415);
+  assert.equal(await post({ 'content-type': 'application/json', origin: 'https://evil.example' }), 403);
+  // The page's own Origin matches its Host, so the guards let the request reach the handler.
+  assert.equal(await post({ 'content-type': 'application/json', origin: page.origin }), 400);
 });
 
 test('the projects API lists Orca repos with a GitHub remote and hides the rest', async (t) => {
