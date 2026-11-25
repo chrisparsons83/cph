@@ -19,10 +19,19 @@ import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
-import { PLANNING_KINDS, type PlanningKind } from './pending.js';
+import type { PlanningKind } from './pending.js';
+import {
+  DOLLARS_NOTE,
+  graderText,
+  notional,
+  parseWindowDays,
+  planningText,
+  quotaCell,
+  usd,
+} from './report-format.js';
+import { isSize, isUnscored, type Size } from './router.js';
 import { bucketsOf, type ReviewResult } from './transcripts.js';
 
-export const DEFAULT_WINDOW_DAYS = 7;
 
 /** The outcome counts a Tier row shows, beside the cost parts it also is. */
 interface TierCounts {
@@ -51,9 +60,27 @@ export interface TierRow extends TierCounts, Cost {
   model: string | null;
 }
 
+/** A Ticket's score as its first Attempt's Router recorded it; Unscored unless both are present. */
+export interface ScoreSummary {
+  size: Size | null;
+  verifiable: boolean | null;
+  unscored: boolean;
+}
+
+/** One Attempt on a Ticket's way through the Ladder. */
+export interface TicketStep {
+  attempt: string;
+  /** The row it counts under: its Tier, or its Route when it ran Off-Ladder. */
+  rowName: string;
+  grade: Grade | null;
+}
+
 /** One Ticket's cost over all its Attempts, with the winning Attempt's cost beside it. */
 export interface TicketCostRow {
   ticket: string;
+  score: ScoreSummary;
+  /** Every Attempt on the Ticket, in the order they started. */
+  path: TicketStep[];
   attempts: number;
   cost: Cost;
   /** The winning Attempt, with the row it ran on; null while none has ended as done. */
@@ -278,6 +305,11 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
     .filter((ticket) => inWindowTickets.has(ticket.key))
     .map((ticket) => ({
       ticket: ticket.key,
+      score: scoreOf(attempts.get(ticket.attemptIds[0]!)!),
+      path: ticket.attemptIds.map((id) => {
+        const attempt = attempts.get(id)!;
+        return { attempt: id, rowName: rowName(attempt), grade: attempt.grade };
+      }),
       attempts: ticket.attemptIds.length,
       cost: ticket.cost,
       winning:
@@ -285,6 +317,14 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
           ? null
           : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
     }));
+}
+
+function scoreOf(attempt: ProjectedAttempt): ScoreSummary {
+  const router = attempt.started['router'];
+  const recorded = typeof router === 'object' && router !== null ? (router as Record<string, unknown>) : {};
+  const size = isSize(recorded['size']) ? recorded['size'] : null;
+  const verifiable = typeof recorded['verifiable'] === 'boolean' ? recorded['verifiable'] : null;
+  return { size, verifiable, unscored: isUnscored({ size, verifiable }) };
 }
 
 function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[], from: Date, now: Date): GraderLine {
@@ -412,9 +452,6 @@ const QUOTA_LABEL = '7d quota';
 const DEEPSEEK_LABEL = 'DeepSeek $';
 const NOTIONAL_LABEL = '~notional $';
 
-const usd = (value: number): string => `$${value.toFixed(2)}`;
-const notional = (value: number): string => `~$${value.toFixed(2)}`;
-const quotaCell = (pct: number | null): string => (pct === null ? '-' : `${pct.toFixed(1)}%`);
 
 export function renderReport(report: ReportModel): string {
   const lines: string[] = [];
@@ -491,7 +528,7 @@ export function renderReport(report: ReportModel): string {
   }
   lines.push(
     '',
-    'DeepSeek $ uses peak and off-peak rates (Chinese public holidays are priced as peak, which can overstate); ~notional $ is Claude\'s own estimate, not money, and is never added to it.',
+    DOLLARS_NOTE,
   );
   const unpriced = rows.reduce((sum, row) => sum + row.unpricedTokens, 0);
   if (unpriced > 0) {
@@ -549,24 +586,8 @@ export function renderReport(report: ReportModel): string {
       ),
     );
   }
+  lines.push('', 'See this on the page, with each Needs you item linked to its fix: run `cph ui`, then open Report.');
   return `${lines.join('\n')}\n`;
-}
-
-/** The Grader line; its spend is shown here alone and never counted toward a Ticket's cost. */
-function graderText(grader: GraderLine, priceTable: ReportModel['priceTable']): string {
-  const agreement =
-    grader.agreementRate === null
-      ? 'nothing to compare yet'
-      : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
-  const quota = grader.sevenDayPct === null ? '-' : `${grader.sevenDayPct.toFixed(1)}%`;
-  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
-}
-
-/** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
-function planningText(planning: PlanningLine): string {
-  const kinds = PLANNING_KINDS.map((kind) => `${planning.byKind[kind]} ${kind}`).join(', ');
-  const quota = planning.sevenDayPct === null ? '-' : `${planning.sevenDayPct.toFixed(1)}%`;
-  return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${planning.tokens.toLocaleString('en-US')} tokens · 7d quota ${quota} · ~$${planning.notionalCostUSD.toFixed(2)} notional`;
 }
 
 /** Left-aligned first column, right-aligned numbers, as the Tier table lays out. */
@@ -587,19 +608,21 @@ export function runReport(args: string[], context: CommandContext): number {
     strict: true,
     options: { json: { type: 'boolean' }, days: { type: 'string' } },
   });
-  const days = values.days === undefined ? DEFAULT_WINDOW_DAYS : Number(values.days);
-  if (!Number.isFinite(days) || days <= 0) {
+  const days = parseWindowDays(values.days);
+  if (days === null) {
     throw new CphError(`--days must be a positive number, not "${String(values.days)}"`);
   }
 
-  const config = configFromEnv(context.env);
-  const store = new EventStore({ env: context.env });
-  // What the report shows is never staler than the transcripts on disk.
-  sweep(store, context.env);
-  const projection = project(store.readEvents());
-  const report = buildReport(projection, config, new Date(), days);
+  const report = readReport(context.env, days);
   context.stdout.write(values.json ? `${JSON.stringify(report)}\n` : renderReport(report));
   return 0;
+}
+
+/** Collects first, so the report is never staler than the transcripts on disk, then builds it. */
+export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date()): ReportModel {
+  const store = new EventStore({ env });
+  sweep(store, env);
+  return buildReport(project(store.readEvents()), configFromEnv(env), now, days);
 }
 
 function emptyRow(name: string, model: string | null): TierRow {

@@ -33,8 +33,12 @@ export function scoreFromLabels(labels: readonly string[]): TicketScore {
   };
 }
 
+export function isSize(value: unknown): value is Size {
+  return value === 'S' || value === 'M' || value === 'L';
+}
+
 /** Unscored: missing Size or Verifiable, so the rule table's default Tier is used. */
-export function isUnscored(score: TicketScore): boolean {
+export function isUnscored(score: Pick<TicketScore, 'size' | 'verifiable'>): boolean {
   return score.size === null || score.verifiable === null;
 }
 

@@ -32,6 +32,15 @@ that starts from the recorded end and appends `attempt.annotated` with only the 
 (end reason, route again, Blame, note), as `cph mark` does. An Attempt ended by closing the tab
 and still without an end reason is highlighted, with its mark form already open.
 
+**Report** (`/report`) shows the same report model as `cph report`, read from `GET
+/api/report?days=N` (7 days by default; the window dropdown changes it): Needs you, the Tier table
+with Off-Ladder rows below a divider, the Grader and Planning lines, and a Tickets list. Each
+Ticket shows its score, the Tiers its Attempts went through with each Grade, and each cost part as
+the total with the winning Attempt's cost in brackets; clicking a Tier filters the list to the
+Tickets that went through it. Needs you items link to their fix: an unmarked Attempt to its mark
+form, a done one to its Review view, a grader disagreement opens to the grader's reason, and a
+retro candidate lists its transcript paths, each with a Copy button.
+
 Each listed Attempt has a **Review** button, enabled only when the Attempt ended as done, isn't
 Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a view
 with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
@@ -195,7 +204,7 @@ exist, two more tables follow: Review results by the Attempt's Tier (Attempts wi
 many gave a Review result, and the average findings fixed and judgement calls over those), and
 Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides). Like the Tier
 table, the first counts Attempts started in the window; the second counts Reviews started in it. `--json`
-prints the same report model. The Tier table's **7d quota** column gives the percentage
+prints the same report model, and the text ends by pointing at the Report view in `cph ui`. The Tier table's **7d quota** column gives the percentage
 points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed over the Attempts
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
 overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.

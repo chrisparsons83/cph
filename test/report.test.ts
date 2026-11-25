@@ -728,3 +728,13 @@ test('cph report gives each Ticket the cost of all its Attempts, with the winnin
   assert.match(text, /^acme\/widgets#8 +1 .*~\$9\.00 +- /m);
   assert.doesNotMatch(text, /acme\/widgets#9/);
 });
+
+test('cph report ends by pointing at the Report view in cph ui', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seed(env);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text.trimEnd().split('\n').at(-1) ?? '', /cph ui/);
+  assert.doesNotMatch(text, /--html/);
+});
