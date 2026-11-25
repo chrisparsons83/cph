@@ -1,3 +1,4 @@
+import { recordEnd, type EndVia } from './attempt.js';
 import { configFromEnv, tierByName, type Config } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import { planAndLaunch, type LaunchOptions, type LaunchRequest, type LaunchResult } from './launch.js';
@@ -69,6 +70,21 @@ export function checkEscalation(
   };
 }
 
+/** Where the page can escalate an Attempt: every Tier above it, the next rung first, or why it can't. */
+export interface EscalationTargets {
+  refused: string | null;
+  tiers: string[];
+}
+
+export function escalationTargets(events: readonly StoredEvent[], config: Config, attempt: string): EscalationTargets {
+  const check = checkEscalation(events, config, attempt, null);
+  if ('refused' in check) {
+    return { refused: check.refused, tiers: [] };
+  }
+  const fromIndex = config.ladder.findIndex((tier) => tier.name === check.request.escalation.fromTier);
+  return { refused: null, tiers: config.ladder.slice(fromIndex + 1).map((tier) => tier.name) };
+}
+
 /** Why escalating the Attempt is refused, or null when it can go ahead (checked before any prompt). */
 export function escalationRefusal(store: EventStore, env: NodeJS.ProcessEnv, attempt: string): string | null {
   const check = checkEscalation(store.readEvents(), configFromEnv(env), attempt, null);
@@ -96,4 +112,20 @@ export function escalate(
   } catch (error) {
     throw new CphError(`could not start the next Attempt (${messageOf(error)}); ${attempt} is still open`);
   }
+}
+
+/**
+ * `escalate`, then the escalated Attempt's end, `via` the caller: the end is written only once
+ * the next Attempt has started, so a refusal or failed launch leaves this one open.
+ */
+export function escalateAndEnd(
+  store: EventStore,
+  options: LaunchOptions,
+  attempt: string,
+  choice: { to: string | null; note: string | null },
+  via: EndVia,
+): { request: EscalationRequest; result: LaunchResult } {
+  const escalated = escalate(store, options, attempt, choice);
+  recordEnd(store, attempt, via, { reason: 'escalated', routeAgain: null, blame: null });
+  return escalated;
 }

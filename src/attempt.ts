@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
+import { CphError } from './errors.js';
 import type { EventStore, StoredEvent } from './store.js';
 
 export type EndReason = 'done' | 'escalated' | 'abandoned';
 export type Blame = 'route' | 'spec' | 'environment';
-export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'sighup';
+export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'page' | 'sighup';
 
 export const BLAMES: readonly Blame[] = ['route', 'spec', 'environment'];
 export const END_REASONS: readonly EndReason[] = ['done', 'escalated', 'abandoned'];
@@ -41,6 +42,20 @@ export function recordEnd(store: EventStore, attempt: string, via: EndVia, answe
     return;
   }
   const event: EndedEvent = { type: 'attempt.ended', attempt, via, ...answers };
+  store.append(event);
+}
+
+/**
+ * Appends an `attempt.annotated` correction (`cph mark` and the page's mark form). Refuses one
+ * with no fields, or for an Attempt the log never started; earlier lines are never touched.
+ */
+export function recordAnnotation(store: EventStore, event: AnnotatedEvent): void {
+  if (Object.keys(event).length === 2) {
+    throw new CphError('nothing to record; give an end reason, route again, Blame or a note');
+  }
+  if (findStarted(store.readEvents(), event.attempt) === null) {
+    throw new CphError(`no Attempt ${event.attempt} in the event log`);
+  }
   store.append(event);
 }
 

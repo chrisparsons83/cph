@@ -268,6 +268,11 @@ test('the in-flight API lists Attempts that have not ended', async (t) => {
         endedAt: null,
         endReason: null,
         review: { available: false, reason: 'the Attempt is still in flight' },
+        escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
+        needsMark: false,
+        routeAgain: null,
+        blame: null,
+        note: null,
       },
     ],
   });

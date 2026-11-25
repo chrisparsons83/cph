@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runBackup } from './backup.js';
 import { runCollect } from './collector.js';
 import { configFromEnv } from './config.js';
 import { runAbandon, runDone, runEscalate, runMark, type CommandContext } from './end-commands.js';
@@ -6,6 +7,7 @@ import { CphError } from './errors.js';
 import { runGrade } from './grader.js';
 import { runMain, VERSION } from './main.js';
 import { runReport } from './report.js';
+import { runSetup } from './setup.js';
 import { runStart } from './start.js';
 import { runStatusline } from './statusline.js';
 import { resolveCphHome, storePaths } from './store.js';
@@ -38,6 +40,9 @@ Usage:
                         print what needs you, a Tier table and Review tables (last 7 days)
   cph statusline        Claude Code's status-line command: reads its JSON on stdin, records
                         the 5h and 7d quota to quota.jsonl and prints a short status line
+  cph backup            delete blobs no event references, then commit the store (a git
+                        repo with a private remote) and push it; cph commits nowhere else
+  cph setup             raise Claude Code's transcript retention (cleanupPeriodDays) to 365
   cph config [--json]   print the versioned Ladder and rule table
   cph paths [--json]    print where the event store lives
   cph --version         print the cph version
@@ -79,6 +84,12 @@ runMain(() => {
 
     case 'ui':
       return runUi(rest, context);
+
+    case 'backup':
+      return runBackup(rest, context);
+
+    case 'setup':
+      return runSetup(rest, context);
 
     case 'start':
       return runStart(rest, context);

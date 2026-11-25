@@ -1,7 +1,8 @@
-import { routeChoice, type RouteChoice } from './config.js';
+import { routeChoice, type Config, type RouteChoice } from './config.js';
+import { escalationTargets, type EscalationTargets } from './escalate.js';
 import type { BuildKind } from './pending.js';
 import { project, reviewBlocker, type ProjectedAttempt } from './projection.js';
-import type { EventStore } from './store.js';
+import type { EventStore, StoredEvent } from './store.js';
 
 /** An Attempt as the page's in-flight and recent lists show it. */
 export interface AttemptRow {
@@ -20,34 +21,44 @@ export interface AttemptRow {
   endReason: ProjectedAttempt['endReason'];
   /** Whether the Review button is enabled, and why not when it isn't. */
   review: { available: boolean; reason: string | null };
+  /** Where an in-flight Attempt can escalate to, or why it can't; null once it has ended. */
+  escalation: EscalationTargets | null;
+  /** Ended by closing the tab and still with no end reason, so the mark form should be ready. */
+  needsMark: boolean;
+  /** The end as recorded, corrections applied, for the mark form to start from. */
+  routeAgain: boolean | null;
+  blame: ProjectedAttempt['blame'];
+  note: string | null;
 }
 
 /** Settled Attempts stay on the recent list this long after they end. */
 const RECENT_SETTLED_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Every open Attempt in the store, oldest first. */
-export function listInFlight(store: EventStore): AttemptRow[] {
-  return project(store.readEvents())
+export function listInFlight(store: EventStore, config: Config): AttemptRow[] {
+  const events = store.readEvents();
+  return project(events)
     .attempts.filter((attempt) => attempt.open)
-    .map(attemptRow);
+    .map((attempt) => attemptRow(attempt, events, config));
 }
 
 /**
  * Ended Attempts, newest end first: every one that isn't Settled, since it may still need a
  * Review, plus Settled ones from the last week.
  */
-export function listRecent(store: EventStore, now = Date.now()): AttemptRow[] {
+export function listRecent(store: EventStore, config: Config, now = Date.now()): AttemptRow[] {
+  const events = store.readEvents();
   const endedAt = (attempt: ProjectedAttempt): string => attempt.ended?.ts ?? attempt.started.ts;
-  return project(store.readEvents())
+  return project(events)
     .attempts.filter(
       (attempt) =>
         !attempt.open && (!attempt.settled || now - Date.parse(endedAt(attempt)) <= RECENT_SETTLED_MS),
     )
     .sort((left, right) => endedAt(right).localeCompare(endedAt(left)))
-    .map(attemptRow);
+    .map((attempt) => attemptRow(attempt, events, config));
 }
 
-function attemptRow(attempt: ProjectedAttempt): AttemptRow {
+function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEvent[], config: Config): AttemptRow {
   const blocker = reviewBlocker(attempt);
   return {
     id: attempt.id,
@@ -62,5 +73,10 @@ function attemptRow(attempt: ProjectedAttempt): AttemptRow {
     endedAt: attempt.ended?.ts ?? null,
     endReason: attempt.endReason,
     review: { available: blocker === null, reason: blocker },
+    escalation: attempt.open ? escalationTargets(events, config, attempt.id) : null,
+    needsMark: attempt.closedTab && attempt.unmarked,
+    routeAgain: attempt.routeAgain,
+    blame: attempt.blame,
+    note: attempt.note,
   };
 }

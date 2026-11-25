@@ -9,6 +9,7 @@ import { listInFlight, listRecent } from './in-flight.js';
 import { readIssueGroups } from './issues.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { EventStore } from './store.js';
+import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
@@ -40,8 +41,8 @@ export function createUiServer(options: UiServerOptions): Server {
 
   const api: Record<string, ApiHandler> = {
     '/api/projects': () => ({ projects: listProjects(env, cwd) }),
-    '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env })) }),
-    '/api/recent': () => ({ attempts: listRecent(new EventStore({ env })) }),
+    '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env)) }),
+    '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
     '/api/issues': (url) => {
       const repo = url.searchParams.get('repo') ?? '';
       if (!isRepoSlug(repo)) {
@@ -56,6 +57,9 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/launch': (body) => launchFromPage(body, { env, cwd }),
     '/api/review': (body) => launchReviewFromPage(body, { env, cwd }),
     '/api/planning': (body) => launchPlanningFromPage(body, { env, cwd }),
+    '/api/end': (body) => endFromPage(body, { env, cwd }),
+    '/api/escalate': (body) => escalateFromPage(body, { env, cwd }),
+    '/api/mark': (body) => markFromPage(body, { env, cwd }),
   };
 
   return createServer((request, response) => {
