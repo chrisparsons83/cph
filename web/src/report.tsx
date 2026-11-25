@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 
+import { DOLLARS_NOTE, graderText, notional, planningText, quotaCell as quota, usd } from '../../src/report-format.ts';
+import { plural } from '../../src/text.ts';
 import { reportQuery, type Cost, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
 
 /** The windows offered, in days; any other `?days=` is offered too while it is current. */
 const WINDOWS = [7, 14, 30, 90];
 
-const PLANNING_KINDS = ['grill', 'triage'] as const;
+/** The Tier table's columns after the counts: one per cost part. */
+const COST_COLUMNS = ['7d quota', 'DeepSeek $', '~notional $'];
 
 const COUNT_COLUMNS: ReadonlyArray<[keyof TierRow, string]> = [
   ['attempts', 'Attempts'],
@@ -56,11 +59,9 @@ export function ReportView({
       </h2>
       <NeedsYou report={data} />
       <TierTable report={data} onTier={onTier} />
-      <p className="muted">
-        DeepSeek $ is money, priced at peak and off-peak rates; ~notional $ is Claude's own estimate, not money, and is never added to it.
-      </p>
-      <p>{graderLine(data)}</p>
-      <p>{planningLine(data)}</p>
+      <p className="muted">{DOLLARS_NOTE}</p>
+      <p>{graderText(data.grader, data.priceTable)}</p>
+      <p>{planningText(data.planning)}</p>
       <Tickets tickets={data.tickets} tier={tier} onTier={onTier} />
     </>
   );
@@ -140,7 +141,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
 }
 
 function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: string) => void }) {
-  const columns = COUNT_COLUMNS.length + 5;
+  const columns = 2 + COUNT_COLUMNS.length + COST_COLUMNS.length;
   const row = (tier: TierRow) => (
     <tr key={`${tier.name} ${tier.model ?? ''}`}>
       <td>
@@ -166,9 +167,9 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
           {COUNT_COLUMNS.map(([key, label]) => (
             <th key={key}>{label}</th>
           ))}
-          <th>7d quota</th>
-          <th>DeepSeek $</th>
-          <th>~notional $</th>
+          {COST_COLUMNS.map((label) => (
+            <th key={label}>{label}</th>
+          ))}
         </tr>
       </thead>
       <tbody>{report.tiers.map(row)}</tbody>
@@ -188,7 +189,7 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
 
 /** Each Ticket's score, its way through the Tiers, and each cost part with the winner's in brackets. */
 function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: string | null; onTier: (tier: string | null) => void }) {
-  const shown = tier === null ? tickets : tickets.filter((ticket) => ticket.path.some((step) => step.tier === tier));
+  const shown = tier === null ? tickets : tickets.filter((ticket) => ticket.path.some((step) => step.rowName === tier));
   return (
     <section>
       <h2>
@@ -228,8 +229,8 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                   {ticket.path.map((step, index) => (
                     <span key={step.attempt}>
                       {index > 0 && ' → '}
-                      <button type="button" className="link" onClick={() => onTier(step.tier)}>
-                        {step.tier}
+                      <button type="button" className="link" onClick={() => onTier(step.rowName)}>
+                        {step.rowName}
                       </button>
                       {step.grade !== null && <span className="muted"> {step.grade}</span>}
                     </span>
@@ -250,27 +251,6 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
 /** The Ticket's total, then the winning Attempt's part in brackets once one has won. */
 function withWinner(ticket: TicketCostRow, part: (cost: Cost) => string): string {
   return ticket.winning === null ? part(ticket.cost) : `${part(ticket.cost)} (${part(ticket.winning.cost)})`;
-}
-
-function graderLine({ grader, priceTable }: ReportModel): string {
-  const agreement =
-    grader.agreementRate === null
-      ? 'nothing to compare yet'
-      : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
-  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota(grader.sevenDayPct)} · ${notional(grader.notionalCostUSD)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
-}
-
-function planningLine({ planning }: ReportModel): string {
-  const kinds = PLANNING_KINDS.map((kind) => `${planning.byKind[kind]} ${kind}`).join(', ');
-  return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${planning.tokens.toLocaleString('en-US')} tokens · 7d quota ${quota(planning.sevenDayPct)} · ${notional(planning.notionalCostUSD)} notional`;
-}
-
-const usd = (value: number): string => `$${value.toFixed(2)}`;
-const notional = (value: number): string => `~$${value.toFixed(2)}`;
-const quota = (pct: number | null): string => (pct === null ? '-' : `${pct.toFixed(1)}%`);
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function day(iso: string): string {

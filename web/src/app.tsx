@@ -14,7 +14,6 @@ import {
 } from '@tanstack/react-router';
 
 import {
-  DEFAULT_DAYS,
   endAttempt,
   escalateAttempt,
   inFlightQuery,
@@ -43,6 +42,7 @@ import {
   type Size,
   type WayfinderMap,
 } from './api.ts';
+import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
 import { ReportView } from './report.tsx';
 
 const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
@@ -196,13 +196,16 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
   const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
   const item = useRef<HTMLLIElement>(null);
   // The Report's Needs you links name an Attempt's form in the hash: `#mark-<id>` or `#review-<id>`.
+  // The form opens and the hash is dropped at once, so the same link opens it again later.
   const hash = useLocation({ select: (location) => location.hash });
+  const navigate = useNavigate();
   useEffect(() => {
     const linked = hash === `mark-${attempt.id}` ? 'mark' : hash === `review-${attempt.id}` ? 'review' : null;
     if (linked !== null) {
       onMessage(null);
       setPanel(linked);
       item.current?.scrollIntoView?.({ block: 'center' });
+      void navigate({ to: '.', search: true, hash: '', replace: true });
     }
   }, [hash, attempt.id]);
   const open = (next: Panel) => {

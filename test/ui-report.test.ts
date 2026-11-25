@@ -49,7 +49,7 @@ interface ReportBody {
   tickets: Array<{
     ticket: string;
     score: { size: string | null; verifiable: boolean | null; unscored: boolean };
-    path: Array<{ attempt: string; tier: string; grade: string | null }>;
+    path: Array<{ attempt: string; rowName: string; grade: string | null }>;
     winning: { attempt: string } | null;
   }>;
 }
@@ -91,8 +91,8 @@ test('the report API returns the report model over the last 7 days, or the days 
   const [two] = report.tickets;
   assert.deepEqual(two?.score, { size: 'M', verifiable: false, unscored: false });
   assert.deepEqual(two?.path, [
-    { attempt: 'att_esc', tier: 'sonnet-high', grade: 'failed' },
-    { attempt: 'att_win', tier: 'opus-medium', grade: null },
+    { attempt: 'att_esc', rowName: 'sonnet-high', grade: 'failed' },
+    { attempt: 'att_win', rowName: 'opus-medium', grade: null },
   ]);
   assert.equal(two?.winning?.attempt, 'att_win');
 

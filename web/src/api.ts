@@ -84,11 +84,9 @@ export const recentQuery = {
 export function reportQuery(days: number) {
   return {
     queryKey: ['report', days],
-    queryFn: () => getJson<ReportModel>(`/api/report${days === DEFAULT_DAYS ? '' : `?days=${days}`}`),
+    queryFn: () => getJson<ReportModel>(`/api/report?days=${days}`),
   };
 }
-
-export const DEFAULT_DAYS = 7;
 
 /** The Router's Review pick for an Attempt. */
 export function reviewPickQuery(attempt: string) {

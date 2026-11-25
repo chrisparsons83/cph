@@ -70,8 +70,8 @@ function report(days: number) {
         ticket: 'acme/widgets#7',
         score: { size: 'S', verifiable: true, unscored: false },
         path: [
-          { attempt: 'att_f', tier: 'flash-high', grade: 'failed' },
-          { attempt: 'att_s', tier: 'sonnet-high', grade: 'clean' },
+          { attempt: 'att_f', rowName: 'flash-high', grade: 'failed' },
+          { attempt: 'att_s', rowName: 'sonnet-high', grade: 'clean' },
         ],
         attempts: 2,
         cost: { ...ZERO, deepseekUSD: 1.2, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 },
@@ -80,7 +80,7 @@ function report(days: number) {
       {
         ticket: 'acme/widgets#13',
         score: { size: null, verifiable: null, unscored: true },
-        path: [{ attempt: 'att_o', tier: 'claude-code claude-sonnet-5-5 low', grade: null }],
+        path: [{ attempt: 'att_o', rowName: 'claude-code claude-sonnet-5-5 low', grade: null }],
         attempts: 1,
         cost: { ...ZERO, notionalCostUSD: 0.5 },
         winning: null,
@@ -226,7 +226,7 @@ const STUB_API: Record<string, unknown> = {
       },
     ],
   },
-  '/api/report': report(7),
+  '/api/report?days=7': report(7),
   '/api/report?days=30': report(30),
   '/api/review-pick?attempt=att_2': {
     attempt: 'att_2',
@@ -685,6 +685,11 @@ test('Needs you items link to their action: the mark form, the Review, the disag
   await page.act(() => item('att_skip').querySelector<HTMLAnchorElement>('a')!.click());
   await waitForText('End reason?');
   assert.ok(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), 'the mark link opens that Attempt\'s mark form');
+  const cancel = [...page.container.querySelectorAll<HTMLButtonElement>('[data-attempt="att_skip"] button')].find((button) => button.textContent === 'Cancel')!;
+  await page.act(() => cancel.click());
+  assert.equal(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), null);
+  await page.act(() => item('att_skip').querySelector<HTMLAnchorElement>('a')!.click());
+  assert.ok(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), 'the same link opens the form again');
 
   await page.act(() => item('att_2').querySelector<HTMLAnchorElement>('a')!.click());
   await waitForText('Router picks opus-medium');
