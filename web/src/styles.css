@@ -129,10 +129,6 @@
     @apply flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-2.5;
   }
 
-  .needs-mark {
-    @apply border-l-2 border-l-warning pl-2;
-  }
-
   tbody.off-ladder tr:first-child td {
     @apply border-t border-border pt-2;
   }

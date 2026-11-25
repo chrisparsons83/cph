@@ -237,25 +237,26 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       data-attempt={attempt.id}
       className={cn(
         'flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-card px-2.5 py-2 text-sm',
-        attempt.needsMark && 'needs-mark',
+        // Plain utilities, not a component class: Tailwind sorts each longhand after its shorthand above.
+        attempt.needsMark && 'needs-mark border-l-2 border-l-warning pl-2',
       )}
     >
       <span>
         {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}
-      </span>
-      <span className="muted text-xs">{attemptWhen(attempt)}</span>
+      </span>{' '}
+      <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
       <span className="flex flex-wrap items-center gap-1">
         {inFlight && (
           <>
             <Button type="button" variant="outline" size="sm" onClick={() => open('done')}>
               Done
-            </Button>
+            </Button>{' '}
             <Button type="button" variant="outline" size="sm" onClick={() => open('escalate')}>
               Escalate
-            </Button>
+            </Button>{' '}
             <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
               Abandon
-            </Button>
+            </Button>{' '}
           </>
         )}
         <Button
@@ -267,12 +268,12 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
           onClick={() => open('review')}
         >
           Review
-        </Button>
+        </Button>{' '}
         <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
           Mark
         </Button>
       </span>
-      {attempt.review.reason !== null && <span className="muted w-full text-xs">{attempt.review.reason}</span>}
+      {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
       {panel === 'review' && (
         <ReviewView attempt={attempt} onCancel={() => close()} onLaunched={(result) => close(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />
       )}
@@ -531,15 +532,15 @@ function ProjectIssues() {
   if (isPending) return <p className="muted">Loading issues…</p>;
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2">
+      <p className="flex flex-wrap items-center gap-2">
         <Button type="button" aria-label="New idea" onClick={() => plan({ button: 'new-idea' })}>
           New idea
-        </Button>
+        </Button>{' '}
         <Button type="button" variant="outline" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
           Triage queue
         </Button>
         {planning.error && <span className="blocked text-sm"> {planning.error.message}</span>}
-      </div>
+      </p>
       {launched !== null && (
         <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
           {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…

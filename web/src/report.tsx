@@ -53,7 +53,7 @@ export function ReportView({
       <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg">
         <span>
           Report: last {data.window.days} days ({day(data.window.from)} to {day(data.window.to)}) · Ladder v{data.ladderVersion}
-        </span>
+        </span>{' '}
         <NativeSelect aria-label="Window" value={days} onChange={(event) => onDays(Number(event.target.value))}>
           {windows.map((option) => (
             <option key={option} value={option}>
