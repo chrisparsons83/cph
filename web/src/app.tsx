@@ -192,6 +192,13 @@ function Attempts() {
 /** The action whose form is open under an Attempt. */
 type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
 
+/** Since when an in-flight Attempt has run, or how and when it ended; an annotation-only end has no time. */
+function attemptWhen(attempt: AttemptRow): string {
+  if (attempt.inFlight) return `since ${new Date(attempt.startedAt).toLocaleString()}`;
+  const how = attempt.endReason ?? 'ended';
+  return attempt.endedAt === null ? how : `${how} ${new Date(attempt.endedAt).toLocaleString()}`;
+}
+
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
   const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
   const item = useRef<HTMLLIElement>(null);
@@ -216,12 +223,11 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     setPanel(null);
     onMessage(message);
   };
-  const inFlight = attempt.endedAt === null;
-  const when = inFlight ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt!).toLocaleString()}`;
+  const { inFlight } = attempt;
   return (
     <li ref={item} data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
       {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
-      <span className="muted">{when}</span>{' '}
+      <span className="muted">{attemptWhen(attempt)}</span>{' '}
       {inFlight && (
         <>
           <button type="button" onClick={() => open('done')}>

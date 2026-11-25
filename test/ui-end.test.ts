@@ -245,3 +245,45 @@ test('an Attempt ended by closing the tab is flagged for the mark form until it 
   await ui.postJson('api/mark', { attempt: 'att_closed', endReason: 'abandoned' });
   assert.equal((await recent()).find((row) => row.id === 'att_closed')?.needsMark, false);
 });
+
+test('an Attempt ended by an annotation alone is ended on the page, not in flight', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedStarted(env, 'att_marked');
+
+  const ui = await env.startUi();
+  const marked = await ui.postJson('api/mark', {
+    attempt: 'att_marked',
+    endReason: 'done',
+    blame: 'route',
+    note: 'ended outside the end menu',
+  });
+  assert.equal(marked.status, 200, JSON.stringify(marked.body));
+
+  const inFlight = (await ui.getJson('api/in-flight')).body as { attempts: Array<{ id: string }> };
+  assert.deepEqual(inFlight.attempts, [], 'the marked Attempt is not in flight');
+
+  interface Row {
+    id: string;
+    inFlight: boolean;
+    endedAt: string | null;
+    endReason: string | null;
+    escalation: unknown;
+    needsMark: boolean;
+    routeAgain: boolean | null;
+    blame: string | null;
+    note: string | null;
+  }
+  const recent = (await ui.getJson('api/recent')).body as { attempts: Row[] };
+  const row = recent.attempts.find((attempt) => attempt.id === 'att_marked');
+  assert.ok(row, 'the marked Attempt is in Recent');
+  assert.equal(row.inFlight, false, 'the projection ends an Attempt its annotation ended');
+  assert.equal(row.endedAt, null, 'the log has no end event for it');
+  assert.equal(row.escalation, null, 'an ended Attempt has nowhere to escalate');
+  assert.equal(row.needsMark, false);
+  // The mark form starts from the recorded end.
+  assert.equal(row.endReason, 'done');
+  assert.equal(row.routeAgain, null);
+  assert.equal(row.blame, 'route');
+  assert.equal(row.note, 'ended outside the end menu');
+});
