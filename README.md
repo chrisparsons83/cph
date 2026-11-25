@@ -371,7 +371,10 @@ pnpm typecheck
 
 The front end (`web/`, Vite + React with TanStack Router and Query) builds into `dist/web`,
 which `cph ui` serves. For front-end work, run `cph ui --no-open` for the API and
-`pnpm exec vite --config web/vite.config.ts`, which proxies `/api` to port 4747.
+`pnpm exec vite --config web/vite.config.ts`, which proxies `/api` to port 4747. Styles come
+from `web/src/styles.css`: Tailwind v4 with a small CSS-variable token set, and the reusable
+shadcn/ui components live in `web/src/components/ui`; add more with
+`pnpm dlx shadcn@latest add <name>` from `web/`.
 
 The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME` and `HOME`,
 stub `orca-ide`/`claude`/`dsh-tui`/`gh`/`git` programs on `PATH` that record argv and env,

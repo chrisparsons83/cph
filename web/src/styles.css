@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+/* Light and dark follow the operating system's colour scheme, not a class on the page. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/*
+ * The page's token set. Colour, radius, spacing and type live here; components use the
+ * matching Tailwind utilities (bg-background, text-muted-foreground, rounded-md, ...).
+ */
+:root {
+  --radius: 0.5rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0.01 258);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --muted: oklch(0.97 0.003 258);
+  --muted-foreground: oklch(0.52 0.015 258);
+  --primary: oklch(0.42 0.1 258);
+  --primary-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.577 0.245 27.3);
+  --border: oklch(0.922 0.004 258);
+  --input: oklch(0.922 0.004 258);
+  --ring: oklch(0.6 0.09 258);
+  --warning: oklch(0.705 0.16 70);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.16 0.006 258);
+    --foreground: oklch(0.97 0.002 258);
+    --card: oklch(0.21 0.007 258);
+    --card-foreground: var(--foreground);
+    --muted: oklch(0.27 0.008 258);
+    --muted-foreground: oklch(0.71 0.012 258);
+    --primary: oklch(0.78 0.08 258);
+    --primary-foreground: oklch(0.16 0.006 258);
+    --destructive: oklch(0.704 0.191 22.2);
+    --border: oklch(1 0 0 / 12%);
+    --input: oklch(1 0 0 / 18%);
+    --ring: oklch(0.71 0.012 258);
+    --warning: oklch(0.78 0.15 75);
+  }
+}
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --spacing-page: 1.5rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-warning: var(--warning);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: light dark;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply mx-auto min-h-screen w-full max-w-6xl bg-background px-4 py-4 font-sans text-foreground antialiased sm:px-page sm:py-page;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-semibold tracking-tight;
+  }
+
+  h2 {
+    @apply text-base;
+  }
+
+  a {
+    @apply text-primary underline-offset-4 hover:underline;
+  }
+
+  code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-xs;
+  }
+
+  ul ul,
+  ol ul {
+    @apply mt-1 border-l border-border pl-4;
+  }
+
+  summary {
+    @apply cursor-pointer;
+  }
+}
+
+@layer components {
+  .muted {
+    @apply text-muted-foreground;
+  }
+
+  .danger {
+    @apply text-destructive;
+  }
+
+  .actions {
+    @apply flex flex-wrap items-center gap-1.5;
+  }
+
+  /* A launch, review, mark or end form opened under its row. */
+  .panel {
+    @apply flex w-full flex-wrap items-center gap-2 rounded-md border border-border bg-card p-2.5;
+  }
+
+  .card-row {
+    @apply rounded-md border border-border bg-card px-2.5 py-1.5;
+  }
+
+  tbody.off-ladder tr:first-child td {
+    @apply border-t border-border pt-2;
+  }
+
+  /* Every column after the first stays on one line; the table scrolls instead. */
+  td + td {
+    @apply whitespace-nowrap;
+  }
+
+  td.path {
+    @apply whitespace-normal;
+  }
+
+  .needs-you code {
+    @apply break-all;
+  }
+}
