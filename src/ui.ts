@@ -28,7 +28,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
   }
   const host = parseUiHost(values.host ?? DEFAULT_UI_HOST);
 
-  const server = createUiServer({ env: context.env, cwd: context.cwd, host: host.name });
+  const server = createUiServer({ env: context.env, cwd: context.cwd, host });
   await new Promise<void>((resolve, reject) => {
     server.once('error', (error: NodeJS.ErrnoException) => {
       reject(bindError(host.bind, port, error));
@@ -61,21 +61,21 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
 }
 
 /** Turns the socket's error into the sentence the human can act on. */
-function bindError(host: string, port: number, error: NodeJS.ErrnoException): CphError {
+function bindError(address: string, port: number, error: NodeJS.ErrnoException): CphError {
   switch (error.code) {
     case 'EADDRINUSE':
       return new CphError(`port ${port} is in use; is cph ui already running? (pick another with --port)`);
     case 'EADDRNOTAVAIL':
       return new CphError(
-        `cannot bind to "${host}": this machine has no such address; pass its Tailscale IP or MagicDNS name`,
+        `cannot bind to "${address}": this machine has no such address; pass its Tailscale IP or MagicDNS name`,
       );
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
-      return new CphError(`cannot bind to "${host}": the name does not resolve on this machine`);
+      return new CphError(`cannot bind to "${address}": the name does not resolve on this machine`);
     case 'EACCES':
-      return new CphError(`cannot bind to "${host}": permission denied`);
+      return new CphError(`cannot bind to "${address}": permission denied`);
     default:
-      return new CphError(`cannot bind to "${host}": ${messageOf(error)}`);
+      return new CphError(`cannot bind to "${address}": ${messageOf(error)}`);
   }
 }
 

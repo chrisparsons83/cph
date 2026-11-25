@@ -15,7 +15,7 @@ export interface UiHost {
   /** The host as it appears in a URL; an IPv6 literal keeps its brackets. */
   urlHost: string;
   /** The lower-cased name a `Host` header is compared against. */
-  name: string;
+  headerName: string;
 }
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i;
@@ -30,10 +30,7 @@ export function parseUiHost(raw: string): UiHost {
   const bracketed = value.startsWith('[') && value.endsWith(']');
   const bare = bracketed ? value.slice(1, -1) : value;
   const version = isIP(bare);
-  if (bare === '' || (version === 0 && !HOSTNAME.test(bare))) {
-    throw new CphError(`--host must be an IP address or hostname, not "${value}"`);
-  }
-  if (bracketed && version !== 6) {
+  if (bare === '' || (version === 0 && !HOSTNAME.test(bare)) || (bracketed && version !== 6)) {
     throw new CphError(`--host must be an IP address or hostname, not "${value}"`);
   }
   // A URL spells an IPv6 literal one canonical way, which is how the phone's `Host` arrives.
@@ -42,7 +39,7 @@ export function parseUiHost(raw: string): UiHost {
     throw wildcardError(value);
   }
   const urlHost = version === 6 ? `[${address}]` : address;
-  return { bind: address, urlHost, name: address.toLowerCase() };
+  return { bind: address, urlHost, headerName: address.toLowerCase() };
 }
 
 /** Every interface, in the canonical forms an IP literal or a bound socket reports. */
@@ -56,4 +53,3 @@ export function wildcardError(value: string): CphError {
     `--host must name one address, not "${value}"; pass the Tailscale IP or MagicDNS name the phone will use`,
   );
 }
-

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { createTestEnv } from './helpers/harness.js';
 
@@ -26,6 +26,15 @@ function localAddress(family: 'IPv4' | 'IPv6' = 'IPv4'): string | undefined {
     }
   }
   return undefined;
+}
+
+/** A non-loopback address to bind in that family, or a skip when this machine has none. */
+function addressOrSkip(t: TestContext, family: 'IPv4' | 'IPv6' = 'IPv4'): string | undefined {
+  const address = localAddress(family);
+  if (address === undefined) {
+    t.skip(`this machine has no non-loopback ${family} address`);
+  }
+  return address;
 }
 
 /** An IPv6 address with all eight groups written out in four digits. */
@@ -73,9 +82,8 @@ test('cph ui listens on localhost only and opens the browser at the page', async
 });
 
 test('cph ui --host binds that address, prints its URL and accepts it alongside loopback', async (t) => {
-  const address = localAddress();
+  const address = addressOrSkip(t);
   if (address === undefined) {
-    t.skip('this machine has no non-loopback IPv4 address');
     return;
   }
   const env = createTestEnv();
@@ -119,9 +127,8 @@ test('cph ui --host prints an IPv6 literal in the canonical form the phone sends
 });
 
 test('cph ui --host accepts a long-form IPv6 address under its canonical Host', async (t) => {
-  const address = localAddress('IPv6');
+  const address = addressOrSkip(t, 'IPv6');
   if (address === undefined) {
-    t.skip('this machine has no global IPv6 address');
     return;
   }
   const env = createTestEnv();
@@ -156,9 +163,8 @@ test('cph ui reports an address this machine cannot bind', async (t) => {
 });
 
 test('a configured host still refuses non-JSON and foreign-origin posts', async (t) => {
-  const address = localAddress();
+  const address = addressOrSkip(t);
   if (address === undefined) {
-    t.skip('this machine has no non-loopback IPv4 address');
     return;
   }
   const env = createTestEnv();

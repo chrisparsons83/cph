@@ -12,7 +12,7 @@ import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
-import { DEFAULT_UI_HOST } from './ui-host.js';
+import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
@@ -22,7 +22,7 @@ export interface UiServerOptions {
   env: NodeJS.ProcessEnv;
   cwd: string;
   /** The address the server was bound to; loopback is always allowed as well. */
-  host?: string;
+  host?: UiHost;
 }
 
 type ApiHandler = (url: URL) => unknown;
@@ -43,7 +43,7 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 export function createUiServer(options: UiServerOptions): Server {
   const { env, cwd } = options;
-  const allowedHost = (options.host ?? DEFAULT_UI_HOST).toLowerCase();
+  const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
     '/api/projects': () => ({ projects: listProjects(env, cwd) }),
@@ -230,9 +230,9 @@ function hostName(header: string | undefined): string | null {
   }
 }
 
-function isAllowedHost(header: string | undefined, configured: string): boolean {
+function isAllowedHost(header: string | undefined, configuredName: string): boolean {
   const name = hostName(header);
-  return name !== null && (LOOPBACK_HOSTS.has(name) || name === configured);
+  return name !== null && (LOOPBACK_HOSTS.has(name) || name === configuredName);
 }
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {

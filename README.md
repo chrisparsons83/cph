@@ -260,7 +260,11 @@ phone on the same tailnet, pass the machine's Tailscale IP or MagicDNS name:
 cph ui --host 100.101.102.103      # or my-laptop.tailnet.ts.net
 ```
 
-The server binds only that address and prints the URL the phone opens. `0.0.0.0`, `::` and any
+The server binds only that address and prints the URL the phone opens. Give the exact name the
+phone will open: only that one is allowed, so starting with the `100.x` IP and opening the
+MagicDNS name (or the other way round) is refused. A name binds the first address it resolves to;
+if the phone can't connect, pass the IP instead. Nothing checks that a name is a tailnet one, so a
+name that resolves to a LAN address opens the page to the LAN. `0.0.0.0`, `::` and any
 address this machine cannot bind are refused with an error, so the page is never served on every
 interface. The `Host` allowlist stays narrow: loopback names plus exactly the address given to
 `--host`, so a DNS-rebinding page is still refused. POSTs keep their `application/json` and
