@@ -9,7 +9,7 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
 `cph ui [--port N] [--host ADDRESS] [--no-open]` serves the page on `127.0.0.1` (port 4747 by
 default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise
-`xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to bind a Tailscale address and reach
+`xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to also bind a Tailscale address and reach
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
 project (an Orca repo with a GitHub remote; others are hidden) to see its open issues, read
 through your `gh` login, in three groups:
@@ -260,8 +260,11 @@ phone on the same tailnet, pass the machine's Tailscale IP or MagicDNS name:
 cph ui --host 100.101.102.103      # or my-laptop.tailnet.ts.net
 ```
 
-The server binds only that address and prints the URL the phone opens. Give the exact name the
-phone will open: only that one is allowed, so starting with the `100.x` IP and opening the
+The server binds that address and loopback on the same port, and nothing else. It prints both
+URLs and opens the loopback one, since this machine's own browser can't always reach its tailnet
+address (under WSL's mirrored networking, Windows only reaches WSL through `localhost`).
+
+Give the exact name the phone will open: only that one is allowed, so starting with the `100.x` IP and opening the
 MagicDNS name (or the other way round) is refused. A name binds the first address it resolves to;
 if the phone can't connect, pass the IP instead. Nothing checks that a name is a tailnet one, so a
 name that resolves to a LAN address opens the page to the LAN. `0.0.0.0`, `::` and any

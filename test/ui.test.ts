@@ -81,7 +81,7 @@ test('cph ui listens on localhost only and opens the browser at the page', async
   assert.equal(await getWithHost(ui.url, 'evil.example:80'), 403);
 });
 
-test('cph ui --host binds that address, prints its URL and accepts it alongside loopback', async (t) => {
+test('cph ui --host serves that address and loopback, printing both URLs', async (t) => {
   const address = addressOrSkip(t);
   if (address === undefined) {
     return;
@@ -101,6 +101,29 @@ test('cph ui --host binds that address, prints its URL and accepts it alongside 
   assert.equal(await getWithHost(ui.url, `localhost:${page.port}`), 200);
   // A DNS-rebinding page still sends a foreign Host.
   assert.equal(await getWithHost(ui.url, 'evil.example'), 403);
+
+  // This machine's own browser keeps loopback, on the same port, and that is the URL it opens.
+  const local = `http://127.0.0.1:${page.port}/`;
+  assert.ok(ui.output().includes(local), `the output names ${local}: ${ui.output()}`);
+  assert.equal((await fetch(new URL('api/projects', local))).status, 200);
+  const opened = await eventually(() => env.logs('browser'), (calls) => calls.length > 0);
+  assert.deepEqual(opened[0]!.argv, [local]);
+});
+
+test('cph ui --host reports a loopback port another server already holds', async (t) => {
+  const address = addressOrSkip(t);
+  if (address === undefined) {
+    return;
+  }
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const first = await env.startUi();
+  const port = new URL(first.url).port;
+  await assert.rejects(env.startUi({ args: ['--host', address, '--port', port] }), (error: Error) => {
+    assert.match(error.message, new RegExp(`port ${port} is in use`));
+    return true;
+  });
 });
 
 test('cph ui refuses a wildcard --host with a clear error', async (t) => {

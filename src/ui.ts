@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { parseArgs } from 'node:util';
 
 import type { CommandContext } from './end-commands.js';
@@ -9,8 +11,8 @@ import { createUiServer } from './ui-server.js';
 export const DEFAULT_UI_PORT = 4747;
 
 /**
- * `cph ui [--port N] [--host ADDRESS] [--no-open]`: serves the page on localhost (or the given
- * Tailscale address) and opens the browser, then runs until interrupted.
+ * `cph ui [--port N] [--host ADDRESS] [--no-open]`: serves the page on localhost (and on the given
+ * Tailscale address as well) and opens the browser, then runs until interrupted.
  */
 export async function runUi(args: string[], context: CommandContext): Promise<number> {
   const { values } = parseArgs({
@@ -29,35 +31,68 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
   const host = parseUiHost(values.host ?? DEFAULT_UI_HOST);
 
   const server = createUiServer({ env: context.env, cwd: context.cwd, host });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', (error: NodeJS.ErrnoException) => {
-      reject(bindError(host.bind, port, error));
-    });
-    server.listen(port, host.bind, resolve);
-  });
-
-  const address = server.address();
+  const bound = await listen(server, port, host.bind);
   // A name such as `0` or `0x0` resolves to every interface; refuse it now that the socket says so.
-  if (typeof address === 'object' && address !== null && isWildcard(address.address)) {
-    await new Promise((resolve) => server.close(resolve));
+  if (isWildcard(bound.address)) {
+    await close(server);
     throw wildcardError(host.bind);
   }
-  const actualPort = typeof address === 'object' && address !== null ? address.port : port;
-  const url = `http://${host.urlHost}:${actualPort}/`;
-  context.stdout.write(`cph ui: ${url} (Ctrl-C to stop)\n`);
+  const url = `http://${host.urlHost}:${bound.port}/`;
+  const servers = [server];
+  let localUrl = url;
+  // The phone's address isn't one this machine's own browser can always reach (WSL's mirrored
+  // networking only forwards loopback from Windows), so loopback keeps serving alongside it.
+  if (!isLoopback(bound.address)) {
+    const local = createUiServer({ env: context.env, cwd: context.cwd, host });
+    try {
+      await listen(local, bound.port, DEFAULT_UI_HOST);
+    } catch (error) {
+      await close(server);
+      throw error;
+    }
+    servers.push(local);
+    localUrl = `http://${DEFAULT_UI_HOST}:${bound.port}/`;
+  }
+  context.stdout.write(
+    localUrl === url
+      ? `cph ui: ${url} (Ctrl-C to stop)\n`
+      : `cph ui: ${url} for the phone, ${localUrl} on this machine (Ctrl-C to stop)\n`,
+  );
   if (values['no-open'] !== true) {
-    openBrowser(url, context.env);
+    openBrowser(localUrl, context.env);
   }
 
   await new Promise<void>((resolve) => {
     const stop = (): void => {
-      server.close(() => resolve());
-      server.closeAllConnections();
+      void Promise.all(servers.map(close)).then(() => resolve());
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   });
   return 0;
+}
+
+/** Listens on one address, resolving with what the socket actually bound. */
+async function listen(server: Server, port: number, bind: string): Promise<AddressInfo> {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      reject(bindError(bind, port, error));
+    });
+    server.listen(port, bind, resolve);
+  });
+  return server.address() as AddressInfo;
+}
+
+function close(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+/** Whether a bound address is this machine's own loopback. */
+function isLoopback(address: string): boolean {
+  return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
 }
 
 /** Turns the socket's error into the sentence the human can act on. */
