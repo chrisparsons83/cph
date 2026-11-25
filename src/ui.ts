@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 
 import type { CommandContext } from './end-commands.js';
 import { CphError, messageOf } from './errors.js';
-import { DEFAULT_UI_HOST, parseUiHost } from './ui-host.js';
+import { DEFAULT_UI_HOST, isWildcard, parseUiHost, wildcardError } from './ui-host.js';
 import { createUiServer } from './ui-server.js';
 
 export const DEFAULT_UI_PORT = 4747;
@@ -37,6 +37,11 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
   });
 
   const address = server.address();
+  // A name such as `0` or `0x0` resolves to every interface; refuse it now that the socket says so.
+  if (typeof address === 'object' && address !== null && isWildcard(address.address)) {
+    await new Promise((resolve) => server.close(resolve));
+    throw wildcardError(host.bind);
+  }
   const actualPort = typeof address === 'object' && address !== null ? address.port : port;
   const url = `http://${host.urlHost}:${actualPort}/`;
   context.stdout.write(`cph ui: ${url} (Ctrl-C to stop)\n`);

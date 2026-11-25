@@ -15,11 +15,12 @@ async function eventually<T>(read: () => T, done: (value: T) => boolean): Promis
   return value;
 }
 
-/** A non-loopback IPv4 address this machine owns, when it has one. */
-function localAddress(): string | undefined {
+/** A non-loopback address this machine owns in that family, when it has one. */
+function localAddress(family: 'IPv4' | 'IPv6' = 'IPv4'): string | undefined {
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses ?? []) {
-      if (address.family === 'IPv4' && !address.internal) {
+      // A link-local IPv6 address needs a zone to bind, so only global ones count.
+      if (address.family === family && !address.internal && !address.address.startsWith('fe80:')) {
         return address.address;
       }
     }
@@ -27,11 +28,20 @@ function localAddress(): string | undefined {
   return undefined;
 }
 
+/** An IPv6 address with all eight groups written out in four digits. */
+function spelledOut(address: string): string {
+  const [head = '', tail = ''] = address.split('::');
+  const before = head === '' ? [] : head.split(':');
+  const after = tail === '' ? [] : tail.split(':');
+  const groups = address.includes('::') ? [...before, ...Array<string>(8 - before.length - after.length).fill('0'), ...after] : before;
+  return groups.map((group) => group.padStart(4, '0')).join(':');
+}
+
 /** Asks for a path with a chosen `Host`, so a test can impersonate another name on the socket. */
 function getWithHost(pageUrl: string, host: string, path = 'api/projects'): Promise<number | undefined> {
   const url = new URL(path, pageUrl);
   return new Promise((resolve, reject) => {
-    request({ host: url.hostname, port: url.port, path: url.pathname, headers: { host } }, (response) => {
+    request({ host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port, path: url.pathname, headers: { host } }, (response) => {
       response.resume();
       resolve(response.statusCode);
     })
@@ -89,13 +99,49 @@ test('cph ui refuses a wildcard --host with a clear error', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
-  for (const host of ['0.0.0.0', '::']) {
+  // Names that resolve to every interface are caught once the socket reports what it bound.
+  for (const host of ['0.0.0.0', '::', '0:0::0', '::ffff:0.0.0.0', '0', '0x0']) {
     await assert.rejects(env.startUi({ args: ['--host', host] }), (error: Error) => {
       assert.match(error.message, /--host must name one address/);
       assert.ok(error.message.includes(host), `the error names ${host}: ${error.message}`);
       return true;
     });
   }
+});
+
+test('cph ui --host prints an IPv6 literal in the canonical form the phone sends', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi({ args: ['--host', '0:0:0:0:0:0:0:1'] });
+  assert.match(ui.url, /^http:\/\/\[::1\]:\d+\/$/);
+  assert.equal((await ui.getJson('api/projects')).status, 200);
+});
+
+test('cph ui --host accepts a long-form IPv6 address under its canonical Host', async (t) => {
+  const address = localAddress('IPv6');
+  if (address === undefined) {
+    t.skip('this machine has no global IPv6 address');
+    return;
+  }
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  // Spell every group out in full, as a human might paste it from `ip addr`.
+  const long = spelledOut(new URL(`http://[${address}]`).hostname.slice(1, -1));
+  const ui = await env.startUi({ args: ['--host', long] });
+  const page = new URL(ui.url);
+  assert.equal(await getWithHost(ui.url, page.host), 200);
+});
+
+test('cph ui reports a --host name that does not resolve', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  await assert.rejects(env.startUi({ args: ['--host', 'no-such-host.invalid'] }), (error: Error) => {
+    assert.match(error.message, /cannot bind to "no-such-host\.invalid": the name does not resolve/);
+    return true;
+  });
 });
 
 test('cph ui reports an address this machine cannot bind', async (t) => {

@@ -33,15 +33,27 @@ export function parseUiHost(raw: string): UiHost {
   if (bare === '' || (version === 0 && !HOSTNAME.test(bare))) {
     throw new CphError(`--host must be an IP address or hostname, not "${value}"`);
   }
-  if (version === 4 ? bare === '0.0.0.0' : version === 6 && /^[0:]+$/.test(bare)) {
-    throw new CphError(
-      `--host must name one address, not "${value}"; pass the Tailscale IP or MagicDNS name the phone will use`,
-    );
-  }
   if (bracketed && version !== 6) {
     throw new CphError(`--host must be an IP address or hostname, not "${value}"`);
   }
-  const urlHost = version === 6 ? `[${bare}]` : bare;
-  return { bind: bare, urlHost, name: bare.toLowerCase() };
+  // A URL spells an IPv6 literal one canonical way, which is how the phone's `Host` arrives.
+  const address = version === 6 ? new URL(`http://[${bare}]`).hostname.slice(1, -1) : bare;
+  if (isWildcard(address)) {
+    throw wildcardError(value);
+  }
+  const urlHost = version === 6 ? `[${address}]` : address;
+  return { bind: address, urlHost, name: address.toLowerCase() };
+}
+
+/** Every interface, in the canonical forms an IP literal or a bound socket reports. */
+export function isWildcard(address: string): boolean {
+  return ['0.0.0.0', '::', '::ffff:0:0', '::ffff:0.0.0.0'].includes(address);
+}
+
+/** The refusal for a `--host` that would serve the page on every interface. */
+export function wildcardError(value: string): CphError {
+  return new CphError(
+    `--host must name one address, not "${value}"; pass the Tailscale IP or MagicDNS name the phone will use`,
+  );
 }
 
