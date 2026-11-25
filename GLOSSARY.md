@@ -7,7 +7,7 @@ Picks which coding harness and model should do a piece of coding work, and recor
 ### Work
 
 **Phase**:
-One stage of the workflow, either Planning or Build. A Route is chosen when a Phase starts, never partway through one.
+One part of the workflow, either Planning or Build. A Route is chosen when a Phase starts, never partway through one.
 _Avoid_: Stage, step
 
 **Planning**:
@@ -37,6 +37,18 @@ _Avoid_: Map child, sub-issue
 **Ticket**:
 One PR's worth of coding work with a spec, usually produced by Planning. A small problem sent straight to Build is also a Ticket.
 _Avoid_: Task, job, issue (when meaning the work itself)
+
+**Spec**:
+An issue that states a feature's problem, solution and decisions, whose open sub-issues are its Tickets. It is a container on the Project board, never a Ticket itself.
+_Avoid_: Design doc, RFC
+
+**Project board**:
+The Project page's single view of its Tickets, one card each, grouped by Ticket stage.
+_Avoid_: Kanban, pipeline, dashboard
+
+**Ticket stage**:
+One position a Ticket has reached on the Project board: Planning, Ready, Implementing, In review, PR open or Merged. It is read from the Ticket's labels and its Attempts, Review and PR, never stored.
+_Avoid_: Stage (bare), column, lane, status
 
 **Size**:
 A Ticket's rough scope: S is one area and a change you can describe in a sentence, M is a few files across one or two areas, L crosses several areas or touches shared interfaces. Written as a `size:*` label and one of the Router's two inputs.
