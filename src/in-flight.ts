@@ -2,8 +2,7 @@ import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { escalationTargets, type EscalationTargets } from './escalate.js';
 import type { BuildKind } from './pending.js';
 import { project, reviewBlocker, type ProjectedAttempt } from './projection.js';
-import type { StoredEvent } from './store.js';
-import type { EventStore } from './store.js';
+import type { EventStore, StoredEvent } from './store.js';
 
 /** An Attempt as the page's in-flight and recent lists show it. */
 export interface AttemptRow {

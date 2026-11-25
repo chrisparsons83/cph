@@ -4,15 +4,15 @@ import {
   BLAMES,
   END_REASONS,
   findEnd,
-  findStarted,
   latestAttemptIn,
+  recordAnnotation,
   recordEnd,
   type AnnotatedEvent,
   type Blame,
   type EndReason,
   type EndVia,
 } from './attempt.js';
-import { escalate } from './escalate.js';
+import { escalateAndEnd } from './escalate.js';
 import { CphError } from './errors.js';
 import { tryRunCommand } from './exec.js';
 import { EventStore } from './store.js';
@@ -51,12 +51,13 @@ export function runEscalate(args: string[], context: CommandContext): number {
 
   const store = new EventStore({ env: context.env });
   const attempt = currentAttempt(store, context);
-  const { request, result } = escalate(store, context, attempt, {
-    to: values.to ?? null,
-    note: values.note ?? null,
-  });
-
-  recordEnd(store, attempt, 'cph escalate', { reason: 'escalated', routeAgain: null, blame: null });
+  const { request, result } = escalateAndEnd(
+    store,
+    context,
+    attempt,
+    { to: values.to ?? null, note: values.note ?? null },
+    'cph escalate',
+  );
   context.stdout.write(`${attempt}: escalated to ${request.escalation.toTier} - ${result.launch.key}\n`);
   return 0;
 }
@@ -127,12 +128,7 @@ export function runMark(args: string[], context: CommandContext): number {
   if (Object.keys(event).length === 2) {
     throw new CphError('nothing to record; give --reason, --route-again, --blame or --note');
   }
-
-  const store = new EventStore({ env: context.env });
-  if (findStarted(store.readEvents(), attempt) === null) {
-    throw new CphError(`no Attempt ${attempt} in the event log`);
-  }
-  store.append(event);
+  recordAnnotation(new EventStore({ env: context.env }), event);
   context.stdout.write(`${attempt}: marked\n`);
   return 0;
 }

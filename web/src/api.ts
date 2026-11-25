@@ -2,7 +2,7 @@ import type { AttemptRow } from '../../src/in-flight.ts';
 import type { IssueGroups } from '../../src/issues.ts';
 import type { Project } from '../../src/orca.ts';
 import type { Size } from '../../src/router.ts';
-import type { PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
+import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
   LaunchPick,
   PageLaunchRequest,
@@ -18,6 +18,7 @@ export type {
   AttemptRow,
   IssueGroups,
   LaunchPick,
+  PageEndReason,
   PageEndRequest,
   PageEndResult,
   PageEscalateRequest,

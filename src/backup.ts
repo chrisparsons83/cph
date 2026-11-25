@@ -16,13 +16,14 @@ export function runBackup(args: string[], context: CommandContext): number {
   parseArgs({ args, options: {}, strict: true });
   const store = new EventStore({ env: context.env });
   const home = store.paths.home;
-  const git = (gitArgs: string[]) => tryRunCommand('git', gitArgs, { cwd: home, env: context.env });
+  /** Null when git fails, for the checks that ask a question. */
+  const tryGit = (gitArgs: string[]) => tryRunCommand('git', gitArgs, { cwd: home, env: context.env });
 
-  const topLevel = git(['rev-parse', '--show-toplevel'])?.stdout.trim();
+  const topLevel = tryGit(['rev-parse', '--show-toplevel'])?.stdout.trim();
   if (topLevel === undefined || canonical(topLevel) !== canonical(home)) {
     throw new CphError(`the store at ${home} is not a git repo; run \`git init\` there and add a private remote`);
   }
-  const remotes = (git(['remote'])?.stdout ?? '').split('\n').filter((line) => line.trim() !== '');
+  const remotes = (tryGit(['remote'])?.stdout ?? '').split('\n').filter((line) => line.trim() !== '');
   if (remotes.length === 0) {
     throw new CphError(`the store at ${home} has no git remote; add a private one with \`git remote add origin <url>\``);
   }
@@ -30,20 +31,21 @@ export function runBackup(args: string[], context: CommandContext): number {
   const deleted = deleteUnreferencedBlobs(store);
   context.stdout.write(`deleted ${deleted} unreferenced blob${deleted === 1 ? '' : 's'}\n`);
 
-  const run = (gitArgs: string[], timeoutMs?: number) =>
+  /** Throws when git fails, for the steps that change something. */
+  const git = (gitArgs: string[], timeoutMs?: number) =>
     runCommand('git', gitArgs, { cwd: home, env: context.env, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
-  run(['add', '--all']);
-  if (run(['status', '--porcelain']).stdout.trim() === '') {
+  git(['add', '--all']);
+  if (git(['status', '--porcelain']).stdout.trim() === '') {
     context.stdout.write('nothing new to commit\n');
   } else {
-    run(['commit', '--quiet', '--message', `cph backup ${new Date().toISOString()}`]);
-    context.stdout.write(`committed ${run(['rev-parse', '--short', 'HEAD']).stdout.trim()}\n`);
+    git(['commit', '--quiet', '--message', `cph backup ${new Date().toISOString()}`]);
+    context.stdout.write(`committed ${git(['rev-parse', '--short', 'HEAD']).stdout.trim()}\n`);
   }
 
   // A first push sets the upstream; after that the configured one is used.
-  const hasUpstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']) !== null;
+  const hasUpstream = tryGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']) !== null;
   const remote = remotes.includes('origin') ? 'origin' : remotes[0]!;
-  run(hasUpstream ? ['push', '--quiet'] : ['push', '--quiet', '--set-upstream', remote, 'HEAD'], PUSH_TIMEOUT_MS);
+  git(hasUpstream ? ['push', '--quiet'] : ['push', '--quiet', '--set-upstream', remote, 'HEAD'], PUSH_TIMEOUT_MS);
   context.stdout.write('pushed\n');
   return 0;
 }

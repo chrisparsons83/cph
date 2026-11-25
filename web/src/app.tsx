@@ -30,6 +30,7 @@ import {
   type EndReason,
   type Harness,
   type IssueSummary,
+  type PageEndReason,
   type PageLaunchResult,
   type PagePlanningRequest,
   type PagePlanningResult,
@@ -152,7 +153,8 @@ function Attempts() {
   );
 }
 
-type Panel = 'review' | 'done' | 'abandoned' | 'escalate' | 'mark';
+/** The action whose form is open under an Attempt. */
+type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
 
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
   const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
@@ -178,7 +180,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
           <button type="button" onClick={() => open('escalate')}>
             Escalate
           </button>{' '}
-          <button type="button" onClick={() => open('abandoned')}>
+          <button type="button" onClick={() => open('abandon')}>
             Abandon
           </button>{' '}
         </>
@@ -193,7 +195,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       {panel === 'review' && (
         <ReviewView attempt={attempt} onCancel={() => close()} onLaunched={(result) => close(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />
       )}
-      {(panel === 'done' || panel === 'abandoned') && <EndView key={panel} attempt={attempt} reason={panel} onCancel={() => close()} onEnded={() => close()} />}
+      {(panel === 'done' || panel === 'abandon') && <EndView key={panel} attempt={attempt} reason={panel === 'done' ? 'done' : 'abandoned'} onCancel={() => close()} onEnded={() => close()} />}
       {panel === 'escalate' && (
         <EscalateView attempt={attempt} onCancel={() => close()} onEscalated={(toTier) => close(`Escalated to ${toTier}. Opening in Orca…`)} />
       )}
@@ -237,7 +239,7 @@ function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (valu
 }
 
 /** Done or abandon, with the optional "route again?" and Blame the end menu asks. */
-function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: 'done' | 'abandoned'; onCancel: () => void; onEnded: () => void }) {
+function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: PageEndReason; onCancel: () => void; onEnded: () => void }) {
   const invalidate = useInvalidateAttempts();
   const [routeAgain, setRouteAgain] = useState<boolean | null>(null);
   const [blame, setBlame] = useState<Blame | null>(null);

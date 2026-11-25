@@ -1,30 +1,28 @@
 import {
   BLAMES,
   END_REASONS,
-  findStarted,
   normalizeNote,
+  recordAnnotation,
   recordEnd,
   type AnnotatedEvent,
   type Blame,
   type EndReason,
 } from './attempt.js';
 import { configFromEnv } from './config.js';
-import { checkEscalation, escalate } from './escalate.js';
-import { messageOf } from './errors.js';
+import { checkEscalation, escalateAndEnd } from './escalate.js';
+import { CphError, messageOf } from './errors.js';
 import { listProjects } from './orca.js';
 import { project } from './projection.js';
 import { EventStore } from './store.js';
-import { BadRequest } from './ui-launch.js';
+import { BadRequest, objectBody, type Context } from './ui-launch.js';
 
-interface Context {
-  env: NodeJS.ProcessEnv;
-  cwd: string;
-}
+/** The end reasons the page's end buttons give; escalating has its own action. */
+export type PageEndReason = Exclude<EndReason, 'escalated'>;
 
 /** What the page sends to end an in-flight Attempt as done or abandoned. */
 export interface PageEndRequest {
   attempt: string;
-  reason: 'done' | 'abandoned';
+  reason: PageEndReason;
   routeAgain?: boolean | null;
   blame?: Blame | null;
 }
@@ -100,11 +98,13 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
     throw new BadRequest(`${check.request.repo} is not one of Orca's repos`);
   }
 
-  const { request, result } = escalate(store, { ...context, orcaRepoId: ticketProject.id }, attempt, {
-    to: to ?? null,
-    note: normalizeNote(note),
-  });
-  recordEnd(store, attempt, 'page', { reason: 'escalated', routeAgain: null, blame: null });
+  const { request, result } = escalateAndEnd(
+    store,
+    { ...context, orcaRepoId: ticketProject.id },
+    attempt,
+    { to: to ?? null, note: normalizeNote(note) },
+    'page',
+  );
   return { attempt, ...request.escalation, key: result.launch.key };
 }
 
@@ -148,14 +148,11 @@ export function markFromPage(body: unknown, context: Context): PageMarkResult {
   const trimmed = normalizeNote(note);
   if (trimmed !== null) event.note = trimmed;
 
-  if (Object.keys(event).length === 2) {
-    throw new BadRequest('nothing to record; give an end reason, route again, Blame or a note');
+  try {
+    recordAnnotation(new EventStore({ env: context.env }), event);
+  } catch (error) {
+    throw error instanceof CphError ? new BadRequest(error.message) : error;
   }
-  const store = new EventStore({ env: context.env });
-  if (findStarted(store.readEvents(), attempt) === null) {
-    throw new BadRequest(`no Attempt ${attempt} in the event log`);
-  }
-  store.append(event);
   return { attempt };
 }
 
@@ -168,13 +165,6 @@ function requireInFlight(store: EventStore, attempt: string): void {
   if (!found.open) {
     throw new BadRequest(`Attempt ${attempt} already ended; correct it with the mark form`);
   }
-}
-
-function objectBody(body: unknown, what: string): Record<string, unknown> {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new BadRequest(`${what} must be a JSON object`);
-  }
-  return body as Record<string, unknown>;
 }
 
 function parseAttempt(value: unknown): string {

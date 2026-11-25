@@ -20,7 +20,7 @@ import { isUnscored, type ScoreSource, type Size } from './router.js';
 /** A request the API can't answer as asked, reported as a 400. */
 export class BadRequest extends CphError {}
 
-interface Context {
+export interface Context {
   env: NodeJS.ProcessEnv;
   cwd: string;
 }
@@ -164,10 +164,7 @@ export function readReviewPick(url: URL, context: Context): ReviewPick {
 
 /** `POST /api/review`: starts a Review of a done Attempt through the launch planner's Review path. */
 export function launchReviewFromPage(body: unknown, context: Context): PageReviewResult {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new BadRequest('the Review launch must be a JSON object');
-  }
-  const value = body as Record<string, unknown>;
+  const value = objectBody(body, 'the Review launch');
   const attempt = value['attempt'];
   if (typeof attempt !== 'string' || attempt === '') {
     throw new BadRequest('attempt must name an Attempt');
@@ -189,10 +186,7 @@ export function launchReviewFromPage(body: unknown, context: Context): PageRevie
 
 /** `POST /api/planning`: starts a Planning session on the fixed Planning Route. */
 export function launchPlanningFromPage(body: unknown, context: Context): PagePlanningResult {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new BadRequest('the Planning launch must be a JSON object');
-  }
-  const value = body as Record<string, unknown>;
+  const value = objectBody(body, 'the Planning launch');
   const button = value['button'];
   if (typeof button !== 'string' || !(PLANNING_BUTTONS as readonly string[]).includes(button)) {
     throw new BadRequest(`button must be one of ${PLANNING_BUTTONS.join(', ')}`);
@@ -231,10 +225,7 @@ function refusalsAsBadRequest<T>(run: () => T): T {
 }
 
 function parseLaunchBody(body: unknown, context: Context): PageLaunchRequest {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new BadRequest('the launch must be a JSON object');
-  }
-  const value = body as Record<string, unknown>;
+  const value = objectBody(body, 'the launch');
 
   const kind = value['kind'];
   if (typeof kind !== 'string' || !(BUILD_KINDS as readonly string[]).includes(kind)) {
@@ -268,6 +259,14 @@ function parseLaunchBody(body: unknown, context: Context): PageLaunchRequest {
     tier: tier ?? null,
     route: route == null ? null : asBadRequest(() => validateRouteChoice(route, 'route')),
   };
+}
+
+/** A POSTed body, which must be a JSON object; `what` names it in the 400. */
+export function objectBody(body: unknown, what: string): Record<string, unknown> {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadRequest(`${what} must be a JSON object`);
+  }
+  return body as Record<string, unknown>;
 }
 
 function parseRepo(value: string | null): string {

@@ -1,3 +1,4 @@
+import { recordEnd, type EndVia } from './attempt.js';
 import { configFromEnv, tierByName, type Config } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import { planAndLaunch, type LaunchOptions, type LaunchRequest, type LaunchResult } from './launch.js';
@@ -111,4 +112,20 @@ export function escalate(
   } catch (error) {
     throw new CphError(`could not start the next Attempt (${messageOf(error)}); ${attempt} is still open`);
   }
+}
+
+/**
+ * `escalate`, then the escalated Attempt's end, `via` the caller: the end is written only once
+ * the next Attempt has started, so a refusal or failed launch leaves this one open.
+ */
+export function escalateAndEnd(
+  store: EventStore,
+  options: LaunchOptions,
+  attempt: string,
+  choice: { to: string | null; note: string | null },
+  via: EndVia,
+): { request: EscalationRequest; result: LaunchResult } {
+  const escalated = escalate(store, options, attempt, choice);
+  recordEnd(store, attempt, via, { reason: 'escalated', routeAgain: null, blame: null });
+  return escalated;
 }
