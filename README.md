@@ -21,6 +21,17 @@ hidden) to see its open issues, read through your `gh` login, in three groups:
 top, then **Recent** Attempts: every ended Attempt that isn't Settled, plus Settled ones from the
 last week.
 
+Each in-flight Attempt has **Done**, **Escalate** and **Abandon** buttons, which take over from
+`cph done`, `cph escalate` and `cph abandon` (the terminal end menu stays). Done and abandon ask
+the optional "route again?" and Blame, then write `attempt.ended` with `via: page`. Escalate offers
+the next rung or any higher Tier and an optional note, and goes the same path as `cph escalate`:
+the next Attempt is started in the project's Orca repo (`--repo id:<orca repo> --activate`)
+before this one is ended as escalated, `via: page`. Where escalating is refused (the top Tier, an
+Off-Ladder Route) the page shows why instead. Every listed Attempt has a **Mark** button: a form
+that starts from the recorded end and appends `attempt.annotated` with only the fields changed
+(end reason, route again, Blame, note), as `cph mark` does. An Attempt ended by closing the tab
+and still without an end reason is highlighted, with its mark form already open.
+
 Each listed Attempt has a **Review** button, enabled only when the Attempt ended as done, isn't
 Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a view
 with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
@@ -60,8 +71,12 @@ Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/issues?repo=owner/repo`, `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
-`GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`) and
-`POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`). Requests
+`GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
+`POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`),
+`POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
+`POST /api/escalate` (`{ attempt, to?, note? }`) and
+`POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`). The in-flight list
+carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry `needsMark`. Requests
 whose `Host` isn't localhost are refused, and a POST must be `application/json` with no foreign
 `Origin`.
 
@@ -221,7 +236,7 @@ rate (over Attempts with both a Grade v1 and a current verdict), the window's gr
 never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
 sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
 
-Still to come: the page's end and mark buttons and its Report view. Planning a Route that needs `dsh-tui`
+Still to come: the page's Report view. Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
 

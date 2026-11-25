@@ -2,6 +2,7 @@ import type { AttemptRow } from '../../src/in-flight.ts';
 import type { IssueGroups } from '../../src/issues.ts';
 import type { Project } from '../../src/orca.ts';
 import type { Size } from '../../src/router.ts';
+import type { PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
   LaunchPick,
   PageLaunchRequest,
@@ -17,8 +18,14 @@ export type {
   AttemptRow,
   IssueGroups,
   LaunchPick,
+  PageEndRequest,
+  PageEndResult,
+  PageEscalateRequest,
+  PageEscalateResult,
   PageLaunchRequest,
   PageLaunchResult,
+  PageMarkRequest,
+  PageMarkResult,
   PagePlanningRequest,
   PagePlanningResult,
   PageReviewRequest,
@@ -26,6 +33,7 @@ export type {
   Project,
   ReviewPick,
 };
+export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueSummary, ReadyTicket, WayfinderMap } from '../../src/issues.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
@@ -106,4 +114,19 @@ export function launchPlanning(request: PagePlanningRequest): Promise<PagePlanni
 
 export function launch(request: PageLaunchRequest): Promise<PageLaunchResult> {
   return postJson<PageLaunchResult>('/api/launch', request);
+}
+
+/** Ends an in-flight Attempt as done or abandoned. */
+export function endAttempt(request: PageEndRequest): Promise<PageEndResult> {
+  return postJson<PageEndResult>('/api/end', request);
+}
+
+/** Escalates an in-flight Attempt, opening the next Attempt in Orca. */
+export function escalateAttempt(request: PageEscalateRequest): Promise<PageEscalateResult> {
+  return postJson<PageEscalateResult>('/api/escalate', request);
+}
+
+/** Records a correction to an Attempt's end. */
+export function markAttempt(request: PageMarkRequest): Promise<PageMarkResult> {
+  return postJson<PageMarkResult>('/api/mark', request);
 }

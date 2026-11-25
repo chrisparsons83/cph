@@ -69,6 +69,21 @@ export function checkEscalation(
   };
 }
 
+/** Where the page can escalate an Attempt: every Tier above it, the next rung first, or why it can't. */
+export interface EscalationTargets {
+  refused: string | null;
+  tiers: string[];
+}
+
+export function escalationTargets(events: readonly StoredEvent[], config: Config, attempt: string): EscalationTargets {
+  const check = checkEscalation(events, config, attempt, null);
+  if ('refused' in check) {
+    return { refused: check.refused, tiers: [] };
+  }
+  const fromIndex = config.ladder.findIndex((tier) => tier.name === check.request.escalation.fromTier);
+  return { refused: null, tiers: config.ladder.slice(fromIndex + 1).map((tier) => tier.name) };
+}
+
 /** Why escalating the Attempt is refused, or null when it can go ahead (checked before any prompt). */
 export function escalationRefusal(store: EventStore, env: NodeJS.ProcessEnv, attempt: string): string | null {
   const check = checkEscalation(store.readEvents(), configFromEnv(env), attempt, null);

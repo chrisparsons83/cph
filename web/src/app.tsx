@@ -12,7 +12,10 @@ import {
 } from '@tanstack/react-router';
 
 import {
+  endAttempt,
+  escalateAttempt,
   inFlightQuery,
+  markAttempt,
   issuesQuery,
   launch,
   launchPlanning,
@@ -22,7 +25,9 @@ import {
   recentQuery,
   reviewPickQuery,
   type AttemptRow,
+  type Blame,
   type BuildKind,
+  type EndReason,
   type Harness,
   type IssueSummary,
   type PageLaunchResult,
@@ -115,44 +120,22 @@ function ProjectPicker() {
   );
 }
 
-/** In-flight and recently ended Attempts, each with a Review button that is enabled only when a Review can start. */
+/**
+ * In-flight and recently ended Attempts. In-flight ones can be ended (done, escalate, abandon);
+ * any can be corrected through the mark form, which is open already on a closed-tab Attempt.
+ */
 function Attempts() {
   const inFlight = useQuery(inFlightQuery);
   const recent = useQuery(recentQuery);
-  const [reviewing, setReviewing] = useState<string | null>(null);
-  const [launched, setLaunched] = useState<PageReviewResult | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   const error = inFlight.error ?? recent.error;
   if (error) return <p className="blocked">{error.message}</p>;
   const rows = (attempts: AttemptRow[]) =>
-    attempts.map((attempt) => (
-      <AttemptItem
-        key={attempt.id}
-        attempt={attempt}
-        onReview={() => {
-          setLaunched(null);
-          setReviewing(attempt.id);
-        }}
-      >
-        {reviewing === attempt.id && (
-          <ReviewView
-            attempt={attempt}
-            onCancel={() => setReviewing(null)}
-            onLaunched={(result) => {
-              setReviewing(null);
-              setLaunched(result);
-            }}
-          />
-        )}
-      </AttemptItem>
-    ));
+    attempts.map((attempt) => <AttemptItem key={attempt.id} attempt={attempt} onMessage={setMessage} />);
   return (
     <>
-      {launched !== null && (
-        <p>
-          Review of {launched.attempt} on {launched.tier}. Opening in Orca…
-        </p>
-      )}
+      {message !== null && <p>{message}</p>}
       {inFlight.data !== undefined && inFlight.data.attempts.length > 0 && (
         <section>
           <h2>In flight</h2>
@@ -169,18 +152,221 @@ function Attempts() {
   );
 }
 
-function AttemptItem({ attempt, onReview, children }: { attempt: AttemptRow; onReview: () => void; children: ReactNode }) {
-  const when = attempt.endedAt === null ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt).toLocaleString()}`;
+type Panel = 'review' | 'done' | 'abandoned' | 'escalate' | 'mark';
+
+function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
+  const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
+  const open = (next: Panel) => {
+    onMessage(null);
+    setPanel(panel === next ? null : next);
+  };
+  const close = (message: string | null = null) => {
+    setPanel(null);
+    onMessage(message);
+  };
+  const inFlight = attempt.endedAt === null;
+  const when = inFlight ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt!).toLocaleString()}`;
   return (
-    <li data-attempt={attempt.id}>
+    <li data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
       {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
       <span className="muted">{when}</span>{' '}
-      <button type="button" disabled={!attempt.review.available} title={attempt.review.reason ?? undefined} onClick={onReview}>
+      {inFlight && (
+        <>
+          <button type="button" onClick={() => open('done')}>
+            Done
+          </button>{' '}
+          <button type="button" onClick={() => open('escalate')}>
+            Escalate
+          </button>{' '}
+          <button type="button" onClick={() => open('abandoned')}>
+            Abandon
+          </button>{' '}
+        </>
+      )}
+      <button type="button" disabled={!attempt.review.available} title={attempt.review.reason ?? undefined} onClick={() => open('review')}>
         Review
+      </button>{' '}
+      <button type="button" onClick={() => open('mark')}>
+        Mark
       </button>
       {attempt.review.reason !== null && <span className="muted"> {attempt.review.reason}</span>}
-      {children}
+      {panel === 'review' && (
+        <ReviewView attempt={attempt} onCancel={() => close()} onLaunched={(result) => close(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />
+      )}
+      {(panel === 'done' || panel === 'abandoned') && <EndView key={panel} attempt={attempt} reason={panel} onCancel={() => close()} onEnded={() => close()} />}
+      {panel === 'escalate' && (
+        <EscalateView attempt={attempt} onCancel={() => close()} onEscalated={(toTier) => close(`Escalated to ${toTier}. Opening in Orca…`)} />
+      )}
+      {panel === 'mark' && <MarkView attempt={attempt} onCancel={() => close()} onMarked={() => close()} />}
     </li>
+  );
+}
+
+function useInvalidateAttempts() {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ['in-flight'] });
+    void queryClient.invalidateQueries({ queryKey: ['recent'] });
+  };
+}
+
+const BLAMES: Blame[] = ['route', 'spec', 'environment'];
+const END_REASONS: EndReason[] = ['done', 'escalated', 'abandoned'];
+
+function RouteAgainSelect({ value, onChange }: { value: boolean | null; onChange: (value: boolean | null) => void }) {
+  return (
+    <select aria-label="Route again" value={value === null ? '' : value ? 'yes' : 'no'} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'yes')}>
+      <option value="">Route again?</option>
+      <option value="yes">route again: yes</option>
+      <option value="no">route again: no</option>
+    </select>
+  );
+}
+
+function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (value: Blame | null) => void }) {
+  return (
+    <select aria-label="Blame" value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as Blame | null)}>
+      <option value="">Blame?</option>
+      {BLAMES.map((blame) => (
+        <option key={blame} value={blame}>
+          {blame}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Done or abandon, with the optional "route again?" and Blame the end menu asks. */
+function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: 'done' | 'abandoned'; onCancel: () => void; onEnded: () => void }) {
+  const invalidate = useInvalidateAttempts();
+  const [routeAgain, setRouteAgain] = useState<boolean | null>(null);
+  const [blame, setBlame] = useState<Blame | null>(null);
+  const end = useMutation({
+    mutationFn: endAttempt,
+    onSuccess: () => {
+      invalidate();
+      onEnded();
+    },
+  });
+  return (
+    <form
+      className="launch"
+      onSubmit={(event) => {
+        event.preventDefault();
+        end.mutate({ attempt: attempt.id, reason, routeAgain, blame });
+      }}
+    >
+      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
+      <BlameSelect value={blame} onChange={setBlame} />
+      <button type="submit" aria-label={`End as ${reason}`} disabled={end.isPending}>
+        {reason === 'done' ? 'Done' : 'Abandon'}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      {end.error && <span className="blocked">{end.error.message}</span>}
+    </form>
+  );
+}
+
+/** Escalate to the next rung or a chosen higher Tier, with an optional note; the refusal if there is none. */
+function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow; onCancel: () => void; onEscalated: (toTier: string) => void }) {
+  const invalidate = useInvalidateAttempts();
+  const tiers = attempt.escalation?.tiers ?? [];
+  const [to, setTo] = useState(tiers[0] ?? '');
+  const [note, setNote] = useState('');
+  const escalate = useMutation({
+    mutationFn: escalateAttempt,
+    onSuccess: (result) => {
+      invalidate();
+      onEscalated(result.toTier);
+    },
+  });
+  const refused = attempt.escalation?.refused ?? (tiers.length === 0 ? 'there is no higher Tier to escalate to' : null);
+  if (refused !== null) {
+    return (
+      <p className="launch">
+        <span className="blocked">{refused}</span>
+        <button type="button" className="link" onClick={onCancel}>
+          Close
+        </button>
+      </p>
+    );
+  }
+  return (
+    <form
+      className="launch"
+      onSubmit={(event) => {
+        event.preventDefault();
+        escalate.mutate({ attempt: attempt.id, to: to === tiers[0] ? null : to, note: note.trim() === '' ? null : note });
+      }}
+    >
+      <select aria-label="Escalate to" value={to} onChange={(event) => setTo(event.target.value)}>
+        {tiers.map((tier) => (
+          <option key={tier} value={tier}>
+            {tier}
+          </option>
+        ))}
+      </select>
+      <input aria-label="Note for the next Attempt" placeholder="Note (optional)" value={note} onChange={(event) => setNote(event.target.value)} />
+      <button type="submit" aria-label="Escalate now" disabled={escalate.isPending}>
+        {escalate.isPending ? 'Launching…' : 'Escalate'}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      {escalate.error && <span className="blocked">{escalate.error.message}</span>}
+    </form>
+  );
+}
+
+/** Corrects an Attempt's end. Starts from what is recorded and sends only the fields changed. */
+function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCancel: () => void; onMarked: () => void }) {
+  const invalidate = useInvalidateAttempts();
+  const [endReason, setEndReason] = useState<EndReason | null>(attempt.endReason);
+  const [routeAgain, setRouteAgain] = useState<boolean | null>(attempt.routeAgain);
+  const [blame, setBlame] = useState<Blame | null>(attempt.blame);
+  const [note, setNote] = useState(attempt.note ?? '');
+  const mark = useMutation({
+    mutationFn: markAttempt,
+    onSuccess: () => {
+      invalidate();
+      onMarked();
+    },
+  });
+  const changes = {
+    ...(endReason !== attempt.endReason && endReason !== null ? { endReason } : {}),
+    ...(routeAgain !== attempt.routeAgain && routeAgain !== null ? { routeAgain } : {}),
+    ...(blame !== attempt.blame && blame !== null ? { blame } : {}),
+    ...(note.trim() !== (attempt.note ?? '') && note.trim() !== '' ? { note: note.trim() } : {}),
+  };
+  return (
+    <form
+      className="launch"
+      onSubmit={(event) => {
+        event.preventDefault();
+        mark.mutate({ attempt: attempt.id, ...changes });
+      }}
+    >
+      <select aria-label="End reason" value={endReason ?? ''} onChange={(event) => setEndReason((event.target.value || null) as EndReason | null)}>
+        <option value="">End reason?</option>
+        {END_REASONS.map((reason) => (
+          <option key={reason} value={reason}>
+            {reason}
+          </option>
+        ))}
+      </select>
+      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
+      <BlameSelect value={blame} onChange={setBlame} />
+      <input aria-label="Note" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} />
+      <button type="submit" aria-label="Save mark" disabled={mark.isPending || Object.keys(changes).length === 0}>
+        Save
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      {mark.error && <span className="blocked">{mark.error.message}</span>}
+    </form>
   );
 }
 

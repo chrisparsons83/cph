@@ -5,7 +5,7 @@ import type { EventStore, StoredEvent } from './store.js';
 
 export type EndReason = 'done' | 'escalated' | 'abandoned';
 export type Blame = 'route' | 'spec' | 'environment';
-export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'sighup';
+export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'page' | 'sighup';
 
 export const BLAMES: readonly Blame[] = ['route', 'spec', 'environment'];
 export const END_REASONS: readonly EndReason[] = ['done', 'escalated', 'abandoned'];
