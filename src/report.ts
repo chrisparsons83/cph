@@ -3,27 +3,29 @@ import { parseArgs } from 'node:util';
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type Config, type Route } from './config.js';
-import { addCost, emptyCost, type Cost } from './cost.js';
+import { addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
-import { needsGrading, project, transcriptsOf, type Grade, type ProjectedAttempt, type Projection } from './projection.js';
+import {
+  needsGrading,
+  project,
+  transcriptsOf,
+  type Grade,
+  type ProjectedAttempt,
+  type Projection,
+  type WinningAttempt,
+} from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
 import { PLANNING_KINDS, type PlanningKind } from './pending.js';
-import type { ReviewResult, TokenBucket } from './transcripts.js';
+import { bucketsOf, type ReviewResult } from './transcripts.js';
 
 export const DEFAULT_WINDOW_DAYS = 7;
 
-export interface TierRow {
-  /** The Tier name, or the Route (`harness model effort`) for an Off-Ladder row. */
-  name: string;
-  /**
-   * The resolved model ID the row's Attempts ran on, as their transcripts recorded it; a Tier
-   * gets one row per model. Null for a row with no Attempts, or whose Attempts counted no tokens.
-   */
-  model: string | null;
+/** The outcome counts a Tier row shows, beside the cost parts it also is. */
+interface TierCounts {
   attempts: number;
   /** How many of those Attempts arrived by Escalation. */
   viaEscalation: number;
@@ -37,19 +39,16 @@ export interface TierRow {
   open: number;
   unmarked: number;
   overrides: number;
+}
+
+export interface TierRow extends TierCounts, Cost {
+  /** The Tier name, or the Route (`harness model effort`) for an Off-Ladder row. */
+  name: string;
   /**
-   * Percentage points of the 7d quota the row's Attempts used, summed over those that were
-   * measured. Other sessions spend the same quota, so it can overstate; null with none measured.
+   * The resolved model ID the row's Attempts ran on, as their transcripts recorded it; a Tier
+   * gets one row per model. Null for a row with no Attempts, or whose Attempts counted no tokens.
    */
-  sevenDayPct: number | null;
-  /** How many Attempts the 7d quota figure covers. */
-  sevenDayMeasured: number;
-  /** DeepSeek dollars, priced from the table at report time. */
-  deepseekUSD: number;
-  /** Claude's notional dollars: a size measure, never added to `deepseekUSD`. */
-  notionalUSD: number;
-  /** DeepSeek tokens on models the price table doesn't know, missing from `deepseekUSD`. */
-  unpricedTokens: number;
+  model: string | null;
 }
 
 /** One Ticket's cost over all its Attempts, with the winning Attempt's cost beside it. */
@@ -57,8 +56,8 @@ export interface TicketCostRow {
   ticket: string;
   attempts: number;
   cost: Cost;
-  /** The newest Attempt that ended as done; null while none has. */
-  winning: { attempt: string; name: string; cost: Cost } | null;
+  /** The winning Attempt, with the row it ran on; null while none has ended as done. */
+  winning: (WinningAttempt & { rowName: string }) | null;
 }
 
 export interface NeedsYouItem {
@@ -284,7 +283,7 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
       winning:
         ticket.winning === null
           ? null
-          : { attempt: ticket.winning.attempt, name: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
+          : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
     }));
 }
 
@@ -320,9 +319,8 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
       byKind[session.kind] += 1;
     }
     const observed = session.observed;
-    const buckets = Array.isArray(observed?.['tokens']) ? (observed['tokens'] as Array<Partial<TokenBucket>>) : [];
-    for (const bucket of buckets) {
-      tokens += (bucket.inputMiss ?? 0) + (bucket.inputHit ?? 0) + (bucket.cacheWrite ?? 0) + (bucket.output ?? 0);
+    for (const bucket of bucketsOf(session.observed)) {
+      tokens += bucket.inputMiss + bucket.inputHit + bucket.cacheWrite + bucket.output;
     }
     const cost = observed?.['notionalCostUSD'];
     if (typeof cost === 'number') {
@@ -396,7 +394,7 @@ function average(values: readonly number[]): number | null {
   return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-const COLUMNS: ReadonlyArray<[keyof Pick<TierRow, 'attempts' | 'viaEscalation' | 'clean' | 'assisted' | 'failed' | 'done' | 'escalated' | 'abandoned' | 'open' | 'unmarked' | 'overrides'>, string]> = [
+const COLUMNS: ReadonlyArray<[keyof TierCounts, string]> = [
   ['attempts', 'Attempts'],
   ['viaEscalation', 'via Esc'],
   ['clean', 'clean'],
@@ -484,7 +482,7 @@ export function renderReport(report: ReportModel): string {
       ...COLUMNS.map(([key]) => String(row[key])),
       quotaCell(row.sevenDayPct),
       usd(row.deepseekUSD),
-      notional(row.notionalUSD),
+      notional(row.notionalCostUSD),
     ]);
 
   lines.push(header, ...report.tiers.map(body));
@@ -493,7 +491,7 @@ export function renderReport(report: ReportModel): string {
   }
   lines.push(
     '',
-    `DeepSeek $ is priced from price table v${report.priceTable.version} (checked ${report.priceTable.checkedOn}); ~notional $ is Claude's own estimate, not money, and is never added to it.`,
+    'DeepSeek $ uses peak and off-peak rates (Chinese public holidays are priced as peak, which can overstate); ~notional $ is Claude\'s own estimate, not money, and is never added to it.',
   );
   const unpriced = rows.reduce((sum, row) => sum + row.unpricedTokens, 0);
   if (unpriced > 0) {
@@ -510,16 +508,16 @@ export function renderReport(report: ReportModel): string {
           String(row.attempts),
           quotaCell(row.cost.sevenDayPct),
           usd(row.cost.deepseekUSD),
-          notional(row.cost.notionalUSD),
-          row.winning?.name ?? '-',
+          notional(row.cost.notionalCostUSD),
+          row.winning?.rowName ?? '-',
           quotaCell(row.winning?.cost.sevenDayPct ?? null),
           row.winning === null ? '-' : usd(row.winning.cost.deepseekUSD),
-          row.winning === null ? '-' : notional(row.winning.cost.notionalUSD),
+          row.winning === null ? '-' : notional(row.winning.cost.notionalCostUSD),
         ]),
       ),
     );
   }
-  lines.push('', graderText(report.grader), planningText(report.planning));
+  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning));
 
   if (report.reviewResults.length > 0) {
     lines.push(
@@ -555,13 +553,13 @@ export function renderReport(report: ReportModel): string {
 }
 
 /** The Grader line; its spend is shown here alone and never counted toward a Ticket's cost. */
-function graderText(grader: GraderLine): string {
+function graderText(grader: GraderLine, priceTable: ReportModel['priceTable']): string {
   const agreement =
     grader.agreementRate === null
       ? 'nothing to compare yet'
       : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
   const quota = grader.sevenDayPct === null ? '-' : `${grader.sevenDayPct.toFixed(1)}%`;
-  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional`;
+  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quota} · ~$${grader.notionalCostUSD.toFixed(2)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
 }
 
 /** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
@@ -605,7 +603,22 @@ export function runReport(args: string[], context: CommandContext): number {
 }
 
 function emptyRow(name: string, model: string | null): TierRow {
-  return { name, model, attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0, sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalUSD: 0, unpricedTokens: 0 };
+  return {
+    name,
+    model,
+    ...emptyCost(),
+    attempts: 0,
+    viaEscalation: 0,
+    clean: 0,
+    assisted: 0,
+    failed: 0,
+    done: 0,
+    escalated: 0,
+    abandoned: 0,
+    open: 0,
+    unmarked: 0,
+    overrides: 0,
+  };
 }
 
 function count(row: TierRow, attempt: ProjectedAttempt): void {
@@ -616,15 +629,7 @@ function count(row: TierRow, attempt: ProjectedAttempt): void {
   if (attempt.open) row.open += 1;
   if (attempt.unmarked) row.unmarked += 1;
   if (attempt.override) row.overrides += 1;
-  const total = addCost(
-    { ...emptyCost(), sevenDayPct: row.sevenDayPct, sevenDayMeasured: row.sevenDayMeasured, deepseekUSD: row.deepseekUSD, notionalUSD: row.notionalUSD, unpricedTokens: row.unpricedTokens },
-    attempt.cost,
-  );
-  row.sevenDayPct = total.sevenDayPct;
-  row.sevenDayMeasured = total.sevenDayMeasured;
-  row.deepseekUSD = total.deepseekUSD;
-  row.notionalUSD = total.notionalUSD;
-  row.unpricedTokens = total.unpricedTokens;
+  addCostInto(row, attempt.cost);
 }
 
 

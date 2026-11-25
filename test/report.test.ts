@@ -81,7 +81,7 @@ interface TierRow {
   name: string;
   model: string | null;
   deepseekUSD: number;
-  notionalUSD: number;
+  notionalCostUSD: number;
   unpricedTokens: number;
   attempts: number;
   viaEscalation: number;
@@ -131,7 +131,7 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
     name,
     model: null,
     deepseekUSD: 0,
-    notionalUSD: 0,
+    notionalCostUSD: 0,
     unpricedTokens: 0,
     attempts: 0,
     viaEscalation: 0,
@@ -633,8 +633,8 @@ interface CostReport {
   tickets: Array<{
     ticket: string;
     attempts: number;
-    cost: { sevenDayPct: number | null; deepseekUSD: number; notionalUSD: number };
-    winning: { attempt: string; name: string; cost: { sevenDayPct: number | null; deepseekUSD: number; notionalUSD: number } } | null;
+    cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    winning: { attempt: string; rowName: string; cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number } } | null;
   }>;
 }
 
@@ -660,14 +660,14 @@ test('cph report splits a Tier into one row per resolved model ID, each with its
   const sonnet = report.tiers.filter((row) => row.name === 'sonnet-high');
 
   assert.deepEqual(
-    sonnet.map((row) => [row.model, row.attempts, row.notionalUSD, row.sevenDayPct, row.deepseekUSD]),
+    sonnet.map((row) => [row.model, row.attempts, row.notionalCostUSD, row.sevenDayPct, row.deepseekUSD]),
     [
       ['claude-sonnet-5-5-20260301', 1, 1.5, 2, 0],
       ['claude-sonnet-5-5-20260401', 2, 2.75, 1, 0],
     ],
   );
   const flash = report.tiers.filter((row) => row.name === 'flash-high');
-  assert.deepEqual(flash.map((row) => [row.model, row.deepseekUSD, row.notionalUSD]), [['deepseek-flash', 1.2, 0]]);
+  assert.deepEqual(flash.map((row) => [row.model, row.deepseekUSD, row.notionalCostUSD]), [['deepseek-flash', 1.2, 0]]);
   // A Tier nobody ran on keeps one empty row so the Ladder still reads in full.
   assert.deepEqual(report.tiers.filter((row) => row.name === 'opus-high').map((row) => [row.model, row.attempts]), [[null, 0]]);
 });
@@ -714,11 +714,11 @@ test('cph report gives each Ticket the cost of all its Attempts, with the winnin
   assert.equal(report.priceTable.version, 1);
   assert.deepEqual(report.tickets.map((ticket) => ticket.ticket), ['acme/widgets#7', 'acme/widgets#8']);
   const [seven, eight] = report.tickets;
-  assert.deepEqual([seven?.attempts, seven?.cost.deepseekUSD, seven?.cost.notionalUSD, seven?.cost.sevenDayPct], [2, 1.2, 2, 3]);
+  assert.deepEqual([seven?.attempts, seven?.cost.deepseekUSD, seven?.cost.notionalCostUSD, seven?.cost.sevenDayPct], [2, 1.2, 2, 3]);
   assert.deepEqual(seven?.winning, {
     attempt: 'att_sonnet',
-    name: 'sonnet-high',
-    cost: { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 2, unpricedTokens: 0 },
+    rowName: 'sonnet-high',
+    cost: { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalCostUSD: 2, unpricedTokens: 0 },
   });
   assert.equal(eight?.winning, null);
 

@@ -132,13 +132,22 @@ export interface EffectiveBlame {
   inferred: boolean;
 }
 
+/** The Attempt a Ticket's cost is compared against, with its own cost. */
+export interface WinningAttempt {
+  attempt: string;
+  cost: Cost;
+}
+
 export interface ProjectedTicket {
   key: string;
   attemptIds: string[];
   /** The sum over all the Ticket's Attempts. Reviews, Planning sessions and the grader are not in it. */
   cost: Cost;
-  /** The newest Attempt that ended as done, with its own cost; null while none has. */
-  winning: { attempt: string; cost: Cost } | null;
+  /**
+   * The newest Attempt that ended as done, preferring one whose PR merged, with its own cost;
+   * null while none has ended as done.
+   */
+  winning: WinningAttempt | null;
 }
 
 export interface Projection {
@@ -338,12 +347,20 @@ export function project(events: readonly StoredEvent[]): Projection {
   }
 
   for (const ticket of tickets.values()) {
+    let newestDone: ProjectedAttempt | null = null;
+    let newestMerged: ProjectedAttempt | null = null;
     for (const id of ticket.attemptIds) {
       const attempt = attempts.get(id)!;
       ticket.cost = addCost(ticket.cost, attempt.cost);
-      if (attempt.endReason === 'done') {
-        ticket.winning = { attempt: id, cost: attempt.cost };
+      if (attempt.endReason !== 'done') continue;
+      newestDone = attempt;
+      if (prState(attempt) === 'merged') {
+        newestMerged = attempt;
       }
+    }
+    const winner = newestMerged ?? newestDone;
+    if (winner !== null) {
+      ticket.winning = { attempt: winner.id, cost: winner.cost };
     }
   }
 

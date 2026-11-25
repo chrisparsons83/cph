@@ -96,6 +96,10 @@ _Avoid_: Retry, upgrade, fallback
 A change of model or settings partway through an Attempt, which breaks the rule that one Attempt runs one Route.
 _Avoid_: Model switch
 
+**Resolved model**:
+The model ID an Attempt's transcripts recorded for its tokens, often a dated snapshot, as against the alias its Route pinned.
+_Avoid_: Actual model, real model
+
 **Headroom**:
 The Claude subscription quota left before the next reset. Quota left over at a reset is wasted, so a Claude Attempt costs little when Headroom is high and a lot when it is low.
 _Avoid_: Budget, allowance
@@ -149,6 +153,10 @@ _Avoid_: Fault, cause
 **Settled**:
 An Attempt whose outcome can no longer change: it has ended, and it was escalated or abandoned, or it was done and its PR was merged or closed. Nothing more is collected about it.
 _Avoid_: Closed, final, complete
+
+**Winning Attempt**:
+The newest Attempt of a Ticket that ended as done, preferring one whose PR merged. A report shows its cost beside the Ticket's total.
+_Avoid_: Successful attempt, final attempt
 
 **Grader verdict**:
 An LLM's judgement of one Attempt, read from its transcript: a Grade, a Blame and a one-line reason. It sits next to the Grade and the human's Blame and never replaces either.

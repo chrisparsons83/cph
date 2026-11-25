@@ -195,7 +195,7 @@ Chinese public holidays are priced as peak, which can overstate. Cache writes co
 input; a DeepSeek model the table lacks is listed as unpriced tokens rather than guessed at.
 Notional dollars (Claude Code's own estimate) are never added to dollars. A Ticket cost table
 follows: each Ticket with an Attempt in the window, summed over all its Attempts, with the
-winning (newest done) Attempt's cost beside it. Reviews, Planning sessions and grader runs are
+winning (newest done, preferring a merged PR) Attempt's cost beside it. Reviews, Planning sessions and grader runs are
 not in a Ticket's cost.
 
 `cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
@@ -217,8 +217,8 @@ window, grader disagreements (both Grades and the grader's reason) and retro can
 (environment Blame, with their transcript paths), plus the count of Attempts `cph grade` could
 still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
-rate (over Attempts with both a Grade v1 and a current verdict) and the window's grader runs, 7d quota and notional spend, which
-never count toward a Tier row or a Ticket's cost. A Planning line follows it: the Planning
+rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, 7d quota and notional spend, which
+never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
 sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
 
 Still to come: the page's end and mark buttons and its Report view. Planning a Route that needs `dsh-tui`

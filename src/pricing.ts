@@ -60,23 +60,28 @@ export const DEEPSEEK_PRICES: PriceTable = {
   },
 };
 
+/** Rounds away the float noise from a sum of decimals. */
+export function roundDecimal(value: number): number {
+  return Math.round(value * 1e9) / 1e9;
+}
+
 /** The model a bucket is billed as, or null when the table has no price for it. */
-export function priceableModel(model: string, table: PriceTable = DEEPSEEK_PRICES): string | null {
-  const name = table.aliases[model] ?? model;
-  return name in table.models ? name : null;
+function priceableModel(model: string): string | null {
+  const name = DEEPSEEK_PRICES.aliases[model] ?? model;
+  return name in DEEPSEEK_PRICES.models ? name : null;
 }
 
 /** Whether DeepSeek's API bills the model: any `deepseek-` model, priced or not. */
-export function isDeepseekModel(model: string): boolean {
+function isDeepseekModel(model: string): boolean {
   return model.startsWith('deepseek-');
 }
 
-function isPeak(hour: string, table: PriceTable): boolean {
+function isPeak(hour: string): boolean {
   const at = new Date(hour);
   const day = at.getUTCDay();
   if (day === 0 || day === 6) return false;
   const h = at.getUTCHours();
-  return table.peakHoursUtc.some(({ from, to }) => h >= from && h < to);
+  return DEEPSEEK_PRICES.peakHoursUtc.some(({ from, to }) => h >= from && h < to);
 }
 
 export interface PricedTokens {
@@ -90,22 +95,22 @@ export interface PricedTokens {
  * Claude's cost is quota and notional dollars, never priced here. DeepSeek bills no separate
  * cache write, so those tokens are priced as missed input.
  */
-export function priceBuckets(buckets: readonly TokenBucket[], table: PriceTable = DEEPSEEK_PRICES): PricedTokens {
+export function priceBuckets(buckets: readonly TokenBucket[]): PricedTokens {
   let usd = 0;
   let unpricedTokens = 0;
   for (const bucket of buckets) {
     if (!isDeepseekModel(bucket.model)) continue;
-    const name = priceableModel(bucket.model, table);
+    const name = priceableModel(bucket.model);
     if (name === null) {
       unpricedTokens += bucket.inputMiss + bucket.inputHit + bucket.cacheWrite + bucket.output;
       continue;
     }
-    const price = table.models[name]!;
-    const rates = isPeak(bucket.hour, table) ? price.peak : price.offPeak;
+    const price = DEEPSEEK_PRICES.models[name]!;
+    const rates = isPeak(bucket.hour) ? price.peak : price.offPeak;
     usd +=
       ((bucket.inputMiss + bucket.cacheWrite) * rates.inputMiss + bucket.inputHit * rates.inputHit + bucket.output * rates.output) /
       1_000_000;
   }
   // Rates have at most six decimals per token, so this only strips float noise.
-  return { usd: Math.round(usd * 1e9) / 1e9, unpricedTokens };
+  return { usd: roundDecimal(usd), unpricedTokens };
 }

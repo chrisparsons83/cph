@@ -1,10 +1,10 @@
-import { priceBuckets } from './pricing.js';
+import { priceBuckets, roundDecimal } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
-import type { TokenBucket } from './transcripts.js';
+import { bucketsOf } from './transcripts.js';
 
 /**
  * What an Attempt cost, in three parts that are never blended: Claude quota, DeepSeek dollars and
- * Claude's notional dollars. Notional is a size measure, never added to dollars.
+ * Claude's notional cost. Notional is a size measure, never added to dollars.
  */
 export interface Cost {
   /** 7d quota points used, summed over what was measured; null when none was. */
@@ -14,41 +14,41 @@ export interface Cost {
   /** Real money, priced from the token buckets by the price table. */
   deepseekUSD: number;
   /** Claude Code's own running total: what the usage would cost at API prices. */
-  notionalUSD: number;
+  notionalCostUSD: number;
   /** DeepSeek tokens on models the price table doesn't know, so missing from `deepseekUSD`. */
   unpricedTokens: number;
 }
 
 export function emptyCost(): Cost {
-  return { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalUSD: 0, unpricedTokens: 0 };
+  return { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 };
 }
 
-/** A sum with the float noise of adding decimals stripped. */
-function sum(a: number, b: number): number {
-  return Math.round((a + b) * 1e9) / 1e9;
+/** Adds two decimals with the float noise of the addition stripped. */
+function addDecimals(a: number, b: number): number {
+  return roundDecimal(a + b);
 }
 
 export function addCost(a: Cost, b: Cost): Cost {
   return {
-    sevenDayPct: a.sevenDayPct === null && b.sevenDayPct === null ? null : sum(a.sevenDayPct ?? 0, b.sevenDayPct ?? 0),
+    sevenDayPct: a.sevenDayPct === null && b.sevenDayPct === null ? null : addDecimals(a.sevenDayPct ?? 0, b.sevenDayPct ?? 0),
     sevenDayMeasured: a.sevenDayMeasured + b.sevenDayMeasured,
-    deepseekUSD: sum(a.deepseekUSD, b.deepseekUSD),
-    notionalUSD: sum(a.notionalUSD, b.notionalUSD),
+    deepseekUSD: addDecimals(a.deepseekUSD, b.deepseekUSD),
+    notionalCostUSD: addDecimals(a.notionalCostUSD, b.notionalCostUSD),
     unpricedTokens: a.unpricedTokens + b.unpricedTokens,
   };
 }
 
-/** The token buckets a snapshot holds, with a missing count read as 0. */
-export function bucketsOf(observed: Record<string, unknown> | null): TokenBucket[] {
-  const tokens = observed?.['tokens'];
-  if (!Array.isArray(tokens)) return [];
-  return tokens.flatMap((entry) => {
-    if (typeof entry !== 'object' || entry === null) return [];
-    const { hour, model, inputMiss, inputHit, cacheWrite, output } = entry as Record<string, unknown>;
-    if (typeof hour !== 'string' || typeof model !== 'string') return [];
-    const count = (value: unknown): number => (typeof value === 'number' ? value : 0);
-    return [{ hour, model, inputMiss: count(inputMiss), inputHit: count(inputHit), cacheWrite: count(cacheWrite), output: count(output) }];
-  });
+/**
+ * Adds `other` into `target` in place, so a report row that holds the cost fields flat can still
+ * be a Cost.
+ */
+export function addCostInto(target: Cost, other: Cost): void {
+  const total = addCost(target, other);
+  target.sevenDayPct = total.sevenDayPct;
+  target.sevenDayMeasured = total.sevenDayMeasured;
+  target.deepseekUSD = total.deepseekUSD;
+  target.notionalCostUSD = total.notionalCostUSD;
+  target.unpricedTokens = total.unpricedTokens;
 }
 
 /** The cost of the work one snapshot counted; all zero for no snapshot. */
@@ -60,7 +60,7 @@ export function costOf(observed: Record<string, unknown> | null): Cost {
     sevenDayPct: quota,
     sevenDayMeasured: quota === null ? 0 : 1,
     deepseekUSD: usd,
-    notionalUSD: typeof notional === 'number' ? notional : 0,
+    notionalCostUSD: typeof notional === 'number' ? notional : 0,
     unpricedTokens,
   };
 }

@@ -517,7 +517,7 @@ test('a Planning session about an issue joins no Ticket, so it never reaches Tic
   ]);
 
   assert.deepEqual(projection.tickets.map((ticket) => [ticket.key, ticket.attemptIds]), [['acme/widgets#42', ['att_1']]]);
-  assert.equal(projection.tickets[0]?.cost.notionalUSD, 0, 'the 4 dollars of Planning are no Ticket cost');
+  assert.equal(projection.tickets[0]?.cost.notionalCostUSD, 0, 'the 4 dollars of Planning are no Ticket cost');
   assert.deepEqual(projection.attempts.map((attempt) => attempt.id), ['att_1']);
   assert.deepEqual(projection.sessions.map((session) => [session.id, session.settled]), [['ses_1', true]]);
 });
@@ -595,13 +595,13 @@ test('Claude tokens never turn into DeepSeek dollars; the notional dollars and q
     }),
   ]).attempts[0]!;
 
-  assert.deepEqual(attempt.cost, { sevenDayPct: 4.5, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 3.25, unpricedTokens: 0 });
+  assert.deepEqual(attempt.cost, { sevenDayPct: 4.5, sevenDayMeasured: 1, deepseekUSD: 0, notionalCostUSD: 3.25, unpricedTokens: 0 });
 });
 
 test('an Attempt with no snapshot costs nothing and has no resolved model', () => {
   const attempt = project([started('att_1', '2026-11-20T09:00:00Z')]).attempts[0]!;
 
-  assert.deepEqual(attempt.cost, { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalUSD: 0, unpricedTokens: 0 });
+  assert.deepEqual(attempt.cost, { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 });
   assert.equal(attempt.resolvedModel, null);
 });
 
@@ -635,9 +635,9 @@ test('Ticket cost sums every Attempt, with the winning Attempt\'s cost alongside
     }),
   ]).tickets;
 
-  assert.deepEqual(ticket?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 1.2, notionalUSD: 2.5, unpricedTokens: 0 });
+  assert.deepEqual(ticket?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 1.2, notionalCostUSD: 2.5, unpricedTokens: 0 });
   assert.equal(ticket?.winning?.attempt, 'att_2');
-  assert.deepEqual(ticket?.winning?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalUSD: 2.5, unpricedTokens: 0 });
+  assert.deepEqual(ticket?.winning?.cost, { sevenDayPct: 3, sevenDayMeasured: 1, deepseekUSD: 0, notionalCostUSD: 2.5, unpricedTokens: 0 });
 });
 
 test('a Ticket with no done Attempt has no winning Attempt, but still has a cost', () => {
@@ -653,4 +653,17 @@ test('a Ticket with no done Attempt has no winning Attempt, but still has a cost
 
   assert.equal(ticket?.winning, null);
   assert.equal(ticket?.cost.deepseekUSD, 1.2);
+});
+
+test('the winning Attempt prefers one whose PR merged over a newer done one that did not', () => {
+  const [ticket] = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    event('attempt.observed', '2026-11-20T10:01:00Z', { attempt: 'att_1', tokens: [], pr: { state: 'merged' } }),
+    started('att_2', '2026-11-20T10:05:00Z', { prevAttempt: 'att_1' }),
+    ended('att_2', '2026-11-20T11:00:00Z'),
+    event('attempt.observed', '2026-11-20T11:01:00Z', { attempt: 'att_2', tokens: [], pr: { state: 'closed' } }),
+  ]).tickets;
+
+  assert.equal(ticket?.winning?.attempt, 'att_1');
 });
