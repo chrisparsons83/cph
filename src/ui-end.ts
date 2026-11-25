@@ -95,12 +95,12 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
   if ('refused' in check) {
     throw new BadRequest(check.refused);
   }
-  const orcaRepo = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === check.request.repo);
-  if (orcaRepo === undefined) {
+  const ticketProject = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === check.request.repo);
+  if (ticketProject === undefined) {
     throw new BadRequest(`${check.request.repo} is not one of Orca's repos`);
   }
 
-  const { request, result } = escalate(store, { ...context, orcaRepoId: orcaRepo.id }, attempt, {
+  const { request, result } = escalate(store, { ...context, orcaRepoId: ticketProject.id }, attempt, {
     to: to ?? null,
     note: normalizeNote(note),
   });
