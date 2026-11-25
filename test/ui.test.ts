@@ -266,7 +266,7 @@ test('the in-flight API lists Attempts that have not ended', async (t) => {
         startedAt: '2026-11-21T10:00:00.000Z',
         worktree: '/worktrees/issue-2',
         endedAt: null,
-        open: true,
+        inFlight: true,
         endReason: null,
         review: { available: false, reason: 'the Attempt is still in flight' },
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },

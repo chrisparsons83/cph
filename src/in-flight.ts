@@ -18,8 +18,8 @@ export interface AttemptRow {
   worktree: string | null;
   /** When its `attempt.ended` event happened; null while in flight or ended by an annotation alone. */
   endedAt: string | null;
-  /** Still in flight, from the projection: an annotation can end an Attempt with no end event. */
-  open: boolean;
+  /** From the projection's open state: an annotation can end an Attempt with no end event. */
+  inFlight: boolean;
   endReason: ProjectedAttempt['endReason'];
   /** Whether the Review button is enabled, and why not when it isn't. */
   review: { available: boolean; reason: string | null };
@@ -73,7 +73,7 @@ function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEvent[], c
     startedAt: attempt.started.ts,
     worktree: attempt.worktree,
     endedAt: attempt.ended?.ts ?? null,
-    open: attempt.open,
+    inFlight: attempt.open,
     endReason: attempt.endReason,
     review: { available: blocker === null, reason: blocker },
     escalation: attempt.open ? escalationTargets(events, config, attempt.id) : null,

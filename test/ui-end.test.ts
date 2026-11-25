@@ -265,7 +265,7 @@ test('an Attempt ended by an annotation alone is ended on the page, not in fligh
 
   interface Row {
     id: string;
-    open: boolean;
+    inFlight: boolean;
     endedAt: string | null;
     endReason: string | null;
     escalation: unknown;
@@ -277,7 +277,7 @@ test('an Attempt ended by an annotation alone is ended on the page, not in fligh
   const recent = (await ui.getJson('api/recent')).body as { attempts: Row[] };
   const row = recent.attempts.find((attempt) => attempt.id === 'att_marked');
   assert.ok(row, 'the marked Attempt is in Recent');
-  assert.equal(row.open, false, 'the projection ends an Attempt its annotation ended');
+  assert.equal(row.inFlight, false, 'the projection ends an Attempt its annotation ended');
   assert.equal(row.endedAt, null, 'the log has no end event for it');
   assert.equal(row.escalation, null, 'an ended Attempt has nowhere to escalate');
   assert.equal(row.needsMark, false);
