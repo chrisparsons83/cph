@@ -99,15 +99,22 @@ export interface SweepResult {
 
 /**
  * Collects every Attempt and Planning session that isn't Settled (or every one with `all`), then
- * lists the open Attempts that have gone quiet. Claude Code and dsh-tui both have a collector.
+ * lists the open Attempts that have gone quiet. With `repo`, only that Project's are looked at.
+ * Claude Code and dsh-tui both have a collector.
  */
-export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?: boolean } = {}): SweepResult {
+export function sweep(
+  store: EventStore,
+  env: NodeJS.ProcessEnv,
+  options: { all?: boolean; repo?: string } = {},
+): SweepResult {
   const now = new Date();
   const events = store.readEvents();
+  // The whole log is still projected: another Project's start can end a window on a shared path.
   const projection = project(events);
   const result: SweepResult = { collected: [], stale: [] };
+  const inScope = (item: { repo: string | null }): boolean => options.repo === undefined || item.repo === options.repo;
 
-  for (const attempt of projection.attempts) {
+  for (const attempt of projection.attempts.filter(inScope)) {
     let lastActivityAt = lastActivity(attempt);
     if (options.all === true || !attempt.settled) {
       const collected = collectAttempt(store, projection, attempt, env);
@@ -124,7 +131,7 @@ export function sweep(store: EventStore, env: NodeJS.ProcessEnv, options: { all?
       result.stale.push({ attempt: attempt.id, ticket: attempt.ticket, lastActivityAt });
     }
   }
-  for (const session of projection.sessions) {
+  for (const session of projection.sessions.filter(inScope)) {
     if ((options.all === true || !session.settled) && collectSession(store, projection, session, env)?.written === true) {
       result.collected.push(session.id);
     }

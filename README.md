@@ -11,17 +11,46 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise
 `xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to also bind a Tailscale address and reach
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
-project (an Orca repo with a GitHub remote; others are hidden) to see its open issues, read
-through your `gh` login, in three groups:
+project (an Orca repo with a GitHub remote; others are hidden) to see its **Project board**: its
+Tickets by Ticket stage, from the open issues (read through your `gh` login) and the event log.
+The page shows the first two stages so far:
 
-- **Ready to build** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the
-  Router's pick and whether all of its blockers are closed;
-- **Needs triage** (no triage label, `needs-triage` or `needs-info`);
-- **Wayfinder maps** (`wayfinder:map`).
+- **Planning**: everything not ready for Build, as **Needs triage** cards (no triage label,
+  `needs-triage` or `needs-info`) and **Maps and specs**, each with its open sub-issues;
+- **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
+  Starting Tier and its open blockers.
 
-`ready-for-human` and `wontfix` issues are left off. Attempts still in flight are listed at the
-top, then **Recent** Attempts: every ended Attempt that isn't Settled, plus Settled ones from the
-last week.
+A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
+that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** collects
+the Project's Attempts, Reviews and Planning sessions and nothing of other Projects; loading or
+focusing the page only reads. **Updated** is when any of them was last observed, so it stays put
+when a Refresh finds nothing new.
+
+Attempts still in flight are listed above the board, then **Recent** Attempts: every ended Attempt
+that isn't Settled, plus Settled ones from the last week. On a narrow screen both lists fold away
+behind their counts.
+
+### Ticket stages
+
+A **container** (labelled `spec` or `wayfinder:map`, or with open sub-issues) is never a Ticket.
+Nor is anything `wayfinder:*` or nested under it ever past Planning. `ready-for-human` and
+`wontfix` issues are left off unless they have an Attempt in flight. Otherwise the first match
+wins, reading the newest Attempt by start time:
+
+1. any Attempt is in flight: **Implementing**;
+2. any Review is in flight: **In review**;
+3. done, with no Review and the PR neither merged nor closed: **In review**;
+4. done, PR open: **PR open**;
+5. done, PR merged in the last seven days: **Merged** (older: off the board);
+6. escalated, abandoned, or PR closed unmerged: **Ready** if still `ready-for-agent`, else
+   **Planning**;
+7. ended with no end reason: **In review** until marked, or **Merged** if its PR merged in the
+   last seven days;
+8. no Attempt: **Ready** if `ready-for-agent` with no triage label, else **Planning**.
+
+A done Attempt whose PR GitHub can't report stays **In review**. A closed issue is shown only while
+an Attempt is in flight or for the seven days after its merge. Labels in rule 6 are read as in
+rule 8.
 
 Each in-flight Attempt has **Done**, **Escalate** and **Abandon** buttons, which take over from
 `cph done`, `cph escalate` and `cph abandon` (the terminal end menu stays). Done and abandon ask
@@ -51,7 +80,7 @@ Attempt's worktree (`review:<path>`, so it never collides with an Attempt's `own
 calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
 --prompt "/review N" --focus`: a new tab in the Attempt's existing worktree, never a new one.
 
-Each ready issue has **Implement** and **Diagnose** buttons (Diagnose first on a `bug`). Either
+Each Ready card has **Implement** and **Diagnose** buttons (Diagnose first on a `bug`). Either
 opens a launch view showing the Router's pick, with a Tier dropdown for an Override and an
 Off-Ladder option that takes a harness, model and effort. A missing Size or Verifiable is asked
 for there; values entered are recorded with source `flag` and written back to the issue as
@@ -63,10 +92,10 @@ The **Planning** buttons start Planning sessions on the fixed Planning Route (`p
 config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
 with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
 new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
-**Grill**, on each open ticket listed under its wayfinder map (a sub-issue of a `wayfinder:map`
+**Grill**, on each open ticket listed under its Wayfinder map (a sub-issue of a `wayfinder:map`
 issue), creates a worktree for the ticket with `--issue <ticket>` and the prompt
-`/wayfinder <map> <ticket>`. **Triage queue** (`/triage`) and **Triage** on an issue in Needs
-triage (`/triage N`) create no worktree: they open a terminal in the project's main worktree
+`/wayfinder <map> <ticket>`. **Triage queue** (`/triage`) and **Triage** on a Needs triage card
+(`/triage N`) create no worktree: they open a terminal in the project's main worktree
 with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`. The
 pending launch is keyed `owner/repo#<ticket>` for a Grill and `worktree:<path>` otherwise (Orca's
 WSL UNC paths are read as their `/home/...` spelling); a second launch into a worktree that
@@ -80,7 +109,9 @@ is within `headroom.hintWithinHours`. Quota left at a reset is wasted, so that i
 Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 
 The page talks to a small JSON API on the same server: `GET /api/projects`,
-`GET /api/issues?repo=owner/repo`, `GET /api/in-flight`, `GET /api/recent`,
+`GET /api/board?repo=owner/repo` (every Ticket with its stage, plus the containers; collects
+nothing), `POST /api/board/refresh` (`{ repo }`: collects that Project, then answers with the
+board), `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
 `POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`),

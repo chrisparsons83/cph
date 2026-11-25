@@ -195,7 +195,7 @@ export function launchPlanningFromPage(body: unknown, context: Context): PagePla
     value[field] == null ? null : parseIssue(typeof value[field] === 'number' ? String(value[field]) : null);
   const request: PlanningRequest = {
     button: button as PlanningButton,
-    repo: parseRepo(typeof value['repo'] === 'string' ? value['repo'] : null),
+    repo: parseRepo(value['repo']),
     issue: optionalIssue('issue'),
     map: optionalIssue('map'),
   };
@@ -251,7 +251,7 @@ function parseLaunchBody(body: unknown, context: Context): PageLaunchRequest {
   }
 
   return {
-    repo: parseRepo(typeof value['repo'] === 'string' ? value['repo'] : null),
+    repo: parseRepo(value['repo']),
     issue: parseIssue(typeof value['issue'] === 'number' ? String(value['issue']) : null),
     kind: kind as BuildKind,
     size,
@@ -269,8 +269,8 @@ export function objectBody(body: unknown, what: string): Record<string, unknown>
   return body as Record<string, unknown>;
 }
 
-function parseRepo(value: string | null): string {
-  if (value === null || !isRepoSlug(value)) {
+export function parseRepo(value: unknown): string {
+  if (typeof value !== 'string' || !isRepoSlug(value)) {
     throw new BadRequest('repo must be a GitHub owner/repo');
   }
   return value;

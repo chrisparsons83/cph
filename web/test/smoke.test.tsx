@@ -260,42 +260,81 @@ const STUB_API: Record<string, unknown> = {
     pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
     ladder: LADDER,
   },
-  '/api/issues?repo=acme%2Fwidgets': {
-    repo: 'acme/widgets',
-    triage: [{ number: 1, title: 'Odd crash', url: 'https://github.com/acme/widgets/issues/1', labels: [] }],
-    ready: [
-      {
-        number: 4,
-        title: 'Add the knob',
-        url: 'https://github.com/acme/widgets/issues/4',
-        labels: ['ready-for-agent'],
-        score: { size: 'S', verifiable: true, unscored: false },
-        kinds: ['implement', 'diagnose'],
-        startingTier: { name: 'flash-high', route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' } },
-        blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
-      },
-      {
-        number: 6,
-        title: 'Knob falls off',
-        url: 'https://github.com/acme/widgets/issues/6',
-        labels: ['ready-for-agent', 'bug'],
-        score: { size: null, verifiable: null, unscored: true },
-        kinds: ['diagnose', 'implement'],
-        startingTier: { name: 'sonnet-high', route: SONNET },
-        blockers: { allClosed: true, open: [] },
-      },
-    ],
-    maps: [
-      {
-        number: 5,
-        title: 'Widget roadmap',
-        url: 'https://github.com/acme/widgets/issues/5',
-        labels: ['wayfinder:map'],
-        tickets: [{ number: 9, title: 'Which knob shape?', url: 'https://github.com/acme/widgets/issues/9', labels: ['wayfinder:grilling'] }],
-      },
-    ],
-  },
+  '/api/board?repo=acme%2Fwidgets': board(null),
 };
+
+function link(number: number, title: string, labels: string[] = []) {
+  return { title, url: `https://github.com/acme/widgets/issues/${number}`, labels };
+}
+
+/** One Ticket as /api/board answers with it. */
+function ticket(issue: number, title: string, stage: string, patch: Record<string, unknown> = {}) {
+  return {
+    key: `acme/widgets#${issue}`,
+    repo: 'acme/widgets',
+    issue,
+    ...link(issue, title),
+    stage,
+    score: { size: null, verifiable: null, unscored: true },
+    kinds: ['implement', 'diagnose'],
+    startingTier: { name: 'sonnet-high', route: SONNET },
+    blockers: { allClosed: true, open: [] },
+    path: [],
+    review: null,
+    pr: null,
+    needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: false },
+    session: null,
+    lastOutcome: null,
+    enteredAt: null,
+    elapsedMs: null,
+    ...patch,
+  };
+}
+
+/** The Project board /api/board answers with, last observed at `asOf`. */
+function board(asOf: string | null) {
+  return {
+    repo: 'acme/widgets',
+    asOf,
+    tickets: [
+      ticket(1, 'Odd crash', 'planning'),
+      ticket(2, 'Which colour?', 'planning', { ...link(2, 'Which colour?', ['needs-info']), session: 'triage' }),
+      ticket(4, 'Add the knob', 'ready', {
+        score: { size: 'S', verifiable: true, unscored: false },
+        startingTier: { name: 'flash-high', route: FLASH },
+        blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
+      }),
+      ticket(6, 'Knob falls off', 'ready', {
+        kinds: ['diagnose', 'implement'],
+        path: [{ attempt: 'att_k', rowName: 'haiku-high', grade: 'failed', endReason: 'escalated', open: false, needsMark: false }],
+        lastOutcome: 'escalated',
+      }),
+      ticket(40, 'Still being built', 'implementing'),
+    ],
+    containers: [
+      {
+        kind: 'map',
+        number: 5,
+        ...link(5, 'Widget roadmap', ['wayfinder:map']),
+        session: null,
+        children: [
+          { number: 9, ...link(9, 'Which knob shape?', ['wayfinder:grilling']), session: 'grill' },
+          { number: 14, ...link(14, 'Which dial?', ['wayfinder:research']), session: null },
+        ],
+      },
+      {
+        kind: 'spec',
+        number: 30,
+        ...link(30, 'Knobs spec', ['spec']),
+        session: null,
+        children: [{ number: 4, ...link(4, 'Add the knob', ['ready-for-agent']), session: null }],
+      },
+    ],
+  };
+}
+
+/** Paths the page fetched with GET, in order. */
+const fetched: string[] = [];
 
 before(() => {
   GlobalRegistrator.register({ url: 'http://127.0.0.1:4747/' });
@@ -316,6 +355,9 @@ before(() => {
         const reply = { attempt: sent['attempt'], fromTier: 'haiku-high', toTier: sent['to'] ?? 'sonnet-high', key: 'acme/widgets#7' };
         return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if (path === '/api/board/refresh') {
+        return new Response(JSON.stringify(board('2026-11-24T09:00:00.000Z')), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       if (path === '/api/review') {
         const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };
         return new Response(JSON.stringify(review), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -323,6 +365,7 @@ before(() => {
       const reply = { key: `acme/widgets#${String(sent['issue'])}`, kind: sent['kind'], tier: 'flash-high', route: FLASH, tags: [], prompt: `/diagnosing-bugs ${String(sent['issue'])}` };
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
+    fetched.push(path);
     const body = STUB_API[path];
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
@@ -340,6 +383,16 @@ async function waitForText(text: string): Promise<void> {
   while (!document.body.textContent?.includes(text)) {
     if (Date.now() > deadline) {
       throw new Error(`"${text}" never rendered; page text: ${document.body.textContent ?? ''}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function until(done: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!done()) {
+    if (Date.now() > deadline) {
+      throw new Error(`timed out: ${what}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -369,7 +422,7 @@ test('the Report keeps every table in its own horizontal scroll container', asyn
   await page.unmount();
 });
 
-test('the page renders the project picker, grouped issues and in-flight list from the API', async () => {
+test('the page renders the project picker, the board and the in-flight list from the API', async () => {
   const { QueryClient } = await import('@tanstack/react-query');
   const { createMemoryHistory } = await import('@tanstack/react-router');
   const { act } = await import('react');
@@ -386,7 +439,7 @@ test('the page renders the project picker, grouped issues and in-flight list fro
 
   await waitForText('#4 Add the knob');
   const text = document.body.textContent ?? '';
-  for (const expected of ['Ready to build', 'flash-high', 'blocked by #3', 'Needs triage', '#1 Odd crash', 'Wayfinder maps', '#5 Widget roadmap', 'In flight', 'acme/widgets#7']) {
+  for (const expected of ['Planning', 'Ready', 'flash-high', 'blocked by #3', 'Needs triage', '#1 Odd crash', 'Maps and specs', '#5 Widget roadmap', 'In flight', 'acme/widgets#7']) {
     assert.ok(text.includes(expected), `page shows "${expected}"; page text: ${text}`);
   }
   const options = [...document.querySelectorAll('select[aria-label="Project"] option')].map((option) => option.textContent);
@@ -424,12 +477,12 @@ async function renderProject() {
 }
 
 function rowButtons(container: HTMLElement, issue: number): string[] {
-  const row = container.querySelector(`tr[data-issue="${issue}"]`);
+  const row = container.querySelector(`[data-issue="${issue}"]`);
   return [...(row?.querySelectorAll('button') ?? [])].map((button) => button.textContent ?? '');
 }
 
 function button(container: HTMLElement, issue: number, label: string): HTMLButtonElement {
-  const found = [...container.querySelectorAll<HTMLButtonElement>(`tr[data-issue="${issue}"] button`)].find((candidate) => candidate.textContent === label);
+  const found = [...container.querySelectorAll<HTMLButtonElement>(`[data-issue="${issue}"] button`)].find((candidate) => candidate.textContent === label);
   assert.ok(found, `issue ${issue} has a ${label} button`);
   return found;
 }
@@ -558,9 +611,9 @@ function labelled(container: HTMLElement, label: string): HTMLButtonElement {
 test('the Planning buttons start New idea, Triage queue, Triage on an issue and Grill on a wayfinder ticket', async () => {
   posted.length = 0;
   const page = await renderProject();
-  await waitForText('#9 Which knob shape?');
+  await waitForText('#14 Which dial?');
 
-  for (const label of ['New idea', 'Triage queue', 'Triage #1', 'Grill #9']) {
+  for (const label of ['New idea', 'Triage queue', 'Triage #1', 'Grill #14']) {
     await page.act(() => labelled(page.container, label).click());
     await waitForText('Opening in Orca');
   }
@@ -569,8 +622,147 @@ test('the Planning buttons start New idea, Triage queue, Triage on an issue and 
     { path: '/api/planning', body: { button: 'new-idea', repo: 'acme/widgets' } },
     { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets' } },
     { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets', issue: 1 } },
-    { path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 9 } },
+    { path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 14 } },
   ]);
+  await page.unmount();
+});
+
+function found(container: Element, selector: string): Element {
+  const element = container.querySelector(selector);
+  assert.ok(element, `the page has ${selector}`);
+  return element;
+}
+
+function chips(container: Element): string[] {
+  return [...container.querySelectorAll('[data-slot="badge"]')].map((chip) => chip.textContent ?? '');
+}
+
+function issues(container: Element): number[] {
+  return [...container.querySelectorAll('[data-issue]')].map((card) => Number(card.getAttribute('data-issue')));
+}
+
+test('the Planning stage leads with its header actions, then Needs triage cards and the Maps and specs containers', async () => {
+  const page = await renderProject();
+
+  const stages = [...page.container.querySelectorAll('[data-stage]')].map((stage) => stage.getAttribute('data-stage'));
+  assert.deepEqual(stages, ['planning', 'ready']);
+
+  const planning = found(page.container, '[data-stage="planning"]');
+  assert.match(planning.querySelector('h2')?.textContent ?? '', /^Planning\s*2$/);
+  found(planning, 'header [aria-label="New idea"]');
+  found(planning, 'header [aria-label="Triage queue"]');
+  assert.deepEqual([...planning.querySelectorAll('h3')].map((heading) => heading.textContent), ['Needs triage', 'Maps and specs']);
+
+  const triage = found(planning, '[aria-label="Needs triage"]');
+  assert.deepEqual(issues(triage), [1, 2]);
+  assert.deepEqual(chips(found(triage, '[data-issue="1"]')), ['needs triage']);
+  assert.deepEqual(chips(found(triage, '[data-issue="2"]')), ['needs info', 'triaging']);
+
+  const containers = found(planning, '[aria-label="Maps and specs"]');
+  const map = found(containers, '[data-container="5"]');
+  assert.ok(map.textContent?.includes('#5 Widget roadmap'));
+  assert.deepEqual(chips(map), ['map', 'grilling']);
+  assert.deepEqual(chips(found(map, '[data-child="9"]')), ['grilling']);
+  assert.ok(map.querySelector('[data-child="14"] [aria-label="Grill #14"]'));
+  const spec = found(containers, '[data-container="30"]');
+  assert.deepEqual(chips(spec), ['spec']);
+  assert.ok(found(spec, '[data-child="4"]').textContent?.includes('#4 Add the knob'));
+  assert.equal(spec.querySelector('button'), null, 'a spec child is worked from its own card');
+  await page.unmount();
+});
+
+test('the Ready stage shows each Ticket with its score, Starting Tier, blockers and way here', async () => {
+  const page = await renderProject();
+
+  const ready = found(page.container, '[data-stage="ready"]');
+  assert.match(ready.querySelector('h2')?.textContent ?? '', /^Ready\s*2$/);
+  assert.deepEqual(issues(ready), [4, 6]);
+  assert.ok(!ready.textContent?.includes('Still being built'), 'a Ticket in a later stage is not Ready');
+
+  const four = found(ready, '[data-issue="4"]');
+  for (const expected of ['#4 Add the knob', 'S · verifiable', 'Starting Tier flash-high', 'blocked by #3']) {
+    assert.ok(four.textContent?.includes(expected), `#4 shows "${expected}": ${four.textContent ?? ''}`);
+  }
+  const six = found(ready, '[data-issue="6"]');
+  for (const expected of ['unscored', 'Starting Tier sonnet-high', 'no open blockers']) {
+    assert.ok(six.textContent?.includes(expected), `#6 shows "${expected}": ${six.textContent ?? ''}`);
+  }
+  assert.deepEqual(chips(six), ['haiku-high failed', 'last: escalated']);
+  await page.unmount();
+});
+
+test('only Refresh sweeps: mounting and focusing the board read it, and the Updated stamp follows the answer', async () => {
+  posted.length = 0;
+  fetched.length = 0;
+  const page = await renderProject();
+  const reads = () => fetched.filter((path) => path.startsWith('/api/board?')).length;
+  assert.equal(reads(), 1);
+  await waitForText('Not collected yet');
+
+  await page.act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => reads() === 2, 'focus reads the board again');
+  assert.deepEqual(posted, []);
+
+  await page.act(() => labelled(page.container, 'Refresh').click());
+  await waitForText(`Updated ${new Date('2026-11-24T09:00:00.000Z').toLocaleString()}`);
+  assert.deepEqual(posted, [{ path: '/api/board/refresh', body: { repo: 'acme/widgets' } }]);
+  await page.unmount();
+});
+
+test('a board action reads the board again', async () => {
+  const page = await renderProject();
+  await waitForText('acme/widgets#7');
+  const reads = () => fetched.filter((path) => path.startsWith('/api/board?')).length;
+
+  for (const act of [
+    () => labelled(page.container, 'Triage #1').click(),
+    () => attemptButton(page.container, 'att_1', 'Done').click(),
+  ]) {
+    const before = reads();
+    await page.act(act);
+    const confirm = page.container.querySelector<HTMLButtonElement>('[aria-label="End as done"]');
+    if (confirm !== null) await page.act(() => confirm.click());
+    await until(() => reads() > before, 'the action reads the board again');
+  }
+  await page.unmount();
+});
+
+function resize(width: number): void {
+  (window as unknown as { happyDOM: { setViewport(size: { width: number }): void } }).happyDOM.setViewport({ width });
+}
+
+test('In flight and Recent stay above the board, and fold away on a narrow screen', async (t) => {
+  t.after(() => resize(1280));
+  resize(390);
+  const page = await renderProject();
+  await waitForText('acme/widgets#7');
+
+  const details = found(page.container, 'details') as HTMLDetailsElement;
+  assert.equal(details.open, false);
+  assert.match(details.querySelector('summary')?.textContent ?? '', /In flight 2 · Recent 5/);
+  assert.ok(details.querySelector('[data-attempt="att_1"]'), 'the Attempts are inside it');
+  assert.ok(details.compareDocumentPosition(found(page.container, '[data-stage="planning"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  await page.act(() => resize(1280));
+  await until(() => details.open, 'a wide screen shows the Attempts');
+  await page.unmount();
+});
+
+test('a Needs you link unfolds the Attempts on a narrow screen', async (t) => {
+  t.after(() => resize(1280));
+  resize(390);
+  const page = await renderAt('/report', 'acme/widgets#12');
+  await waitForText('acme/widgets#11');
+  const details = found(page.container, 'details:has([data-attempt])') as HTMLDetailsElement;
+  assert.equal(details.open, false);
+
+  await page.act(() => found(page.container, '.needs-you [data-needs="att_skip"] a').dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+  await until(() => details.open, 'the linked Attempt is unfolded');
   await page.unmount();
 });
 

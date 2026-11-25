@@ -284,8 +284,8 @@ test('ready Tickets list Implement first, and Diagnose first when labelled bug',
   env.setIssues([issue(1, ['ready-for-agent']), issue(2, ['ready-for-agent', 'Bug'])]);
 
   const ui = await env.startUi();
-  const { ready } = (await ui.getJson('api/issues?repo=acme/widgets')).body as { ready: Array<{ kinds: string[] }> };
-  assert.deepEqual(ready.map((ticket) => ticket.kinds), [
+  const { tickets } = (await ui.getJson('api/board?repo=acme/widgets')).body as { tickets: Array<{ kinds: string[] }> };
+  assert.deepEqual(tickets.map((ticket) => ticket.kinds), [
     ['implement', 'diagnose'],
     ['diagnose', 'implement'],
   ]);

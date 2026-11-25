@@ -1,0 +1,406 @@
+import { sweep } from './collector.js';
+import { configFromEnv, routeChoice, type Config, type RouteChoice } from './config.js';
+import {
+  classifyIssues,
+  isReadyForBuild,
+  readIssueByNumber,
+  readOpenIssues,
+  ticketBuild,
+  type ClassifiedIssue,
+  type ContainerKind,
+  type Issue,
+  type IssueSummary,
+  type TicketBuild,
+} from './issues.js';
+import { record, stringOrNull } from './json.js';
+import type { PlanningKind } from './pending.js';
+import {
+  gradeDispute,
+  isRetroCandidate,
+  prState,
+  project,
+  reviewBlocker,
+  rowName,
+  type Grade,
+  type ProjectedAttempt,
+  type Projection,
+} from './projection.js';
+import { EventStore } from './store.js';
+
+/** A merged Ticket stays on the board this long after its PR merged. */
+const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The Ticket stages in workflow order, which is the order the board lists them. */
+const TICKET_STAGES = ['planning', 'ready', 'implementing', 'in-review', 'pr-open', 'merged'] as const;
+
+/** One position a Ticket has reached on the Project board. */
+export type TicketStage = (typeof TICKET_STAGES)[number];
+
+/** One Attempt on a Ticket's way to where it is. */
+export interface BoardStep {
+  attempt: string;
+  /** Its Tier, or its Route when it ran Off-Ladder. */
+  rowName: string;
+  grade: Grade | null;
+  endReason: ProjectedAttempt['endReason'];
+  open: boolean;
+  /** Ended with no end reason. */
+  needsMark: boolean;
+}
+
+/** The Review in flight over a Ticket's Attempts, else where its newest Attempt stands on one. */
+export interface BoardReview {
+  /** The Attempt this is about. */
+  attempt: string;
+  open: boolean;
+  tier: string | null;
+  route: RouteChoice | null;
+  /** Whether a Review can start now, and why not when it can't. */
+  available: boolean;
+  reason: string | null;
+}
+
+/** The newest Attempt's PR, as last collected. */
+export interface BoardPr {
+  state: string | null;
+  number: number | null;
+  url: string | null;
+  mergedAt: string | null;
+}
+
+/** Looked at over all a Ticket's Attempts. They decorate a card and never move it. */
+export interface NeedsYouFlags {
+  unmarked: boolean;
+  graderDisagreement: boolean;
+  retroCandidate: boolean;
+}
+
+/** Why a Ticket with Attempts is back before Build. */
+export type LastOutcome = 'escalated' | 'abandoned' | 'pr-closed';
+
+export interface BoardTicket extends TicketBuild {
+  key: string;
+  repo: string;
+  issue: number;
+  title: string;
+  url: string;
+  labels: string[];
+  stage: TicketStage;
+  /** Every Attempt, in the order they started. */
+  path: BoardStep[];
+  review: BoardReview | null;
+  pr: BoardPr | null;
+  needsYou: NeedsYouFlags;
+  /** The open Planning session's kind, or null when none is open. */
+  session: PlanningKind | null;
+  lastOutcome: LastOutcome | null;
+  /** Since when it has been in its stage, where the event log says. */
+  enteredAt: string | null;
+  /** How long the Attempt or Review in flight has run. */
+  elapsedMs: number | null;
+}
+
+/** A Wayfinder map or spec, or one of its open sub-issues. */
+export interface BoardChild extends IssueSummary {
+  session: PlanningKind | null;
+}
+
+export interface BoardContainer extends BoardChild {
+  kind: ContainerKind;
+  children: BoardChild[];
+}
+
+export interface Board {
+  repo: string;
+  /** The newest observation of the Project's work, or null before anything was collected. */
+  asOf: string | null;
+  /** In stage order, each stage in its own order. */
+  tickets: BoardTicket[];
+  containers: BoardContainer[];
+}
+
+/** Where a Ticket stands, as the stage ladder reads it. */
+interface Placement {
+  stage: TicketStage;
+  lastOutcome: LastOutcome | null;
+  enteredAt: string | null;
+}
+
+/** The page's Refresh: collects only this Project's work, then reads its board. */
+export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string): Board {
+  sweep(new EventStore({ env }), env, { repo });
+  return readBoard(repo, env, cwd);
+}
+
+/** One Project's board, read from `gh` and the store as they are: nothing is collected. */
+export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): Board {
+  const config = configFromEnv(env);
+  const open = readOpenIssues(repo, env, cwd);
+  const projection = project(new EventStore({ env }).readEvents());
+  const histories = attemptsByIssue(repo, projection);
+
+  // A merge usually closes its issue, so a closed one that may still be shown is asked for by number.
+  const listed = new Set(open.map((issue) => issue.number));
+  const closed = [...histories]
+    .filter(([number, history]) => !listed.has(number) && showsWhenClosed(history, now))
+    .map(([number, history]) => readIssueByNumber(repo, number, env, cwd) ?? recordedIssue(repo, number, history));
+
+  const sessions = openSessions(repo, projection);
+  const issues = classifyIssues(open);
+  const shown = (entry: ClassifiedIssue): boolean =>
+    !entry.hidden || historyOf(entry.issue.number).some((attempt) => attempt.open);
+  const historyOf = (number: number): ProjectedAttempt[] => histories.get(number) ?? [];
+  const child = ({ issue }: ClassifiedIssue): BoardChild => ({
+    number: issue.number,
+    title: issue.title,
+    url: issue.url,
+    labels: issue.labels,
+    session: sessions.get(issue.number) ?? null,
+  });
+
+  const containers: BoardContainer[] = issues
+    .filter((entry) => entry.container !== null && shown(entry))
+    .map((entry) => ({
+      kind: entry.container!,
+      ...child(entry),
+      children: issues.filter((other) => other.issue.parent === entry.issue.number && shown(other)).map(child),
+    }));
+  const contained = new Set(containers.flatMap((container) => container.children.map((entry) => entry.number)));
+
+  const tickets = [...issues, ...classifyIssues(closed)].flatMap((entry) => {
+    const { issue } = entry;
+    // A Wayfinder map's own tickets are shown under it; one with no container shown gets a card.
+    if (entry.container !== null || !shown(entry) || (entry.wayfinder && contained.has(issue.number))) {
+      return [];
+    }
+    const history = historyOf(issue.number);
+    const ladder = placeTicket(history, issue.labels, now);
+    // Wayfinder work is Planning whatever happened to it.
+    const placement: Placement | null = entry.wayfinder
+      ? { lastOutcome: null, enteredAt: null, ...ladder, stage: 'planning' }
+      : ladder;
+    if (placement === null) {
+      return [];
+    }
+    return [boardTicket(repo, issue, history, placement, { config, session: sessions.get(issue.number) ?? null, now })];
+  });
+
+  return { repo, asOf: newestObservation(repo, projection), tickets: tickets.sort(boardOrder), containers };
+}
+
+function boardTicket(
+  repo: string,
+  issue: Issue,
+  history: readonly ProjectedAttempt[],
+  { stage, lastOutcome, enteredAt }: Placement,
+  context: { config: Config; session: PlanningKind | null; now: number },
+): BoardTicket {
+  const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
+  return {
+    key: `${repo}#${issue.number}`,
+    repo,
+    issue: issue.number,
+    title: issue.title,
+    url: issue.url,
+    labels: issue.labels,
+    stage,
+    ...ticketBuild(issue, context.config),
+    path: history.map((attempt) => ({
+      attempt: attempt.id,
+      rowName: rowName(attempt),
+      grade: attempt.grade,
+      endReason: attempt.endReason,
+      open: attempt.open,
+      needsMark: attempt.unmarked,
+    })),
+    review: boardReview(history),
+    pr: boardPr(history.at(-1)),
+    needsYou: {
+      unmarked: history.some((attempt) => attempt.unmarked),
+      graderDisagreement: history.some((attempt) => gradeDispute(attempt) !== null),
+      retroCandidate: history.some(isRetroCandidate),
+    },
+    session: context.session,
+    lastOutcome,
+    enteredAt,
+    elapsedMs:
+      inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
+  };
+}
+
+/**
+ * The stage ladder, first match wins, read from the newest Attempt by start time once no Attempt
+ * or Review is in flight. Null for a Ticket whose merge is too old to be on the board.
+ */
+function placeTicket(history: readonly ProjectedAttempt[], labels: readonly string[], now: number): Placement | null {
+  const labelStage = isReadyForBuild(labels) ? 'ready' : 'planning';
+  const place = (stage: TicketStage, enteredAt: string | null, lastOutcome: LastOutcome | null = null): Placement => ({
+    stage,
+    lastOutcome,
+    enteredAt,
+  });
+
+  const running = history.find((attempt) => attempt.open);
+  if (running !== undefined) {
+    return place('implementing', running.started.ts);
+  }
+  const review = openReview(history)?.review;
+  if (review != null) {
+    return place('in-review', review.started.ts);
+  }
+  const newest = history.at(-1);
+  if (newest === undefined) {
+    return place(labelStage, null);
+  }
+
+  const pr = prState(newest);
+  const endedAt = endOf(newest);
+  if (newest.endReason === 'escalated' || newest.endReason === 'abandoned') {
+    return place(labelStage, endedAt, newest.endReason);
+  }
+  if (newest.endReason === null) {
+    // Mark comes before Review, but a merge is a merge.
+    return pr === 'merged' && mergedWithinWindow(newest, now)
+      ? place('merged', mergeTime(newest))
+      : place('in-review', endedAt);
+  }
+  if (newest.reviewable) {
+    return place('in-review', endedAt);
+  }
+  if (pr === 'merged') {
+    return mergedWithinWindow(newest, now) ? place('merged', mergeTime(newest)) : null;
+  }
+  if (pr === 'closed') {
+    return place(labelStage, endedAt, 'pr-closed');
+  }
+  const reviewedAt = newest.review?.ended?.ts ?? endedAt;
+  // Reviewed, but GitHub reports no PR: it waits In review, never back in Ready.
+  return place(pr === 'open' ? 'pr-open' : 'in-review', reviewedAt);
+}
+
+/** A closed issue is only shown while an Attempt is in flight, or for the window after its merge. */
+function showsWhenClosed(history: readonly ProjectedAttempt[], now: number): boolean {
+  if (history.some((attempt) => attempt.open)) {
+    return true;
+  }
+  const newest = history.at(-1)!;
+  return (
+    (newest.endReason === 'done' || newest.endReason === null) &&
+    prState(newest) === 'merged' &&
+    mergedWithinWindow(newest, now)
+  );
+}
+
+/** When its PR merged, else when the Attempt ended, else when it was last observed. */
+function mergeTime(attempt: ProjectedAttempt): string {
+  return stringOrNull(record(attempt.observed?.['pr'])['mergedAt']) ?? endOf(attempt);
+}
+
+function mergedWithinWindow(attempt: ProjectedAttempt, now: number): boolean {
+  return now - Date.parse(mergeTime(attempt)) <= MERGED_WINDOW_MS;
+}
+
+/** When the Attempt ended; one ended by an annotation alone goes by its newest observation. */
+function endOf(attempt: ProjectedAttempt): string {
+  return attempt.ended?.ts ?? attempt.observed?.ts ?? attempt.started.ts;
+}
+
+function openReview(history: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
+  return history.find((attempt) => attempt.review?.open === true);
+}
+
+function boardReview(history: readonly ProjectedAttempt[]): BoardReview | null {
+  const subject = openReview(history) ?? history.at(-1);
+  if (subject === undefined) {
+    return null;
+  }
+  const { review } = subject;
+  const blocker = reviewBlocker(subject);
+  return {
+    attempt: subject.id,
+    open: review?.open ?? false,
+    tier: review?.tier ?? null,
+    route: review === null ? null : routeChoice(review.route),
+    available: blocker === null,
+    reason: blocker,
+  };
+}
+
+function boardPr(attempt: ProjectedAttempt | undefined): BoardPr | null {
+  const value = attempt?.observed?.['pr'];
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const pr = record(value);
+  return {
+    state: prState(attempt!),
+    number: typeof pr['number'] === 'number' ? pr['number'] : null,
+    url: stringOrNull(pr['url']),
+    mergedAt: stringOrNull(pr['mergedAt']),
+  };
+}
+
+/** What the event log knows of an issue `gh` can't give: the title its newest Attempt started with. */
+function recordedIssue(repo: string, number: number, history: readonly ProjectedAttempt[]): Issue {
+  const spec = record(history.at(-1)?.started['spec']);
+  return {
+    number,
+    title: stringOrNull(spec['title']) ?? '',
+    url: `https://github.com/${repo}/issues/${number}`,
+    labels: [],
+    parent: null,
+    blockedBy: { nodes: [], totalCount: 0 },
+  };
+}
+
+/** The Project's Attempts for each issue, oldest start first. */
+function attemptsByIssue(repo: string, projection: Projection): Map<number, ProjectedAttempt[]> {
+  const result = new Map<number, ProjectedAttempt[]>();
+  for (const attempt of projection.attempts) {
+    if (attempt.repo !== repo || attempt.issue === null) continue;
+    result.set(attempt.issue, [...(result.get(attempt.issue) ?? []), attempt]);
+  }
+  for (const history of result.values()) {
+    history.sort((left, right) => left.started.ts.localeCompare(right.started.ts));
+  }
+  return result;
+}
+
+/** When any of the Project's Attempts, Reviews or Planning sessions was last observed. */
+function newestObservation(repo: string, projection: Projection): string | null {
+  const observed = [
+    ...projection.attempts
+      .filter((attempt) => attempt.repo === repo)
+      .flatMap((attempt) => [attempt.observed, attempt.review?.observed]),
+    ...projection.sessions.filter((session) => session.repo === repo).map((session) => session.observed),
+  ];
+  return observed.reduce<string | null>(
+    (newest, event) => (event != null && (newest === null || event.ts > newest) ? event.ts : newest),
+    null,
+  );
+}
+
+/** The kind of the open Planning session on each issue; the newest one when there are more. */
+function openSessions(repo: string, projection: Projection): Map<number, PlanningKind> {
+  const result = new Map<number, PlanningKind>();
+  for (const session of projection.sessions) {
+    if (session.repo === repo && session.issue !== null && session.kind !== null && session.open) {
+      result.set(session.issue, session.kind);
+    }
+  }
+  return result;
+}
+
+/** By stage, then as each stage lists them: by issue number, by longest wait, or newest merge first. */
+function boardOrder(left: BoardTicket, right: BoardTicket): number {
+  const byStage = TICKET_STAGES.indexOf(left.stage) - TICKET_STAGES.indexOf(right.stage);
+  if (byStage !== 0) {
+    return byStage;
+  }
+  let byTime = 0;
+  if (left.stage !== 'planning' && left.stage !== 'ready') {
+    byTime = (left.enteredAt ?? '').localeCompare(right.enteredAt ?? '');
+    if (left.stage === 'merged') byTime = -byTime;
+  }
+  return byTime || left.issue - right.issue;
+}
