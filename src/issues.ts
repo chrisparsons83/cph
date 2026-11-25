@@ -92,14 +92,14 @@ export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
     } else if (parents.has(issue.number)) {
       container = wayfinder ? 'map' : 'spec';
     }
-    return { issue, container, wayfinder, hidden: labels.some((label) => oneOf(LABELS.hidden, label)) };
+    return { issue, container, wayfinder, hidden: LABELS.hidden.some((name) => labels.includes(name)) };
   });
 }
 
 /** Whether the labels ask for Build: `ready-for-agent`, with no triage label saying otherwise. */
 export function isReadyForBuild(labels: readonly string[]): boolean {
   const names = lowered(labels);
-  return names.includes(LABELS.ready) && !names.some((label) => oneOf(LABELS.triage, label));
+  return names.includes(LABELS.ready) && !LABELS.triage.some((name) => names.includes(name));
 }
 
 export function ticketBuild(issue: Issue, config: Config): TicketBuild {
@@ -183,8 +183,4 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
 
 function lowered(labels: readonly string[]): string[] {
   return labels.map((label) => label.toLowerCase());
-}
-
-function oneOf(names: readonly string[], label: string): boolean {
-  return names.includes(label);
 }

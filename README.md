@@ -92,7 +92,7 @@ The **Planning** buttons start Planning sessions on the fixed Planning Route (`p
 config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
 with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
 new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
-**Grill**, on each open ticket listed under its Wayfinder map (a sub-issue of a `wayfinder:map`
+**Grill**, on each open Wayfinder ticket listed under its Wayfinder map (a sub-issue of a `wayfinder:map`
 issue), creates a worktree for the ticket with `--issue <ticket>` and the prompt
 `/wayfinder <map> <ticket>`. **Triage queue** (`/triage`) and **Triage** on a Needs triage card
 (`/triage N`) create no worktree: they open a terminal in the project's main worktree

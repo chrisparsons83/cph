@@ -211,9 +211,9 @@ function PlanningStage({ tickets, containers, onPlan }: { tickets: BoardTicket[]
   );
 }
 
-/** A Wayfinder map or spec with its open sub-issues. A map's own tickets can each be Grilled from here. */
+/** A Wayfinder map or spec with its open sub-issues. A map's own Wayfinder tickets can each be Grilled from here. */
 function ContainerItem({ container, onPlan }: { container: BoardContainer; onPlan: Plan }) {
-  const grillable = container.labels.some((label) => label.toLowerCase() === 'wayfinder:map');
+  const grillable = container.kind === 'map';
   return (
     <li data-container={container.number} className="card-row text-sm">
       <span className="flex flex-wrap items-center gap-2">
