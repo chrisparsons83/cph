@@ -17,8 +17,8 @@ const HELP = `cph — a model router for an AI coding workflow
 
 Usage:
   cph ui [--port N] [--host ADDRESS] [--no-open]
-                        serve the page on localhost, or on --host for a phone over
-                        Tailscale (default port 4747), and open it
+                        serve the page on localhost (default port 4747), and also on
+                        --host for a phone over Tailscale, and open it
   cph start <issue> [--kind implement|diagnose] [--size s|m|l]
             [--verifiable yes|no] [--tier name]
             [--route harness:model:effort] [--note text]
