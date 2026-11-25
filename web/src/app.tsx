@@ -1,17 +1,20 @@
 import { keepPreviousData, QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Link,
   Outlet,
   RouterProvider,
   createRootRoute,
   createRoute,
   createRouter,
+  useLocation,
   useNavigate,
   useParams,
   type RouterHistory,
 } from '@tanstack/react-router';
 
 import {
+  DEFAULT_DAYS,
   endAttempt,
   escalateAttempt,
   inFlightQuery,
@@ -40,6 +43,7 @@ import {
   type Size,
   type WayfinderMap,
 } from './api.ts';
+import { ReportView } from './report.tsx';
 
 const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
 const OFF_LADDER = 'off-ladder';
@@ -58,7 +62,38 @@ const projectRoute = createRoute({
   component: ProjectIssues,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute]);
+interface ReportSearch {
+  days?: number;
+  tier?: string;
+}
+
+const reportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/report',
+  validateSearch: (search: Record<string, unknown>): ReportSearch => {
+    const days = Number(search['days']);
+    return {
+      ...(Number.isFinite(days) && days > 0 && days !== DEFAULT_DAYS ? { days } : {}),
+      ...(typeof search['tier'] === 'string' && search['tier'] !== '' ? { tier: search['tier'] } : {}),
+    };
+  },
+  component: Report,
+});
+
+function Report() {
+  const { days, tier } = reportRoute.useSearch();
+  const navigate = useNavigate({ from: '/report' });
+  return (
+    <ReportView
+      days={days ?? DEFAULT_DAYS}
+      tier={tier ?? null}
+      onDays={(next) => void navigate({ search: (prev) => ({ ...prev, days: next === DEFAULT_DAYS ? undefined : next }) })}
+      onTier={(next) => void navigate({ search: (prev) => ({ ...prev, tier: next ?? undefined }) })}
+    />
+  );
+}
+
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });
@@ -84,6 +119,7 @@ function Layout() {
       <header>
         <h1>cph</h1>
         <ProjectPicker />
+        <Link to="/report">Report</Link>
       </header>
       <Attempts />
       <Outlet />
@@ -158,6 +194,17 @@ type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
 
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
   const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
+  const item = useRef<HTMLLIElement>(null);
+  // The Report's Needs you links name an Attempt's form in the hash: `#mark-<id>` or `#review-<id>`.
+  const hash = useLocation({ select: (location) => location.hash });
+  useEffect(() => {
+    const linked = hash === `mark-${attempt.id}` ? 'mark' : hash === `review-${attempt.id}` ? 'review' : null;
+    if (linked !== null) {
+      onMessage(null);
+      setPanel(linked);
+      item.current?.scrollIntoView?.({ block: 'center' });
+    }
+  }, [hash, attempt.id]);
   const open = (next: Panel) => {
     onMessage(null);
     setPanel(panel === next ? null : next);
@@ -169,7 +216,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
   const inFlight = attempt.endedAt === null;
   const when = inFlight ? `since ${new Date(attempt.startedAt).toLocaleString()}` : `${attempt.endReason ?? 'ended'} ${new Date(attempt.endedAt!).toLocaleString()}`;
   return (
-    <li data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
+    <li ref={item} data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
       {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
       <span className="muted">{when}</span>{' '}
       {inFlight && (
@@ -209,6 +256,7 @@ function useInvalidateAttempts() {
   return () => {
     void queryClient.invalidateQueries({ queryKey: ['in-flight'] });
     void queryClient.invalidateQueries({ queryKey: ['recent'] });
+    void queryClient.invalidateQueries({ queryKey: ['report'] });
   };
 }
 

@@ -8,6 +8,7 @@ import { messageOf } from './errors.js';
 import { listInFlight, listRecent } from './in-flight.js';
 import { readIssueGroups } from './issues.js';
 import { isRepoSlug, listProjects } from './orca.js';
+import { DEFAULT_WINDOW_DAYS, readReport } from './report.js';
 import { EventStore } from './store.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
@@ -49,6 +50,14 @@ export function createUiServer(options: UiServerOptions): Server {
         throw new BadRequest('?repo= must be a GitHub owner/repo');
       }
       return readIssueGroups(repo, configFromEnv(env), env, cwd);
+    },
+    '/api/report': (url) => {
+      const param = url.searchParams.get('days');
+      const days = param === null ? DEFAULT_WINDOW_DAYS : Number(param);
+      if (!Number.isFinite(days) || days <= 0) {
+        throw new BadRequest('?days= must be a positive number');
+      }
+      return readReport(env, days);
     },
     '/api/pick': (url) => readPick(url, { env, cwd }),
     '/api/review-pick': (url) => readReviewPick(url, { env, cwd }),

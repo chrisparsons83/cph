@@ -40,6 +40,57 @@ function stubPick(
   };
 }
 
+const ZERO = { sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 };
+const COUNTS = { attempts: 0, viaEscalation: 0, clean: 0, assisted: 0, failed: 0, done: 0, escalated: 0, abandoned: 0, open: 0, unmarked: 0, overrides: 0 };
+
+/** A report model as /api/report answers, over `days`. */
+function report(days: number) {
+  const row = (name: string, model: string | null, patch: Record<string, unknown> = {}) => ({ name, model, ...ZERO, ...COUNTS, ...patch });
+  return {
+    window: { days, from: '2026-11-17T10:00:00.000Z', to: '2026-11-24T10:00:00.000Z' },
+    ladderVersion: 3,
+    priceTable: { version: 1, checkedOn: '2026-11-01' },
+    needsYou: [
+      { reason: 'unmarked', attempt: 'att_skip', ticket: 'acme/widgets#12', tier: 'sonnet-high', closedTab: false, endedAt: '2026-11-21T06:30:00.000Z', command: 'cph mark att_skip --reason <done|escalated|abandoned>' },
+      { reason: 'review', attempt: 'att_2', ticket: 'acme/widgets#8', tier: 'haiku-high', closedTab: false, endedAt: '2026-11-21T09:30:00.000Z', command: 'cph ui' },
+    ],
+    disagreements: [{ attempt: 'att_3', ticket: 'acme/widgets#9', tier: 'haiku-high', grade: 'failed', graderGrade: 'assisted', graderReason: 'the escalation was premature' }],
+    retroCandidates: [{ attempt: 'att_9', ticket: 'acme/widgets#20', tier: 'flash-high', inferred: true, graderReason: 'tests hung on a port', transcripts: ['/home/me/.claude/projects/x/abc.jsonl'] }],
+    ungraded: 2,
+    grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
+    planning: { sessions: 2, byKind: { grill: 1, triage: 1 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
+    tiers: [
+      row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
+      row('sonnet-high', 'claude-sonnet-5-5', { attempts: 2, viaEscalation: 1, done: 1, clean: 1, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 }),
+      row('opus-high', null),
+    ],
+    offLadder: [row('claude-code claude-sonnet-5-5 low', 'claude-sonnet-5-5', { attempts: 1, done: 1, overrides: 1 })],
+    tickets: [
+      {
+        ticket: 'acme/widgets#7',
+        score: { size: 'S', verifiable: true, unscored: false },
+        path: [
+          { attempt: 'att_f', tier: 'flash-high', grade: 'failed' },
+          { attempt: 'att_s', tier: 'sonnet-high', grade: 'clean' },
+        ],
+        attempts: 2,
+        cost: { ...ZERO, deepseekUSD: 1.2, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 },
+        winning: { attempt: 'att_s', rowName: 'sonnet-high', cost: { ...ZERO, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 } },
+      },
+      {
+        ticket: 'acme/widgets#13',
+        score: { size: null, verifiable: null, unscored: true },
+        path: [{ attempt: 'att_o', tier: 'claude-code claude-sonnet-5-5 low', grade: null }],
+        attempts: 1,
+        cost: { ...ZERO, notionalCostUSD: 0.5 },
+        winning: null,
+      },
+    ],
+    reviewResults: [],
+    reviewGrades: [],
+  };
+}
+
 /** Bodies the page POSTed, in order. */
 const posted: Array<{ path: string; body: unknown }> = [];
 
@@ -154,8 +205,29 @@ const STUB_API: Record<string, unknown> = {
         blame: null,
         note: null,
       },
+      {
+        id: 'att_skip',
+        ticket: 'acme/widgets#12',
+        repo: 'acme/widgets',
+        issue: 12,
+        kind: 'implement',
+        tier: 'sonnet-high',
+        route: SONNET,
+        startedAt: '2026-11-21T06:00:00.000Z',
+        worktree: '/worktrees/issue-12',
+        endedAt: '2026-11-21T06:30:00.000Z',
+        endReason: null,
+        review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
+        escalation: null,
+        needsMark: false,
+        routeAgain: null,
+        blame: null,
+        note: null,
+      },
     ],
   },
+  '/api/report': report(7),
+  '/api/report?days=30': report(30),
   '/api/review-pick?attempt=att_2': {
     attempt: 'att_2',
     score: { size: 'L', verifiable: false, source: 'label', unscored: false },
@@ -524,5 +596,104 @@ test('an Attempt ended by closing the tab is highlighted with the mark form open
     { path: '/api/mark', body: { attempt: 'att_closed', endReason: 'done', note: 'closed by accident' } },
     { path: '/api/mark', body: { attempt: 'att_2', blame: 'route' } },
   ]);
+  await page.unmount();
+});
+
+async function renderAt(path: string, ready: string) {
+  const { QueryClient } = await import('@tanstack/react-query');
+  const { createMemoryHistory } = await import('@tanstack/react-router');
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { App, createAppRouter } = await import('../src/app.tsx');
+
+  const container = document.createElement('div');
+  document.body.append(container);
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<App router={router} queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
+  });
+  await waitForText(ready);
+  return {
+    container,
+    router,
+    async act(action: () => void) {
+      await act(async () => action());
+    },
+    async unmount() {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function rowTexts(container: HTMLElement, selector: string): string[] {
+  return [...container.querySelectorAll(selector)].map((row) =>
+    [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? '').join(' ').replace(/\s+/g, ' ').trim(),
+  );
+}
+
+test('the Report view shows Needs you, the Tier table with Off-Ladder below a divider, the Grader and Planning lines', async () => {
+  const page = await renderAt('/report', 'Ladder v3');
+  const text = page.container.textContent ?? '';
+  for (const expected of [
+    'last 7 days',
+    'Needs you',
+    'acme/widgets#12',
+    'Grade v1 failed, grader assisted',
+    '2 Attempts ungraded',
+    'Grader: agreed on 3 of 4 (75%)',
+    'Planning: 2 sessions (1 grill, 1 triage)',
+  ]) {
+    assert.ok(text.includes(expected), `the Report shows "${expected}"; page text: ${text}`);
+  }
+
+  const tierRows = rowTexts(page.container, 'table.tiers tbody tr');
+  assert.deepEqual(tierRows.map((row) => row.split(' ')[0]), ['flash-high', 'sonnet-high', 'opus-high', 'Off-Ladder', 'claude-code']);
+  assert.ok(page.container.querySelector('table.tiers tbody.off-ladder'), 'Off-Ladder rows sit in their own section below a divider');
+  await page.unmount();
+});
+
+test('each Ticket shows its score, its Tiers with each Grade, and each cost part with the winner in brackets; a Tier filters the list', async () => {
+  const page = await renderAt('/report', 'acme/widgets#13');
+  const tickets = () => rowTexts(page.container, 'table.tickets tbody tr');
+  const [seven, thirteen] = tickets();
+  assert.match(seven ?? '', /acme\/widgets#7 S · verifiable flash-high failed → sonnet-high clean 3\.0% \(3\.0%\) \$1\.20 \(\$0\.00\) ~\$2\.00 \(~\$2\.00\)/);
+  assert.match(thirteen ?? '', /acme\/widgets#13 unscored claude-code claude-sonnet-5-5 low - \$0\.00 ~\$0\.50$/);
+
+  const flash = [...page.container.querySelectorAll<HTMLButtonElement>('table.tickets button')].find((button) => button.textContent === 'flash-high');
+  assert.ok(flash, 'a Tier in the Tickets list is a button');
+  await page.act(() => flash.click());
+  await waitForText('Tickets through flash-high');
+  assert.deepEqual(tickets().map((row) => row.split(' ')[0]), ['acme/widgets#7']);
+  await page.unmount();
+});
+
+test('the Report window can be widened', async () => {
+  const page = await renderAt('/report', 'last 7 days');
+  await page.act(() => choose(page.container.querySelector<HTMLSelectElement>('select[aria-label="Window"]')!, '30'));
+  await waitForText('last 30 days');
+  await page.unmount();
+});
+
+test('Needs you items link to their action: the mark form, the Review, the disagreement and the transcript path', async () => {
+  const page = await renderAt('/report', 'acme/widgets#12');
+  await waitForText('acme/widgets#11');
+  const item = (attempt: string) => page.container.querySelector(`.needs-you [data-needs="${attempt}"]`)!;
+
+  assert.equal(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), null);
+  await page.act(() => item('att_skip').querySelector<HTMLAnchorElement>('a')!.click());
+  await waitForText('End reason?');
+  assert.ok(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), 'the mark link opens that Attempt\'s mark form');
+
+  await page.act(() => item('att_2').querySelector<HTMLAnchorElement>('a')!.click());
+  await waitForText('Router picks opus-medium');
+
+  const disagreement = item('att_3').querySelector('details');
+  assert.ok(disagreement?.textContent?.includes('the escalation was premature'), 'the disagreement opens to the grader\'s reason');
+
+  const transcript = item('att_9').querySelector<HTMLAnchorElement>('a');
+  assert.equal(transcript?.getAttribute('href'), 'file:///home/me/.claude/projects/x/abc.jsonl');
+  assert.equal(transcript?.textContent, '/home/me/.claude/projects/x/abc.jsonl');
   await page.unmount();
 });

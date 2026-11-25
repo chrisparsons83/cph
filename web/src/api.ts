@@ -1,6 +1,7 @@
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { IssueGroups } from '../../src/issues.ts';
 import type { Project } from '../../src/orca.ts';
+import type { ReportModel } from '../../src/report.ts';
 import type { Size } from '../../src/router.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
@@ -38,6 +39,8 @@ export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueSummary, ReadyTicket, WayfinderMap } from '../../src/issues.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
+export type { NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';
+export type { Cost } from '../../src/cost.ts';
 export type { Size } from '../../src/router.ts';
 
 async function getJson<T>(path: string): Promise<T> {
@@ -76,6 +79,16 @@ export const recentQuery = {
   queryKey: ['recent'],
   queryFn: () => getJson<{ attempts: AttemptRow[] }>('/api/recent'),
 };
+
+/** The report model over the last `days` days, as `cph report --json` gives it. */
+export function reportQuery(days: number) {
+  return {
+    queryKey: ['report', days],
+    queryFn: () => getJson<ReportModel>(`/api/report${days === DEFAULT_DAYS ? '' : `?days=${days}`}`),
+  };
+}
+
+export const DEFAULT_DAYS = 7;
 
 /** The Router's Review pick for an Attempt. */
 export function reviewPickQuery(attempt: string) {

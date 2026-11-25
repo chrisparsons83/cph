@@ -20,6 +20,7 @@ import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
 import { PLANNING_KINDS, type PlanningKind } from './pending.js';
+import type { Size } from './router.js';
 import { bucketsOf, type ReviewResult } from './transcripts.js';
 
 export const DEFAULT_WINDOW_DAYS = 7;
@@ -51,9 +52,27 @@ export interface TierRow extends TierCounts, Cost {
   model: string | null;
 }
 
+/** A Ticket's score as its first Attempt's Router recorded it; Unscored unless both are present. */
+export interface TicketScoreCell {
+  size: Size | null;
+  verifiable: boolean | null;
+  unscored: boolean;
+}
+
+/** One Attempt on a Ticket's way through the Ladder. */
+export interface TicketStep {
+  attempt: string;
+  /** The Attempt's Tier, or its Route when it ran Off-Ladder. */
+  tier: string;
+  grade: Grade | null;
+}
+
 /** One Ticket's cost over all its Attempts, with the winning Attempt's cost beside it. */
 export interface TicketCostRow {
   ticket: string;
+  score: TicketScoreCell;
+  /** Every Attempt on the Ticket, in the order they started. */
+  path: TicketStep[];
   attempts: number;
   cost: Cost;
   /** The winning Attempt, with the row it ran on; null while none has ended as done. */
@@ -278,6 +297,11 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
     .filter((ticket) => inWindowTickets.has(ticket.key))
     .map((ticket) => ({
       ticket: ticket.key,
+      score: scoreOf(attempts.get(ticket.attemptIds[0]!)!),
+      path: ticket.attemptIds.map((id) => {
+        const attempt = attempts.get(id)!;
+        return { attempt: id, tier: rowName(attempt), grade: attempt.grade };
+      }),
       attempts: ticket.attemptIds.length,
       cost: ticket.cost,
       winning:
@@ -285,6 +309,14 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
           ? null
           : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
     }));
+}
+
+function scoreOf(attempt: ProjectedAttempt): TicketScoreCell {
+  const router = attempt.started['router'];
+  const recorded = typeof router === 'object' && router !== null ? (router as Record<string, unknown>) : {};
+  const size = recorded['size'] === 'S' || recorded['size'] === 'M' || recorded['size'] === 'L' ? recorded['size'] : null;
+  const verifiable = typeof recorded['verifiable'] === 'boolean' ? recorded['verifiable'] : null;
+  return { size, verifiable, unscored: size === null || verifiable === null };
 }
 
 function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[], from: Date, now: Date): GraderLine {
@@ -549,6 +581,7 @@ export function renderReport(report: ReportModel): string {
       ),
     );
   }
+  lines.push('', 'See this on the page, with each Needs you item linked to its fix: run `cph ui`, then open Report.');
   return `${lines.join('\n')}\n`;
 }
 
@@ -592,14 +625,16 @@ export function runReport(args: string[], context: CommandContext): number {
     throw new CphError(`--days must be a positive number, not "${String(values.days)}"`);
   }
 
-  const config = configFromEnv(context.env);
-  const store = new EventStore({ env: context.env });
-  // What the report shows is never staler than the transcripts on disk.
-  sweep(store, context.env);
-  const projection = project(store.readEvents());
-  const report = buildReport(projection, config, new Date(), days);
+  const report = readReport(context.env, days);
   context.stdout.write(values.json ? `${JSON.stringify(report)}\n` : renderReport(report));
   return 0;
+}
+
+/** Collects first, so the report is never staler than the transcripts on disk, then builds it. */
+export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date()): ReportModel {
+  const store = new EventStore({ env });
+  sweep(store, env);
+  return buildReport(project(store.readEvents()), configFromEnv(env), now, days);
 }
 
 function emptyRow(name: string, model: string | null): TierRow {
