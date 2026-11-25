@@ -6,7 +6,9 @@
     "rootDir": "..",
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["node"]
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.tsx", "vite.config.ts"]
 }

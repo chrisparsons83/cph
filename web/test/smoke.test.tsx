@@ -350,6 +350,25 @@ test('the front end builds into dist/web for cph ui to serve', () => {
   assert.match(readFileSync(BUILT_INDEX, 'utf8'), /<script type="module"[^>]+src="\/assets\/[^"]+\.js"/);
 });
 
+test('the built page loads one CSS entry instead of an inline style block', () => {
+  const html = readFileSync(BUILT_INDEX, 'utf8');
+  assert.doesNotMatch(html, /<style[\s>]/, 'index.html has no inline style block');
+  assert.match(html, /<link rel="stylesheet"[^>]+href="\/assets\/[^"]+\.css"/, 'the build emits a stylesheet link');
+});
+
+test('the Report keeps every table in its own horizontal scroll container', async () => {
+  const page = await renderAt('/report', 'Ladder v3');
+  const tables = [...page.container.querySelectorAll('table')];
+  assert.ok(tables.some((table) => table.classList.contains('tiers')), 'the Tier table rendered');
+  for (const table of tables) {
+    const scroll = table.parentElement;
+    assert.ok(scroll, `${table.className} has a parent element`);
+    assert.ok(scroll.classList.contains('table-scroll'), `${table.className} sits in its own scroll container`);
+    assert.ok(scroll.classList.contains('overflow-x-auto'), `${table.className} scrolls sideways instead of the document`);
+  }
+  await page.unmount();
+});
+
 test('the page renders the project picker, grouped issues and in-flight list from the API', async () => {
   const { QueryClient } = await import('@tanstack/react-query');
   const { createMemoryHistory } = await import('@tanstack/react-router');

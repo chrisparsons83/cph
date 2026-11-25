@@ -43,6 +43,11 @@ import {
   type WayfinderMap,
 } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
+import { Button } from './components/ui/button.tsx';
+import { Input } from './components/ui/input.tsx';
+import { NativeSelect } from './components/ui/native-select.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
+import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
 
 const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
@@ -115,15 +120,17 @@ export function App({ router, queryClient }: { router: ReturnType<typeof createA
 
 function Layout() {
   return (
-    <>
-      <header>
-        <h1>cph</h1>
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-3">
+        <h1 className="text-lg font-semibold tracking-tight">cph</h1>
         <ProjectPicker />
-        <Link to="/report">Report</Link>
+        <Link to="/report" className="ml-auto text-sm font-medium">
+          Report
+        </Link>
       </header>
       <Attempts />
       <Outlet />
-    </>
+    </div>
   );
 }
 
@@ -133,9 +140,9 @@ function ProjectPicker() {
   const current = params.owner !== undefined && params.repo !== undefined ? `${params.owner}/${params.repo}` : '';
   const { data, error } = useQuery(projectsQuery);
 
-  if (error) return <span className="blocked">{error.message}</span>;
+  if (error) return <span className="blocked text-sm">{error.message}</span>;
   return (
-    <select
+    <NativeSelect
       aria-label="Project"
       value={current}
       onChange={(event) => {
@@ -153,7 +160,7 @@ function ProjectPicker() {
           {project.name}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -171,21 +178,21 @@ function Attempts() {
   const rows = (attempts: AttemptRow[]) =>
     attempts.map((attempt) => <AttemptItem key={attempt.id} attempt={attempt} onMessage={setMessage} />);
   return (
-    <>
-      {message !== null && <p>{message}</p>}
+    <div className="space-y-4">
+      {message !== null && <p className="text-sm">{message}</p>}
       {inFlight.data !== undefined && inFlight.data.attempts.length > 0 && (
-        <section>
-          <h2>In flight</h2>
-          <ul>{rows(inFlight.data.attempts)}</ul>
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">In flight</h2>
+          <ul className="space-y-1.5">{rows(inFlight.data.attempts)}</ul>
         </section>
       )}
       {recent.data !== undefined && recent.data.attempts.length > 0 && (
-        <section>
-          <h2>Recent</h2>
-          <ul>{rows(recent.data.attempts)}</ul>
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recent</h2>
+          <ul className="space-y-1.5">{rows(recent.data.attempts)}</ul>
         </section>
       )}
-    </>
+    </div>
   );
 }
 
@@ -225,29 +232,47 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
   };
   const { inFlight } = attempt;
   return (
-    <li ref={item} data-attempt={attempt.id} className={attempt.needsMark ? 'needs-mark' : undefined}>
-      {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}{' '}
-      <span className="muted">{attemptWhen(attempt)}</span>{' '}
-      {inFlight && (
-        <>
-          <button type="button" onClick={() => open('done')}>
-            Done
-          </button>{' '}
-          <button type="button" onClick={() => open('escalate')}>
-            Escalate
-          </button>{' '}
-          <button type="button" onClick={() => open('abandon')}>
-            Abandon
-          </button>{' '}
-        </>
+    <li
+      ref={item}
+      data-attempt={attempt.id}
+      className={cn(
+        'flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-card px-2.5 py-2 text-sm',
+        attempt.needsMark && 'needs-mark',
       )}
-      <button type="button" disabled={!attempt.review.available} title={attempt.review.reason ?? undefined} onClick={() => open('review')}>
-        Review
-      </button>{' '}
-      <button type="button" onClick={() => open('mark')}>
-        Mark
-      </button>
-      {attempt.review.reason !== null && <span className="muted"> {attempt.review.reason}</span>}
+    >
+      <span>
+        {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}
+      </span>
+      <span className="muted text-xs">{attemptWhen(attempt)}</span>
+      <span className="flex flex-wrap items-center gap-1">
+        {inFlight && (
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => open('done')}>
+              Done
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => open('escalate')}>
+              Escalate
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
+              Abandon
+            </Button>
+          </>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!attempt.review.available}
+          title={attempt.review.reason ?? undefined}
+          onClick={() => open('review')}
+        >
+          Review
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
+          Mark
+        </Button>
+      </span>
+      {attempt.review.reason !== null && <span className="muted w-full text-xs">{attempt.review.reason}</span>}
       {panel === 'review' && (
         <ReviewView attempt={attempt} onCancel={() => close()} onLaunched={(result) => close(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />
       )}
@@ -274,24 +299,24 @@ const END_REASONS: EndReason[] = ['done', 'escalated', 'abandoned'];
 
 function RouteAgainSelect({ value, onChange }: { value: boolean | null; onChange: (value: boolean | null) => void }) {
   return (
-    <select aria-label="Route again" value={value === null ? '' : value ? 'yes' : 'no'} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'yes')}>
+    <NativeSelect aria-label="Route again" value={value === null ? '' : value ? 'yes' : 'no'} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'yes')}>
       <option value="">Route again?</option>
       <option value="yes">route again: yes</option>
       <option value="no">route again: no</option>
-    </select>
+    </NativeSelect>
   );
 }
 
 function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (value: Blame | null) => void }) {
   return (
-    <select aria-label="Blame" value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as Blame | null)}>
+    <NativeSelect aria-label="Blame" value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as Blame | null)}>
       <option value="">Blame?</option>
       {BLAMES.map((blame) => (
         <option key={blame} value={blame}>
           {blame}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -309,7 +334,7 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
   });
   return (
     <form
-      className="launch"
+      className="launch w-full"
       onSubmit={(event) => {
         event.preventDefault();
         end.mutate({ attempt: attempt.id, reason, routeAgain, blame });
@@ -317,13 +342,13 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
     >
       <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
       <BlameSelect value={blame} onChange={setBlame} />
-      <button type="submit" aria-label={`End as ${reason}`} disabled={end.isPending}>
+      <Button type="submit" size="sm" aria-label={`End as ${reason}`} disabled={end.isPending}>
         {reason === 'done' ? 'Done' : 'Abandon'}
-      </button>
-      <button type="button" className="link" onClick={onCancel}>
+      </Button>
+      <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
-      </button>
-      {end.error && <span className="blocked">{end.error.message}</span>}
+      </Button>
+      {end.error && <span className="blocked text-xs">{end.error.message}</span>}
     </form>
   );
 }
@@ -344,37 +369,37 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
   const refused = attempt.escalation?.refused ?? (tiers.length === 0 ? 'there is no higher Tier to escalate to' : null);
   if (refused !== null) {
     return (
-      <p className="launch">
-        <span className="blocked">{refused}</span>
-        <button type="button" className="link" onClick={onCancel}>
+      <p className="launch w-full">
+        <span className="blocked text-xs">{refused}</span>
+        <Button type="button" variant="link" size="sm" onClick={onCancel}>
           Close
-        </button>
+        </Button>
       </p>
     );
   }
   return (
     <form
-      className="launch"
+      className="launch w-full"
       onSubmit={(event) => {
         event.preventDefault();
         escalate.mutate({ attempt: attempt.id, to: to === tiers[0] ? null : to, note: note.trim() === '' ? null : note });
       }}
     >
-      <select aria-label="Escalate to" value={to} onChange={(event) => setTo(event.target.value)}>
+      <NativeSelect aria-label="Escalate to" value={to} onChange={(event) => setTo(event.target.value)}>
         {tiers.map((tier) => (
           <option key={tier} value={tier}>
             {tier}
           </option>
         ))}
-      </select>
-      <input aria-label="Note for the next Attempt" placeholder="Note (optional)" value={note} onChange={(event) => setNote(event.target.value)} />
-      <button type="submit" aria-label="Escalate now" disabled={escalate.isPending}>
+      </NativeSelect>
+      <Input aria-label="Note for the next Attempt" placeholder="Note (optional)" value={note} onChange={(event) => setNote(event.target.value)} />
+      <Button type="submit" size="sm" aria-label="Escalate now" disabled={escalate.isPending}>
         {escalate.isPending ? 'Launching…' : 'Escalate'}
-      </button>
-      <button type="button" className="link" onClick={onCancel}>
+      </Button>
+      <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
-      </button>
-      {escalate.error && <span className="blocked">{escalate.error.message}</span>}
+      </Button>
+      {escalate.error && <span className="blocked text-xs">{escalate.error.message}</span>}
     </form>
   );
 }
@@ -401,30 +426,30 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
   };
   return (
     <form
-      className="launch"
+      className="launch w-full"
       onSubmit={(event) => {
         event.preventDefault();
         mark.mutate({ attempt: attempt.id, ...changes });
       }}
     >
-      <select aria-label="End reason" value={endReason ?? ''} onChange={(event) => setEndReason((event.target.value || null) as EndReason | null)}>
+      <NativeSelect aria-label="End reason" value={endReason ?? ''} onChange={(event) => setEndReason((event.target.value || null) as EndReason | null)}>
         <option value="">End reason?</option>
         {END_REASONS.map((reason) => (
           <option key={reason} value={reason}>
             {reason}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
       <BlameSelect value={blame} onChange={setBlame} />
-      <input aria-label="Note" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} />
-      <button type="submit" aria-label="Save mark" disabled={mark.isPending || Object.keys(changes).length === 0}>
+      <Input aria-label="Note" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} />
+      <Button type="submit" size="sm" aria-label="Save mark" disabled={mark.isPending || Object.keys(changes).length === 0}>
         Save
-      </button>
-      <button type="button" className="link" onClick={onCancel}>
+      </Button>
+      <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
-      </button>
-      {mark.error && <span className="blocked">{mark.error.message}</span>}
+      </Button>
+      {mark.error && <span className="blocked text-xs">{mark.error.message}</span>}
     </form>
   );
 }
@@ -456,7 +481,7 @@ function ReviewView({
   const selected = overrideTier ?? data.pick.name;
   return (
     <form
-      className="launch"
+      className="launch w-full"
       onSubmit={(event) => {
         event.preventDefault();
         start.mutate({ attempt: attempt.id, tier: selected === data.pick.name ? null : selected });
@@ -467,20 +492,20 @@ function ReviewView({
         Router picks {data.pick.name}
         {data.score.unscored && <span className="muted"> (unscored)</span>}
       </span>
-      <select aria-label="Review Tier" value={selected} onChange={(event) => setOverrideTier(event.target.value === data.pick.name ? null : event.target.value)}>
+      <NativeSelect aria-label="Review Tier" value={selected} onChange={(event) => setOverrideTier(event.target.value === data.pick.name ? null : event.target.value)}>
         {data.ladder.map((tier) => (
           <option key={tier.name} value={tier.name}>
             {tier.name}
           </option>
         ))}
-      </select>
-      <button type="submit" aria-label="Launch Review" disabled={start.isPending}>
+      </NativeSelect>
+      <Button type="submit" size="sm" aria-label="Launch Review" disabled={start.isPending}>
         {start.isPending ? 'Launching…' : 'Launch'}
-      </button>
-      <button type="button" className="link" onClick={onCancel}>
+      </Button>
+      <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
-      </button>
-      {start.error && <span className="blocked">{start.error.message}</span>}
+      </Button>
+      {start.error && <span className="blocked text-xs">{start.error.message}</span>}
     </form>
   );
 }
@@ -505,42 +530,42 @@ function ProjectIssues() {
   if (error) return <p className="blocked">{error.message}</p>;
   if (isPending) return <p className="muted">Loading issues…</p>;
   return (
-    <>
-      <p className="actions">
-        <button type="button" aria-label="New idea" onClick={() => plan({ button: 'new-idea' })}>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" aria-label="New idea" onClick={() => plan({ button: 'new-idea' })}>
           New idea
-        </button>{' '}
-        <button type="button" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
+        </Button>
+        <Button type="button" variant="outline" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
           Triage queue
-        </button>
-        {planning.error && <span className="blocked"> {planning.error.message}</span>}
-      </p>
+        </Button>
+        {planning.error && <span className="blocked text-sm"> {planning.error.message}</span>}
+      </div>
       {launched !== null && (
-        <p>
+        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
           {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…
         </p>
       )}
       {planned !== null && (
-        <p>
+        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
           {planned.prompt} on the Planning Route. Opening in Orca…
         </p>
       )}
-      <section>
-        <h2>Ready to build</h2>
+      <section className="space-y-2">
+        <h2 className="text-base font-semibold">Ready to build</h2>
         {data.ready.length === 0 ? (
           <p className="muted">Nothing ready.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Issue</th>
-                <th>Score</th>
-                <th>Starting Tier</th>
-                <th>Blockers</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Issue</TableHead>
+                <TableHead>Score</TableHead>
+                <TableHead>Starting Tier</TableHead>
+                <TableHead>Blockers</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {data.ready.map((issue) => (
                 <ReadyRow
                   key={issue.number}
@@ -565,21 +590,21 @@ function ProjectIssues() {
                   )}
                 </ReadyRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
       </section>
       <IssueSection
         title="Needs triage"
         issues={data.triage}
         action={(issue) => (
-          <button type="button" aria-label={`Triage #${issue.number}`} onClick={() => plan({ button: 'triage', issue: issue.number })}>
+          <Button type="button" variant="outline" size="sm" aria-label={`Triage #${issue.number}`} onClick={() => plan({ button: 'triage', issue: issue.number })}>
             Triage
-          </button>
+          </Button>
         )}
       />
       <MapsSection maps={data.maps} onGrill={(map, ticket) => plan({ button: 'grill', map, issue: ticket })} />
-    </>
+    </div>
   );
 }
 
@@ -595,40 +620,42 @@ function ReadyRow({
   const { score, startingTier, blockers } = issue;
   return (
     <>
-    <tr data-issue={issue.number}>
-      <td>
-        <IssueLink issue={issue} />
-      </td>
-      <td>
-        {score.unscored ? (
-          <span className="muted">unscored</span>
-        ) : (
-          `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`
-        )}
-      </td>
-      <td>{startingTier.name}</td>
-      <td>
-        {blockers.allClosed ? (
-          <span className="muted">clear</span>
-        ) : (
-          <span className="blocked">
-            blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
-          </span>
-        )}
-      </td>
-      <td className="actions">
-        {issue.kinds.map((kind) => (
-          <button key={kind} type="button" onClick={() => onStart(kind)}>
-            {KIND_LABELS[kind]}
-          </button>
-        ))}
-      </td>
-    </tr>
-    {children && (
-      <tr>
-        <td colSpan={5}>{children}</td>
-      </tr>
-    )}
+      <TableRow data-issue={issue.number}>
+        <TableCell>
+          <IssueLink issue={issue} />
+        </TableCell>
+        <TableCell>
+          {score.unscored ? (
+            <span className="muted">unscored</span>
+          ) : (
+            `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`
+          )}
+        </TableCell>
+        <TableCell className="whitespace-nowrap">{startingTier.name}</TableCell>
+        <TableCell>
+          {blockers.allClosed ? (
+            <span className="muted">clear</span>
+          ) : (
+            <span className="blocked">
+              blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
+            </span>
+          )}
+        </TableCell>
+        <TableCell className="actions">
+          {issue.kinds.map((kind) => (
+            <Button key={kind} type="button" variant="outline" size="sm" onClick={() => onStart(kind)}>
+              {KIND_LABELS[kind]}
+            </Button>
+          ))}
+        </TableCell>
+      </TableRow>
+      {children && (
+        <TableRow>
+          <TableCell colSpan={5} className="bg-muted/30">
+            {children}
+          </TableCell>
+        </TableRow>
+      )}
     </>
   );
 }
@@ -673,7 +700,7 @@ function LaunchView({
   const route = offLadderRoute ?? data.defaultTier.route;
   return (
     <form
-      className="launch"
+      className="launch w-full"
       onSubmit={(event) => {
         event.preventDefault();
         start.mutate({
@@ -691,15 +718,15 @@ function LaunchView({
         {KIND_LABELS[kind]} #{issue}
       </strong>
       {data.missing.size && (
-        <select aria-label="Size" value={size ?? ''} onChange={(event) => setSize((event.target.value.toUpperCase() || null) as Size | null)}>
+        <NativeSelect aria-label="Size" value={size ?? ''} onChange={(event) => setSize((event.target.value.toUpperCase() || null) as Size | null)}>
           <option value="">Size?</option>
           <option value="s">S</option>
           <option value="m">M</option>
           <option value="l">L</option>
-        </select>
+        </NativeSelect>
       )}
       {data.missing.verifiable && (
-        <select
+        <NativeSelect
           aria-label="Verifiable"
           value={verifiable === null ? '' : verifiable ? 'yes' : 'no'}
           onChange={(event) => setVerifiable(event.target.value === '' ? null : event.target.value === 'yes')}
@@ -707,7 +734,7 @@ function LaunchView({
           <option value="">Verifiable?</option>
           <option value="yes">verifiable</option>
           <option value="no">not verifiable</option>
-        </select>
+        </NativeSelect>
       )}
       <span>
         Starts on {data.defaultTier.name}
@@ -718,7 +745,7 @@ function LaunchView({
           {data.headroom.hint ? <strong>{data.headroom.summary}</strong> : data.headroom.summary}
         </span>
       )}
-      <select
+      <NativeSelect
         aria-label="Route"
         value={selected}
         onChange={(event) => {
@@ -733,10 +760,10 @@ function LaunchView({
           </option>
         ))}
         <option value={OFF_LADDER}>Off-Ladder…</option>
-      </select>
+      </NativeSelect>
       {selected === OFF_LADDER && (
         <>
-          <select
+          <NativeSelect
             aria-label="Harness"
             value={route.harness}
             onChange={(event) => {
@@ -751,9 +778,9 @@ function LaunchView({
                 {harness}
               </option>
             ))}
-          </select>
-          <input aria-label="Model" value={route.model} onChange={(event) => setOffLadderRoute({ ...route, model: event.target.value })} />
-          <select
+          </NativeSelect>
+          <Input aria-label="Model" value={route.model} onChange={(event) => setOffLadderRoute({ ...route, model: event.target.value })} />
+          <NativeSelect
             aria-label="Effort"
             value={route.effort}
             onChange={(event) => setOffLadderRoute({ ...route, effort: event.target.value as RouteChoice['effort'] })}
@@ -763,16 +790,16 @@ function LaunchView({
                 {effort}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </>
       )}
-      <button type="submit" aria-label="Launch" disabled={start.isPending}>
+      <Button type="submit" size="sm" aria-label="Launch" disabled={start.isPending}>
         {start.isPending ? 'Launching…' : 'Launch'}
-      </button>
-      <button type="button" className="link" onClick={onCancel}>
+      </Button>
+      <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
-      </button>
-      {start.error && <span className="blocked">{start.error.message}</span>}
+      </Button>
+      {start.error && <span className="blocked text-xs">{start.error.message}</span>}
     </form>
   );
 }
@@ -784,11 +811,11 @@ function routeName(route: RouteChoice): string {
 function IssueSection({ title, issues, action }: { title: string; issues: IssueSummary[]; action: (issue: IssueSummary) => ReactNode }) {
   if (issues.length === 0) return null;
   return (
-    <section>
-      <h2>{title}</h2>
-      <ul>
+    <section className="space-y-2">
+      <h2 className="text-base font-semibold">{title}</h2>
+      <ul className="space-y-1.5">
         {issues.map((issue) => (
-          <li key={issue.number}>
+          <li key={issue.number} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-sm">
             <IssueLink issue={issue} /> {action(issue)}
           </li>
         ))}
@@ -801,20 +828,20 @@ function IssueSection({ title, issues, action }: { title: string; issues: IssueS
 function MapsSection({ maps, onGrill }: { maps: WayfinderMap[]; onGrill: (map: number, ticket: number) => void }) {
   if (maps.length === 0) return null;
   return (
-    <section>
-      <h2>Wayfinder maps</h2>
-      <ul>
+    <section className="space-y-2">
+      <h2 className="text-base font-semibold">Wayfinder maps</h2>
+      <ul className="space-y-1.5">
         {maps.map((map) => (
-          <li key={map.number}>
+          <li key={map.number} className="rounded-md border border-border bg-card px-2.5 py-1.5 text-sm">
             <IssueLink issue={map} />
             {map.tickets.length > 0 && (
-              <ul>
+              <ul className="space-y-1.5">
                 {map.tickets.map((ticket) => (
-                  <li key={ticket.number}>
+                  <li key={ticket.number} className="flex flex-wrap items-center gap-2">
                     <IssueLink issue={ticket} />{' '}
-                    <button type="button" aria-label={`Grill #${ticket.number}`} onClick={() => onGrill(map.number, ticket.number)}>
+                    <Button type="button" variant="outline" size="sm" aria-label={`Grill #${ticket.number}`} onClick={() => onGrill(map.number, ticket.number)}>
                       Grill
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -828,7 +855,7 @@ function MapsSection({ maps, onGrill }: { maps: WayfinderMap[]; onGrill: (map: n
 
 function IssueLink({ issue }: { issue: IssueSummary }) {
   return (
-    <a href={issue.url} target="_blank" rel="noreferrer">
+    <a href={issue.url} target="_blank" rel="noreferrer" className="min-w-0 break-words">
       #{issue.number} {issue.title}
     </a>
   );
