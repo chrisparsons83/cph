@@ -17,7 +17,7 @@ import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { PrLine, ScoreLine, TicketChips } from './ticket-parts.tsx';
+import { PlanMenu, PrLine, ScoreLine, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -83,14 +83,20 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
 
       <section aria-label="Actions" className="space-y-2">
         <h3 className="text-sm font-semibold">Actions</h3>
-        {ticket.stage === 'planning' && (
+        {ticket.stage === 'planning' && map === null && (
+          <PlanMenu
+            issue={ticket.issue}
+            session={ticket.session}
+            onPlan={(action) => planning.mutate({ ...action, repo: ticket.repo })}
+          />
+        )}
+        {ticket.stage === 'planning' && map !== null && (
           <div className="actions">
             <Button
               type="button"
               size="sm"
               aria-label={`Triage #${ticket.issue}`}
               disabled={ticket.session !== null}
-              title={ticket.session === null ? undefined : `a ${ticket.session} session is already open`}
               onClick={() => planning.mutate({ button: 'triage', repo: ticket.repo, issue: ticket.issue })}
             >
               Triage now
@@ -105,6 +111,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
               variant="outline"
               size="sm"
               aria-label={`Grill #${ticket.issue}`}
+              disabled={ticket.session !== null}
               onClick={() => planning.mutate({ button: 'grill', repo: ticket.repo, map, issue: ticket.issue })}
             >
               Grill

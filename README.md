@@ -113,14 +113,24 @@ The **Planning** buttons start Planning sessions on the fixed Planning Route (`p
 config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
 with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
 new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
-**Grill**, on each open Wayfinder ticket listed under its Wayfinder map (a sub-issue of a `wayfinder:map`
-issue), creates a worktree for the ticket with `--issue <ticket>` and the prompt
-`/wayfinder <map> <ticket>`. **Triage queue** (`/triage`) and **Triage** on a Needs triage card
-(`/triage N`) create no worktree: they open a terminal in the project's main worktree
-with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`. The
-pending launch is keyed `owner/repo#<ticket>` for a Grill and `worktree:<path>` otherwise (Orca's
-WSL UNC paths are read as their `/home/...` spelling); a second launch into a worktree that
-still has one waiting is refused.
+
+A Needs triage card, and a Planning Ticket's detail page, carry a **Plan** menu with three
+actions. **Triage** (`/triage N`) creates no worktree: it opens a terminal in the project's main
+worktree with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`.
+**Grill this issue** creates a worktree linked to the issue (`--issue N --name grill-N`) and starts
+`/grill-with-docs N`; it is recorded as a `grill` session. **Send to wayfinder** creates a worktree
+linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder N`; it is recorded as a
+`wayfinder` session, and changes no labels and no issue body, leaving the skill to chart the map
+and link the issue. **Triage queue** on the Planning header opens `/triage` for the whole queue.
+**Grill**, on each open Wayfinder ticket listed under its Wayfinder map (a sub-issue of a
+`wayfinder:map` issue), is the wayfinder skill's own grill: it creates a worktree for the ticket
+with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
+
+The pending launch is keyed `owner/repo#<ticket>` for a session about a Ticket and
+`worktree:<path>` otherwise (Orca's WSL UNC paths are read as their `/home/...` spelling). At most
+one Planning session per Ticket: while one is open, or its launch still waits for its tab, the
+Plan menu is disabled and shows the session's kind, and any second Plan action for that Ticket is
+refused.
 
 When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
 launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`
@@ -138,7 +148,7 @@ sits under; a map or spec answers 404),
 `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
-`POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`),
+`POST /api/planning` (`{ button: new-idea|grill|grill-issue|triage|wayfinder, repo, issue?, map? }`),
 `POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
 `POST /api/escalate` (`{ attempt, to?, note? }`) and
 `POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`). The in-flight list
@@ -167,7 +177,7 @@ Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Ove
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
 (`via: exit`) or the tab closes (`via: sighup`). A Review has no end menu and is not an Attempt.
 
-For a waiting Planning record, the wrapper appends `session.started` (kind `grill` or `triage`,
+For a waiting Planning record, the wrapper appends `session.started` (kind `grill`, `triage` or `wayfinder`,
 project, issue or null, worktree, launch, Route, prompt hash and Headroom at start), runs the
 Planning Route, and appends `session.ended` with `via: exit` when the Harness exits (then collects
 the session) or `via: sighup` when the tab closes. There is no end menu, and a Planning session is

@@ -18,7 +18,7 @@ import { Button } from './components/ui/button.tsx';
 import { duration, repoParams, routeName } from './display.ts';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
-import { NEEDS_YOU_FLAGS, PrLine, ScoreLine, SessionChip, TicketChips } from './ticket-parts.tsx';
+import { NEEDS_YOU_FLAGS, PlanMenu, PrLine, ScoreLine, SessionChip, TicketChips } from './ticket-parts.tsx';
 
 
 /** Whether any Needs-you flag decorates a Ticket. */
@@ -225,9 +225,7 @@ function PlanningStage({
                 ))}
                 <TicketChips ticket={ticket} />
               </Chips>
-              <Button type="button" variant="outline" size="sm" aria-label={`Triage #${ticket.issue}`} onClick={() => onPlan({ button: 'triage', issue: ticket.issue })}>
-                Triage
-              </Button>
+              <PlanMenu issue={ticket.issue} session={ticket.session} onPlan={onPlan} />
             </li>
           ))}
         </Cards>
@@ -266,6 +264,7 @@ function ContainerItem({ repo, container, onPlan }: { repo: string; container: B
                   variant="outline"
                   size="sm"
                   aria-label={`Grill #${child.number}`}
+                  disabled={child.session !== null}
                   onClick={() => onPlan({ button: 'grill', map: container.number, issue: child.number })}
                 >
                   Grill

@@ -116,8 +116,8 @@ interface ReviewEndedEvent {
 }
 
 /**
- * A Planning session starting: a grilling or a triage on the fixed Planning Route. It is
- * recorded for its usage only; it is never graded and is not an Attempt.
+ * A Planning session starting: a grilling, a triage or a wayfinder session on the fixed
+ * Planning Route. It is recorded for its usage only; it is never graded and is not an Attempt.
  */
 interface SessionStartedEvent {
   type: 'session.started';

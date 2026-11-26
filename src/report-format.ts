@@ -36,8 +36,10 @@ export function graderText(grader: GraderLine, priceTable: ReportModel['priceTab
 
 /** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
 export function planningText(planning: PlanningLine): string {
-  const kinds = Object.entries(planning.byKind)
-    .map(([kind, count]) => `${count} ${kind}`)
-    .join(', ');
+  const kinds =
+    Object.entries(planning.byKind)
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => `${count} ${kind}`)
+      .join(', ') || 'none';
   return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${planning.tokens.toLocaleString('en-US')} tokens · 7d quota ${quotaCell(planning.sevenDayPct)} · ${notional(planning.notionalCostUSD)} notional`;
 }

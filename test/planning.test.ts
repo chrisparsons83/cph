@@ -222,6 +222,23 @@ test('the wrapper runs a Grill on a wayfinder ticket as a Planning session, neve
   );
 });
 
+test('the wrapper runs a Send to wayfinder as a Planning session, never an Attempt', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+  env.setWorktree({ linkedIssue: 5 });
+  await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 5 });
+
+  const result = await env.runWrapper({ args: ['--prefill', '/wayfinder 5'], endMenuKeys: [] });
+
+  assert.equal(result.code, 0, result.output);
+  assert.doesNotMatch(result.output, /\[d\]one/);
+  const session = env.events().find((event) => event['type'] === 'session.started');
+  assert.equal(session?.['kind'], 'wayfinder');
+  assert.equal(session?.['issue'], 5);
+  assert.deepEqual(env.events().filter((event) => String(event['type']).startsWith('attempt.')), []);
+});
+
 test('Planning launches the page can\'t start are refused and leave no record', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -254,6 +271,115 @@ test('a Grill is refused while a launch for its ticket still waits for its tab',
 
   assert.equal(again.status, 400, JSON.stringify(again.body));
   assert.equal(orcaCalls(env, 'worktree', 'create').length, 1, 'Orca is not asked twice');
+  assert.equal(env.readPendingLaunches().length, 1, 'the first record is kept');
+});
+
+test('the Grill this issue button starts /grill-with-docs N in a fresh worktree linked to the issue', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+
+  const result = await launchPlanning(env, { button: 'grill-issue', repo: 'acme/widgets', issue: 7 });
+
+  assert.deepEqual(result, { kind: 'grill', repo: 'acme/widgets', issue: 7, route: PLANNING, prompt: '/grill-with-docs 7' });
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create').map((call) => call.argv), [
+    [
+      'worktree',
+      'create',
+      '--repo',
+      'id:repo-1',
+      '--activate',
+      '--no-parent',
+      '--name',
+      'grill-7',
+      '--issue',
+      '7',
+      '--agent',
+      'claude',
+      '--surface',
+      'terminal',
+      '--prompt',
+      '/grill-with-docs 7',
+    ],
+  ]);
+  const [pending] = env.readPendingLaunches();
+  assert.equal(pending?.['kind'], 'grill');
+  assert.equal(pending?.['issue'], 7);
+  assert.equal(pending?.['key'], 'acme/widgets#7');
+});
+
+test('the Send to wayfinder button starts /wayfinder N in a fresh worktree linked to the issue and changes nothing', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+
+  const result = await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 7 });
+
+  assert.deepEqual(result, { kind: 'wayfinder', repo: 'acme/widgets', issue: 7, route: PLANNING, prompt: '/wayfinder 7' });
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create').map((call) => call.argv), [
+    [
+      'worktree',
+      'create',
+      '--repo',
+      'id:repo-1',
+      '--activate',
+      '--no-parent',
+      '--name',
+      'wayfinder-7',
+      '--issue',
+      '7',
+      '--agent',
+      'claude',
+      '--surface',
+      'terminal',
+      '--prompt',
+      '/wayfinder 7',
+    ],
+  ]);
+  const [pending] = env.readPendingLaunches();
+  assert.equal(pending?.['kind'], 'wayfinder');
+  assert.equal(pending?.['issue'], 7);
+  assert.equal(pending?.['key'], 'acme/widgets#7');
+  assert.deepEqual(env.logs('gh').filter((call) => call.argv.some((arg) => arg === 'edit' || arg === 'issue')), [], 'no label or body is written');
+});
+
+test('a second Plan action is refused while a Planning session is open for the Ticket', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+  startSession(env, 'ses_open', at(0), { kind: 'triage', issue: 7 });
+
+  const ui = await env.startUi();
+  for (const body of [
+    { button: 'triage', repo: 'acme/widgets', issue: 7 },
+    { button: 'grill-issue', repo: 'acme/widgets', issue: 7 },
+    { button: 'wayfinder', repo: 'acme/widgets', issue: 7 },
+  ]) {
+    const result = await ui.postJson('api/planning', body);
+    assert.equal(result.status, 400, `${JSON.stringify(body)}: ${JSON.stringify(result.body)}`);
+  }
+  await ui.stop();
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create'), []);
+  assert.deepEqual(env.readPendingLaunches(), []);
+
+  // Once the session ends the same Ticket can be planned again.
+  append(env, 'session.ended', at(30), { session: 'ses_open', via: 'exit', exitCode: 0 });
+  const again = await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 7 });
+  assert.equal(again['prompt'], '/wayfinder 7');
+});
+
+test('a second Plan action is refused while any launch for the Ticket waits for its tab', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+  await launchPlanning(env, { button: 'triage', repo: 'acme/widgets', issue: 7 });
+
+  const ui = await env.startUi();
+  const again = await ui.postJson('api/planning', { button: 'grill-issue', repo: 'acme/widgets', issue: 7 });
+  await ui.stop();
+
+  assert.equal(again.status, 400, JSON.stringify(again.body));
+  assert.equal(orcaCalls(env, 'worktree', 'create').length, 0, 'Orca is not asked for a worktree');
   assert.equal(env.readPendingLaunches().length, 1, 'the first record is kept');
 });
 
@@ -422,7 +548,7 @@ test('cph report has a Planning line, and Planning sessions never reach Grades, 
   };
   assert.deepEqual(report.planning, {
     sessions: 3,
-    byKind: { grill: 2, triage: 1 },
+    byKind: { grill: 2, triage: 1, wayfinder: 0 },
     tokens: 2000,
     notionalCostUSD: 3,
     sevenDayPct: 4,

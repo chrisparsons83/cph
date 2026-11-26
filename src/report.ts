@@ -354,7 +354,7 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
     const started = Date.parse(session.started.ts);
     return started >= from.getTime() && started <= now.getTime();
   });
-  const byKind: Record<PlanningKind, number> = { grill: 0, triage: 0 };
+  const byKind: Record<PlanningKind, number> = { grill: 0, triage: 0, wayfinder: 0 };
   let tokens = 0;
   let notionalCostUSD = 0;
   const used: number[] = [];
