@@ -733,8 +733,12 @@ if (name === 'claude') {
     const closed = JSON.parse(read('closed-issues.json'));
     const asked = (field) => query.includes(field);
     const repository = {};
+    const errors = [];
     for (const match of query.matchAll(/(\\w+): issue\\(number: (\\d+)\\)/g)) {
       const issue = closed.find((entry) => entry !== null && entry.number === Number(match[2]));
+      if (issue === undefined) {
+        errors.push({ type: 'NOT_FOUND', path: ['repository', match[1]], message: 'Could not resolve to an Issue with the number of ' + match[2] + '.' });
+      }
       repository[match[1]] =
         issue === undefined
           ? null
@@ -750,6 +754,12 @@ if (name === 'claude') {
                 ? { blockedBy: issue.blockedBy === undefined ? { nodes: [], totalCount: 0 } : issue.blockedBy }
                 : {}),
             };
+    }
+    // As gh does: any error still prints the partial data, but exits non-zero.
+    if (errors.length > 0) {
+      process.stdout.write(JSON.stringify({ data: { repository }, errors }));
+      process.stderr.write('gh: ' + errors[0].message + '\\n');
+      process.exit(1);
     }
     process.stdout.write(JSON.stringify({ data: { repository } }));
     process.exit(0);

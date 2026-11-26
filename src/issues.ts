@@ -1,6 +1,6 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError } from './errors.js';
-import { runCommand, tryRunCommand } from './exec.js';
+import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record } from './json.js';
 import { labelNames } from './orca.js';
 import type { BuildKind } from './pending.js';
@@ -164,16 +164,14 @@ export function readIssuesByNumber(
   if (numbers.length === 0) {
     return found;
   }
-  const result = tryRunCommand('gh', ['api', 'graphql', '-f', `query=${issuesQuery(repo, numbers)}`], {
-    cwd,
-    env,
-    timeoutMs: 60_000,
-  });
-  if (result === null) {
-    return found;
-  }
   let parsed: unknown;
   try {
+    // One number gh can't resolve makes it exit non-zero, with the others still printed.
+    const result = captureCommand('gh', ['api', 'graphql', '-f', `query=${issuesQuery(repo, numbers)}`], {
+      cwd,
+      env,
+      timeoutMs: 60_000,
+    });
     parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
   } catch {
     return found;

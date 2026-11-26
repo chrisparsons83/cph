@@ -619,6 +619,20 @@ test('a closed issue with an Attempt still in flight is shown, under the title i
   assert.equal(card(board, 7)['url'], 'https://github.com/acme/widgets/issues/7');
 });
 
+test('a closed issue gh cannot give does not cost the others in its batch', async (t) => {
+  const env = setup(t);
+  env.setIssues([]);
+  started(env, 'att_7', 7, ago(1));
+  started(env, 'att_8', 8, ago(1));
+  env.setClosedIssues([{ ...ghIssue(7, ['size:s']), title: 'Still there' }]);
+
+  const board = await readBoard(await env.startUi());
+
+  assert.equal(card(board, 7)['title'], 'Still there');
+  assert.deepEqual(card(board, 7)['labels'], ['size:s']);
+  assert.equal(card(board, 8)['title'], 'Recorded title 8');
+});
+
 test('when the whole batched closed lookup fails, the board still shows the recorded titles', async (t) => {
   const env = setup(t);
   env.setIssues([]);
