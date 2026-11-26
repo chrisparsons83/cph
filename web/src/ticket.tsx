@@ -47,7 +47,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
     },
   });
   const [owner = '', name = ''] = ticket.repo.split('/');
-  const { score, blockers } = ticket;
+  const { score, blockers, map } = ticket;
   return (
     <article className="space-y-5" data-ticket={ticket.issue}>
       <header className="space-y-2">
@@ -60,7 +60,8 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           </a>
         </h2>
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {ticket.stage === null ? <Badge className="border-warning">off the board</Badge> : <Badge>{ticket.stage}</Badge>}
+          {ticket.stage !== null && <Badge>{ticket.stage}</Badge>}
+          {!ticket.onBoard && <Badge className="border-warning">off the board</Badge>}
           <span>{score.unscored ? 'unscored' : `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`}</span>
           <span>Starting Tier {ticket.startingTier.name}</span>
           {blockers.allClosed ? (
@@ -106,6 +107,19 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
             {ticket.session !== null && <span className="muted text-xs">a {ticket.session} session is open</span>}
           </div>
         )}
+        {map !== null && (
+          <div className="actions">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Grill #${ticket.issue}`}
+              onClick={() => planning.mutate({ button: 'grill', repo: ticket.repo, map, issue: ticket.issue })}
+            >
+              Grill
+            </Button>
+          </div>
+        )}
         {ticket.stage === 'ready' && (
           <div className="actions">
             {ticket.kinds.map((kind, index) => (
@@ -129,7 +143,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           />
         )}
         {planning.error && <p className="danger text-xs">{planning.error.message}</p>}
-        {ticket.stage !== 'planning' && ticket.stage !== 'ready' && ticket.attempts.length === 0 && (
+        {ticket.stage !== 'planning' && ticket.stage !== 'ready' && map === null && ticket.attempts.length === 0 && (
           <p className="muted text-sm">No action applies to this Ticket right now.</p>
         )}
       </section>
@@ -170,7 +184,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
         <span className="muted text-xs">{attempt.inFlight ? 'in flight' : (attempt.endReason ?? 'unmarked')}</span>
         <span className="text-xs">Blame {attempt.blame ?? 'none'}</span>
         <span className="muted text-xs">
-          {attempt.inFlight ? `running for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
+          {attempt.inFlight ? `in flight for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
         </span>
       </div>
       <p className="muted flex flex-wrap gap-x-3 text-xs">

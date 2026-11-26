@@ -94,7 +94,7 @@ function report(days: number) {
 
 /** One Ticket as /api/ticket answers it: the board's fields plus its whole history. */
 function detail(issue: number, title: string, stage: string, patch: Record<string, unknown> = {}) {
-  return { ...ticket(issue, title, stage), onBoard: true, attempts: [], ...patch };
+  return { ...ticket(issue, title, stage), onBoard: true, map: null, attempts: [], ...patch };
 }
 
 const REVIEW_50 = {
@@ -182,6 +182,9 @@ const DETAIL_6 = detail(6, 'Knob falls off', 'ready', {
 
 /** A Planning Ticket, whose only Planning action is Triage for now. */
 const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-triage'] });
+
+/** A Wayfinder ticket the board lists under its map, so it has no card of its own. */
+const DETAIL_14 = detail(14, 'Pick a storage format', 'planning', { labels: ['wayfinder'], onBoard: true, map: 5 });
 
 /** Bodies the page POSTed, in order. */
 const posted: Array<{ path: string; body: unknown }> = [];
@@ -364,6 +367,7 @@ const STUB_API: Record<string, unknown> = {
   '/api/ticket?repo=acme%2Fwidgets&issue=40': DETAIL_40,
   '/api/ticket?repo=acme%2Fwidgets&issue=6': DETAIL_6,
   '/api/ticket?repo=acme%2Fwidgets&issue=1': DETAIL_1,
+  '/api/ticket?repo=acme%2Fwidgets&issue=14': DETAIL_14,
   '/api/review-pick?attempt=att_50b': {
     attempt: 'att_50b',
     score: { size: 'S', verifiable: true, source: 'label', unscored: false },
@@ -1429,4 +1433,14 @@ test('a Ready or Planning Ticket acts from its detail page', async () => {
     { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets', issue: 1 } },
   ]);
   await planning.unmount();
+});
+
+test('a Wayfinder ticket under its map is Grilled from its detail page, and is not called off the board', async () => {
+  posted.length = 0;
+  const page = await renderAt('/projects/acme/widgets/tickets/14', 'Pick a storage format');
+  assert.doesNotMatch(page.container.textContent ?? '', /off the board/i);
+  await page.act(() => labelled(page.container, 'Grill #14').click());
+  await waitForText('Opening in Orca');
+  assert.deepEqual(posted, [{ path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 14 } }]);
+  await page.unmount();
 });

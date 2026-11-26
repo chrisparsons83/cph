@@ -127,6 +127,7 @@ interface TicketBody {
   labels: string[];
   stage: string | null;
   onBoard: boolean;
+  map: number | null;
   score: { size: string | null; verifiable: boolean | null; unscored: boolean };
   kinds: string[];
   startingTier: { name: string; route: Record<string, string> };
@@ -292,4 +293,18 @@ test('reading one Ticket collects nothing, and a missing or unknown Ticket is re
   env.setIssue({ number: null });
   const unknown = await ui.getJson('api/ticket?repo=acme/widgets&issue=404');
   assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
+});
+
+test('a Wayfinder ticket shown under its map is on the board and names the map a Grill needs', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(5, ['wayfinder:map']), ghIssue(14, ['wayfinder:ticket'], { parent: { number: 5 } })]);
+  const ui = await env.startUi();
+
+  const child = await readTicket(ui, 14);
+  assert.equal(child.onBoard, true);
+  assert.equal(child.map, 5);
+
+  const map = await readTicket(ui, 5);
+  assert.equal(map.onBoard, true, 'the map itself is listed under Maps and specs');
+  assert.equal(map.map, null);
 });

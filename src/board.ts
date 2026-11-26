@@ -165,8 +165,10 @@ export interface TicketAttempt extends AttemptRow {
 export interface TicketDetail extends Omit<BoardTicket, 'stage'> {
   /** Its Ticket stage, or null when the board would not give it one. */
   stage: TicketStage | null;
-  /** Whether the board lists the issue as a Ticket card. */
+  /** Whether the board shows the issue: as a Ticket card, a map or spec, or a sub-issue under one. */
   onBoard: boolean;
+  /** The Wayfinder map the board lists this issue under, which a Grill on it names; else null. */
+  map: number | null;
   /** Every Attempt, in the order they started, with its Grade and Review. */
   attempts: TicketAttempt[];
 }
@@ -211,7 +213,9 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
 export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
   const state = readBoardState(repo, env, cwd, now);
   const history = historyOf(state.histories, issue);
-  const card = state.tickets.find((ticket) => ticket.issue === issue) ?? null;
+  const onCard = state.tickets.some((ticket) => ticket.issue === issue);
+  const container = state.containers.find((shown) => shown.number === issue) ?? null;
+  const parent = state.containers.find((shown) => shown.children.some((child) => child.number === issue)) ?? null;
   const entry = ticketEntry(state, repo, issue, history, env, cwd);
   if (entry === null) {
     throw new NotFound(`no Ticket #${issue} in ${repo}`);
@@ -231,7 +235,8 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
       session: state.sessions.get(issue) ?? null,
       now,
     }),
-    onBoard: card !== null,
+    onBoard: onCard || container !== null || parent !== null,
+    map: parent?.kind === 'map' ? parent.number : null,
     attempts: ticketAttempts(history, state.events, state.config, now),
   };
 }
@@ -327,7 +332,7 @@ function ticketFields(
   stage: TicketStage | null,
   placement: Pick<Placement, 'lastOutcome' | 'enteredAt'> | null,
   context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
-): Omit<TicketDetail, 'onBoard' | 'attempts'> {
+): Omit<TicketDetail, 'onBoard' | 'map' | 'attempts'> {
   const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
