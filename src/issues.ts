@@ -53,6 +53,16 @@ const ISSUE_LIMIT = 500;
 
 const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent';
 
+/** `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses. Change the two together. */
+const ISSUE_FRAGMENT = [
+  'fragment issueFields on Issue {',
+  'number title url',
+  'labels(first: 100) { nodes { name } }',
+  'parent { number }',
+  'blockedBy(first: 50) { nodes { number title state } totalCount }',
+  '}',
+].join(' ');
+
 /** The triage roles (see docs/agents/triage-labels.md) plus the labels that mark containers. */
 const LABELS = {
   map: 'wayfinder:map',
@@ -164,10 +174,12 @@ export function readIssuesByNumber(
   if (numbers.length === 0) {
     return found;
   }
+  const [owner = '', name = ''] = repo.split('/');
+  const variables = ['-f', `owner=${owner}`, '-f', `name=${name}`];
   let parsed: unknown;
   try {
     // One number gh can't resolve makes it exit non-zero, with the others still printed.
-    const result = captureCommand('gh', ['api', 'graphql', '-f', `query=${issuesQuery(repo, numbers)}`], {
+    const result = captureCommand('gh', ['api', 'graphql', ...variables, '-f', `query=${issuesQuery(numbers)}`], {
       cwd,
       env,
       timeoutMs: 60_000,
@@ -187,18 +199,11 @@ export function readIssuesByNumber(
 }
 
 /** One query asking for every number at once, each aliased so its answer can be told apart. */
-function issuesQuery(repo: string, numbers: readonly number[]): string {
-  const [owner = '', name = ''] = repo.split('/');
-  const fields = [
-    'number',
-    'title',
-    'url',
-    'labels(first: 100) { nodes { name } }',
-    'parent { number }',
-    'blockedBy(first: 100) { nodes { number title state } totalCount }',
-  ].join(' ');
-  const selections = numbers.map((number) => `${graphqlAlias(number)}: issue(number: ${number}) { ${fields} }`);
-  return `query { repository(owner: "${owner}", name: "${name}") { ${selections.join(' ')} } }`;
+function issuesQuery(numbers: readonly number[]): string {
+  // The query travels as one argument, which the OS caps in size, so each number's share stays short.
+  const selections = numbers.map((number) => `${graphqlAlias(number)}: issue(number: ${number}) { ...issueFields }`);
+  const repository = `repository(owner: $owner, name: $name) { ${selections.join(' ')} }`;
+  return `query($owner: String!, $name: String!) { ${repository} } ${ISSUE_FRAGMENT}`;
 }
 
 function graphqlAlias(number: number): string {

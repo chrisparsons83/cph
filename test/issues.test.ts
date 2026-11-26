@@ -36,6 +36,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
   assert.equal(issues.has(8), false, 'an issue the batch cannot give is left out');
   const calls = env.logs('gh');
   assert.deepEqual(calls.map((call) => call.argv.slice(0, 2)), [['api', 'graphql']], 'one call for every number');
+  assert.ok(calls[0]!.argv.includes('owner=acme') && calls[0]!.argv.includes('name=widgets'), 'the repo is passed as variables');
   const query = calls[0]!.argv.at(-1) ?? '';
   assert.match(query, /issue7: issue\(number: 7\)/);
   assert.match(query, /issue8: issue\(number: 8\)/);

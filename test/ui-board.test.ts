@@ -605,6 +605,15 @@ test('a board read with several closed issues makes one batched gh call, keeping
   assert.match(query, /issue8: issue\(number: 8\)/);
 });
 
+test('a board read with no closed issues to show makes one gh call', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, [])]);
+
+  await readBoard(await env.startUi());
+
+  assert.deepEqual(env.logs('gh').map((call) => call.argv.slice(0, 2)), [['issue', 'list']]);
+});
+
 test('a closed issue with an Attempt still in flight is shown, under the title it was started with if gh cannot give it', async (t) => {
   const env = setup(t);
   env.setIssues([]);
