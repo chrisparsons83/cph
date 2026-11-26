@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -91,9 +92,9 @@ export interface PendingReview {
 }
 
 /** The kinds of Planning session the page starts. */
-export type PlanningKind = 'grill' | 'triage';
+export type PlanningKind = 'grill' | 'triage' | 'wayfinder';
 
-export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage'];
+export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage', 'wayfinder'];
 
 export function isPlanningKind(value: unknown): value is PlanningKind {
   return (PLANNING_KINDS as readonly unknown[]).includes(value);
@@ -107,7 +108,7 @@ export interface PendingSession {
   v: number;
   id: string;
   ts: string;
-  /** `owner/repo#N` for a Grill on a wayfinder ticket, else `worktree:<path>`; see `pendingWorktreeKey`. */
+  /** `owner/repo#N` for a session about one issue (a Ticket or a Wayfinder ticket), else `worktree:<path>`; see `pendingWorktreeKey`. */
   key: string;
   kind: PlanningKind;
   project: { repo: string };
@@ -178,6 +179,16 @@ export function readPendingLaunch(store: EventStore, key: string): PendingRecord
     throw new CphError(`pending launch ${key} is not a pending-launch record; delete ${path}`);
   }
   return parsed;
+}
+
+/** Every key whose record is still waiting, decoded from the pending folder's file names. */
+export function pendingKeys(store: EventStore): string[] {
+  if (!existsSync(store.paths.pending)) {
+    return [];
+  }
+  return readdirSync(store.paths.pending)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => Buffer.from(name.slice(0, -'.json'.length), 'base64url').toString('utf8'));
 }
 
 export function deletePendingLaunch(store: EventStore, key: string): void {

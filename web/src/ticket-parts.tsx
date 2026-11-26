@@ -1,7 +1,8 @@
-import type { BoardTicket, LastOutcome, PlanningKind } from './api.ts';
+import type { BoardTicket, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
+import { Button } from './components/ui/button.tsx';
 
-const SESSION_LABELS: Record<PlanningKind, string> = { triage: 'triaging', grill: 'grilling' };
+const SESSION_LABELS: Record<PlanningKind, string> = { triage: 'triaging', grill: 'grilling', wayfinder: 'wayfinding' };
 const OUTCOME_LABELS: Record<LastOutcome, string> = { escalated: 'escalated', abandoned: 'abandoned', 'pr-closed': 'PR closed' };
 
 export type NeedsYouFlag = keyof BoardTicket['needsYou'];
@@ -75,4 +76,52 @@ export function TicketChips({ ticket }: { ticket: Pick<BoardTicket, 'session' | 
 
 export function SessionChip({ session }: { session: PlanningKind | null }) {
   return session === null ? null : <Badge className="border-ring">{SESSION_LABELS[session]}</Badge>;
+}
+
+/** Says which Planning session is open for a Ticket, beside the actions it disables. */
+export function SessionNote({ session }: { session: PlanningKind | null }) {
+  return session === null ? null : <span className="muted text-xs">a {session} session is open</span>;
+}
+
+/** The one action a Plan button starts: Triage, Grill this issue or Send to wayfinder. */
+export interface PlanAction {
+  button: Extract<PlanningButton, 'triage' | 'grill-issue' | 'wayfinder'>;
+  issue: number;
+}
+
+/**
+ * The Plan menu for one Ticket: Triage, Grill this issue and Send to wayfinder. While a Planning
+ * session is open for the Ticket every action is disabled and the session's kind is shown, so a
+ * second session cannot be started from either surface.
+ */
+export function PlanMenu({
+  issue,
+  session,
+  onPlan,
+}: {
+  issue: number;
+  session: PlanningKind | null;
+  onPlan: (action: PlanAction) => void;
+}) {
+  const blocked = session !== null;
+  const action = (button: PlanAction['button'], label: string, primary = false) => (
+    <Button
+      type="button"
+      variant={primary ? 'default' : 'outline'}
+      size="sm"
+      aria-label={`${label} #${issue}`}
+      disabled={blocked}
+      onClick={() => onPlan({ button, issue })}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <div className="actions" role="group" aria-label={`Plan #${issue}`} aria-disabled={blocked}>
+      {action('triage', 'Triage', true)}
+      {action('grill-issue', 'Grill this issue')}
+      {action('wayfinder', 'Send to wayfinder')}
+      <SessionNote session={session} />
+    </div>
+  );
 }

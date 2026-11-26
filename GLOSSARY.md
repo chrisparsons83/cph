@@ -15,7 +15,7 @@ The Phase that turns a problem into Tickets: grilling, spec writing, ticket writ
 _Avoid_: Design phase, spec phase
 
 **Planning session**:
-One conversation in the Planning Phase, such as a grilling or a triage. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt.
+One conversation in the Planning Phase, such as a grilling, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt.
 _Avoid_: Planning attempt, grill run
 
 **Build**:

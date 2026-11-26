@@ -2,11 +2,13 @@ import { canonical } from './attempt.js';
 import { configFromEnv } from './config.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
-import { orcaAgentFor } from './launch.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
+import { orcaAgentFor } from './launch.js';
 import { listProjects, localPath, orcaCommand, type Project } from './orca.js';
 import {
   deletePendingLaunch,
+  isPlanningRecord,
+  pendingKeys,
   pendingLaunchKey,
   pendingWorktreeKey,
   readPendingLaunch,
@@ -14,20 +16,21 @@ import {
   type PendingSession,
   type PlanningKind,
 } from './pending.js';
+import { project as projectEvents } from './projection.js';
 import { EventStore } from './store.js';
 
 /** A Planning session the planner can't start as asked. */
 export class NotPlannable extends CphError {}
 
 /** The page's Planning buttons. */
-export type PlanningButton = 'new-idea' | 'grill' | 'triage';
+export type PlanningButton = 'new-idea' | 'grill' | 'grill-issue' | 'triage' | 'wayfinder';
 
-export const PLANNING_BUTTONS: readonly PlanningButton[] = ['new-idea', 'grill', 'triage'];
+export const PLANNING_BUTTONS: readonly PlanningButton[] = ['new-idea', 'grill', 'grill-issue', 'triage', 'wayfinder'];
 
 export interface PlanningRequest {
   button: PlanningButton;
   repo: string;
-  /** Triage: the issue to triage, or null for the whole queue. Grill: the wayfinder ticket. */
+  /** Triage: the issue to triage, or null for the whole queue. Every other action: its issue. */
   issue?: number | null;
   /** Grill: the wayfinder map the ticket belongs to. */
   map?: number | null;
@@ -50,6 +53,10 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
       return launchTriage(request, project, options);
     case 'grill':
       return launchGrill(request, project, options);
+    case 'grill-issue':
+      return launchIssueSession(request, project, options, 'grill', '/grill-with-docs');
+    case 'wayfinder':
+      return launchIssueSession(request, project, options, 'wayfinder', '/wayfinder');
     case 'new-idea':
       return launchNewIdea(project, options);
     default:
@@ -71,11 +78,38 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
   if (ticket === null || map === null) {
     throw new NotPlannable('a Grill needs both the wayfinder map and the ticket');
   }
-  const plan: SessionPlan = { kind: 'grill', issue: ticket, prompt: `/wayfinder ${map} ${ticket}` };
-  return writeAndLaunch(pendingLaunchKey(project.repo, ticket), `#${ticket}`, plan, project, options, (launch) => [
-    ...worktreeCreateArgs(project, `grill-${ticket}`),
+  return launchInIssueWorktree({ kind: 'grill', issue: ticket, prompt: `/wayfinder ${map} ${ticket}` }, project, options);
+}
+
+/**
+ * Grill this issue and Send to wayfinder both shape one issue in a fresh worktree linked to it;
+ * they differ only in the skill they start and the kind they record.
+ */
+function launchIssueSession(
+  request: PlanningRequest,
+  project: Project,
+  options: PlanningOptions,
+  kind: PlanningKind,
+  command: string,
+): { launch: PendingSession } {
+  const issue = request.issue ?? null;
+  if (issue === null) {
+    throw new NotPlannable(`a ${kind} session needs the issue it is about`);
+  }
+  return launchInIssueWorktree({ kind, issue, prompt: `${command} ${issue}` }, project, options);
+}
+
+/** Starts the session in a fresh worktree named `<kind>-<issue>` and linked to the issue, keyed by the issue. */
+function launchInIssueWorktree(
+  plan: SessionPlan & { issue: number },
+  project: Project,
+  options: PlanningOptions,
+): { launch: PendingSession } {
+  const { issue } = plan;
+  return writeAndLaunch(pendingLaunchKey(project.repo, issue), `#${issue}`, plan, project, options, (launch) => [
+    ...worktreeCreateArgs(project, `${plan.kind}-${issue}`),
     '--issue',
-    String(ticket),
+    String(issue),
     '--agent',
     orcaAgentFor(launch.route),
     '--surface',
@@ -161,6 +195,9 @@ function writeAndLaunch(
   orcaArgs: (launch: PendingSession) => string[],
 ): { launch: PendingSession } {
   const store = new EventStore({ env: options.env });
+  if (plan.issue !== null) {
+    refuseSecondPlan(store, project.repo, plan.issue);
+  }
   if (readPendingLaunch(store, key) !== null) {
     throw new NotPlannable(`a launch is already waiting for its tab in ${where}`);
   }
@@ -179,6 +216,25 @@ function writeAndLaunch(
     throw error;
   }
   return { launch };
+}
+
+/**
+ * At most one Planning session per issue (a Ticket or a Wayfinder ticket): while one is open, or
+ * its launch still waits for its tab, a second Planning action for that issue is refused.
+ */
+function refuseSecondPlan(store: EventStore, repo: string, issue: number): void {
+  const open = projectEvents(store.readEvents()).sessions.find(
+    (session) => session.repo === repo && session.issue === issue && session.open,
+  );
+  if (open !== undefined) {
+    throw new NotPlannable(`a ${open.kind ?? 'Planning'} session is already open for ${repo}#${issue}`);
+  }
+  for (const key of pendingKeys(store)) {
+    const record = readPendingLaunch(store, key);
+    if (record !== null && isPlanningRecord(record) && record.project.repo === repo && record.issue === issue) {
+      throw new NotPlannable(`a ${record.kind} session for ${repo}#${issue} is already waiting for its tab`);
+    }
+  }
 }
 
 function projectFor(repo: string, options: PlanningOptions): Project {

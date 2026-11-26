@@ -59,7 +59,7 @@ function report(days: number) {
     retroCandidates: [{ attempt: 'att_9', ticket: 'acme/widgets#20', tier: 'flash-high', inferred: true, graderReason: 'tests hung on a port', transcripts: ['/home/me/.claude/projects/x/abc.jsonl'] }],
     ungraded: 2,
     grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
-    planning: { sessions: 2, byKind: { grill: 1, triage: 1 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
+    planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
     tiers: [
       row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
       row('sonnet-high', 'claude-sonnet-5-5', { attempts: 2, viaEscalation: 1, done: 1, clean: 1, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 }),
@@ -180,7 +180,7 @@ const DETAIL_6 = detail(6, 'Knob falls off', 'ready', {
   needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
 });
 
-/** A Planning Ticket, whose only Planning action is Triage for now. */
+/** A Planning Ticket, with the Plan menu on its detail page. */
 const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-triage'] });
 
 /** A Wayfinder ticket the board lists under its map, so it has no card of its own. */
@@ -554,8 +554,17 @@ before(() => {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       posted.push({ path, body: sent });
       if (path === '/api/planning') {
-        const kind = sent['button'] === 'triage' ? 'triage' : 'grill';
-        const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt: kind === 'triage' ? '/triage' : '/grill-with-docs' };
+        const button = String(sent['button']);
+        const kind = button === 'triage' ? 'triage' : button === 'wayfinder' ? 'wayfinder' : 'grill';
+        const prompt =
+          button === 'triage'
+            ? sent['issue'] == null
+              ? '/triage'
+              : `/triage ${String(sent['issue'])}`
+            : button === 'wayfinder'
+              ? `/wayfinder ${String(sent['issue'])}`
+              : `/grill-with-docs ${String(sent['issue'])}`;
+        const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt };
         return new Response(JSON.stringify(planning), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       if (path === '/api/end' || path === '/api/mark') {
@@ -835,6 +844,43 @@ test('the Planning buttons start New idea, Triage queue, Triage on an issue and 
     { path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 14 } },
   ]);
   await page.unmount();
+});
+
+test('a Planning card and detail page offer Triage, Grill this issue and Send to wayfinder, disabled while a session is open', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+  await waitForText('#2 Which colour?');
+
+  const one = found(page.container, '[aria-label="Needs triage"] [data-issue="1"]') as HTMLElement;
+  for (const label of ['Triage #1', 'Grill this issue #1', 'Send to wayfinder #1']) {
+    assert.equal(labelled(one, label).disabled, false, `#1 offers ${label}`);
+  }
+  const two = found(page.container, '[aria-label="Needs triage"] [data-issue="2"]') as HTMLElement;
+  for (const label of ['Triage #2', 'Grill this issue #2', 'Send to wayfinder #2']) {
+    assert.equal(labelled(two, label).disabled, true, `#2 disables ${label} while its triage session is open`);
+  }
+  assert.match(two.textContent ?? '', /a triage session is open/);
+  assert.equal(labelled(found(page.container, '[data-child="9"]') as HTMLElement, 'Grill #9').disabled, true, 'an open grill disables the map child Grill');
+  assert.equal(labelled(found(page.container, '[data-child="14"]') as HTMLElement, 'Grill #14').disabled, false);
+
+  await page.act(() => labelled(one, 'Grill this issue #1').click());
+  await waitForText('/grill-with-docs 1');
+  await page.act(() => labelled(one, 'Send to wayfinder #1').click());
+  await waitForText('/wayfinder 1');
+  assert.deepEqual(posted, [
+    { path: '/api/planning', body: { button: 'grill-issue', repo: 'acme/widgets', issue: 1 } },
+    { path: '/api/planning', body: { button: 'wayfinder', repo: 'acme/widgets', issue: 1 } },
+  ]);
+  await page.unmount();
+
+  posted.length = 0;
+  const detail = await renderAt('/projects/acme/widgets/tickets/1', 'Odd crash');
+  const menu = found(detail.container, '[aria-label="Plan #1"]');
+  assert.deepEqual([...menu.querySelectorAll('button')].map((button) => button.textContent), ['Triage', 'Grill this issue', 'Send to wayfinder']);
+  await detail.act(() => labelled(detail.container, 'Send to wayfinder #1').click());
+  await waitForText('/wayfinder 1');
+  assert.deepEqual(posted, [{ path: '/api/planning', body: { button: 'wayfinder', repo: 'acme/widgets', issue: 1 } }]);
+  await detail.unmount();
 });
 
 function found(container: Element, selector: string): Element {
