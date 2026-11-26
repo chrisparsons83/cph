@@ -119,14 +119,14 @@ export function ProjectBoard({ repo }: { repo: string }) {
         <Stage stage="pr-open" title="PR open" count={inStage('pr-open').length} needsYou={needsYou('pr-open')}>
           <Cards empty="No PR open.">
             {inStage('pr-open').map((ticket) => (
-              <FinalCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+              <PrCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
             ))}
           </Cards>
         </Stage>
         <Stage stage="merged" title="Merged" count={inStage('merged').length} needsYou={needsYou('merged')}>
           <Cards empty="Nothing merged this week.">
             {inStage('merged').map((ticket) => (
-              <FinalCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+              <PrCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
             ))}
           </Cards>
         </Stage>
@@ -464,8 +464,8 @@ function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
   );
 }
 
-/** A finished Ticket: its PR, and on PR open Mark to correct the Attempt's end; Merged also shows when. */
-function FinalCard({ ticket, onMessage }: AttemptCardProps) {
+/** A Ticket in PR open or Merged: its PR, and on PR open Mark to correct the Attempt's end; Merged also shows when. */
+function PrCard({ ticket, onMessage }: AttemptCardProps) {
   const { panel, open, close } = useAttemptPanel(onMessage);
   const { attempt, pr } = ticket;
   // Every Ticket in these stages got there through an Attempt.
