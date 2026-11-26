@@ -19,3 +19,16 @@ export function repoParams(repo: string): { owner: string; repo: string } {
   const [owner = '', name = ''] = repo.split('/');
   return { owner, repo: name };
 }
+
+/** How long ago a moment was, compactly: "just now", "5m ago", "3h ago", "2d ago", then a date. */
+export function relativeTime(iso: string, now = Date.now()): string {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return '';
+  const elapsed = now - then;
+  if (elapsed < 45_000) return 'just now';
+  if (elapsed < 60 * 60_000) return `${Math.round(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `${Math.round(elapsed / (60 * 60_000))}h ago`;
+  if (elapsed < 7 * 24 * 60 * 60_000) return `${Math.round(elapsed / (24 * 60 * 60_000))}d ago`;
+  if (elapsed < 5 * 7 * 24 * 60 * 60_000) return `${Math.round(elapsed / (7 * 24 * 60 * 60_000))}w ago`;
+  return new Date(then).toLocaleDateString();
+}

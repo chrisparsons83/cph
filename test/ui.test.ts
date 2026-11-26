@@ -322,3 +322,20 @@ test('cph ui serves the built page at the root and at deep links', async (t) => 
   }
   assert.equal((await ui.getJson('api/nothing-here')).status, 404);
 });
+
+test('cph ui --dev serves the source page through Vite and keeps the API', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const ui = await env.startUi({ args: ['--dev'] });
+  // Vite rewrites index.html to load its client and the source entry, rather than dist/web.
+  const page = await fetch(new URL('recent', ui.url));
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+  const html = await page.text();
+  assert.match(html, /\/@vite\/client/);
+  assert.match(html, /\/src\/main\.tsx/);
+  assert.equal((await fetch(new URL('@vite/client', ui.url))).status, 200);
+  assert.equal((await ui.getJson('api/projects')).status, 200);
+  await ui.stop();
+});

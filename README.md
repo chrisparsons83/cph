@@ -7,31 +7,36 @@ Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
 ## Current state
 
-`cph ui [--port N] [--host ADDRESS] [--no-open]` serves the page on `127.0.0.1` (port 4747 by
-default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise
+`cph ui [--port N] [--host ADDRESS] [--no-open] [--dev]` serves the page on `127.0.0.1` (port 4747
+by default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WSL, otherwise
 `xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to also bind a Tailscale address and reach
-the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
-project (an Orca repo with a GitHub remote; others are hidden) to see its **Project board**: its
-Tickets by Ticket stage, from the open issues (read through your `gh` login) and the event log.
-The page shows all six Ticket stages:
+the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)); `--dev`
+serves a checkout's front end through Vite with hot reload. Pick a project (an Orca repo with a
+GitHub remote; others are hidden) to see its **Project board**: every Ticket on one list in
+workflow order, each with a six-step meter showing how far it has come and a stage rail above the
+list that counts and filters the six stages. Each card's actions live in an overflow menu, so a row
+stays quiet. The six stages are:
 
-- **Planning**: everything not ready for Build, as **Needs triage** cards (no triage label,
-  `needs-triage` or `needs-info`) and **Maps and specs**, each with its open sub-issues;
+- **Planning**: everything not ready for Build, whether it has no triage label, `needs-triage` or
+  `needs-info`;
 - **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
   Starting Tier and its open blockers;
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
   the board was read, with **Done**, **Escalate**, **Abandon** and **Mark**;
 - **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
-  flight and how long it had run. An unmarked Attempt has a **Mark** button (Review waits for
+  flight and how long it had run. An unmarked Attempt has a **Mark** action (Review waits for
   it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
 - **PR open**, linking to the PR, with **Mark**; and
 - **Merged**, for seven days after the PR merged, linking to it and showing when it merged.
 
-A card's buttons open the same forms as the lists above the board. Where Escalate or Review is
-refused, the button is disabled and the card says why. Each stage header counts its Tickets and
-how many of them have a **Needs-you** flag: an unmarked Attempt, a grader disagreement, or a retro
-candidate. A card carries those chips too. The flags are read over all of the Ticket's Attempts,
-not a Report window, and never move a Ticket between stages.
+Wayfinder maps and specs are not Tickets, so they live on their own **Maps and specs** section
+(`/projects/<owner>/<repo>/maps`), in the nav beside Board, with each open sub-issue.
+
+A card's overflow menu opens the same forms as the In flight list and the **Recent** page. Where
+Escalate or Review is refused, the action is disabled and the card says why. The board header
+counts the Tickets with a **Needs-you** flag: an unmarked Attempt, a grader disagreement, or a
+retro candidate. A card carries those chips too. The flags are read over all of the Ticket's
+Attempts, not a Report window, and never move a Ticket between stages.
 
 A card's title opens its **Ticket detail page** (`/projects/<owner>/<repo>/tickets/<number>`),
 which holds the Ticket's whole history: every Attempt with its Tier and Route, Grade, end reason,
@@ -42,14 +47,15 @@ board no longer shows (a merge more than seven days old) still has its detail, m
 board**.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
-that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** collects
-the Project's Attempts, Reviews and Planning sessions and nothing of other Projects; loading or
-focusing the page only reads. **Updated** is when any of them was last observed, so it stays put
-when a Refresh finds nothing new.
+that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** (the
+circular-arrow button) collects the Project's Attempts, Reviews and Planning sessions and nothing of
+other Projects; loading or focusing the page only reads. **Updated** says how long ago any of them
+was last observed, so it stays put when a Refresh finds nothing new.
 
-Attempts still in flight are listed above the board, then **Recent** Attempts: every ended Attempt
-that isn't Settled, plus Settled ones from the last week. On a narrow screen both lists fold away
-behind their counts.
+Attempts still in flight are listed above every page, so they can be ended from wherever you are;
+on a narrow screen they fold away behind their count. **Recent** (`/recent`) is a page of its own,
+reached from the nav bar beside **Board** and **Report**: every ended Attempt that isn't Settled,
+plus Settled ones from the last week, newest first.
 
 ### Ticket stages
 
@@ -88,14 +94,18 @@ and still without an end reason is highlighted, with its mark form already open.
 /api/report?days=N` (7 days by default; the window dropdown changes it): Needs you, the Tier table
 with Off-Ladder rows below a divider, the Grader and Planning lines, and a Tickets list. Each
 Ticket shows its score, the Tiers its Attempts went through with each Grade, and each cost part as
-the total with the winning Attempt's cost in brackets; clicking a Tier filters the list to the
-Tickets that went through it. Needs you items link to their fix: an unmarked Attempt to its mark
-form, a done one to its Review view, a grader disagreement opens to the grader's reason, and a
-retro candidate lists its transcript paths, each with a Copy button.
+the total with the winning Attempt's cost in brackets when the Ticket has more than one Attempt;
+clicking a Tier filters the list to the Tickets that went through it. Needs you items carry their
+action: an unmarked Attempt links to its mark form on **Recent**, a done one opens its Review form
+in place with the Router's pick and an Override Tier, and every item links to its Ticket detail. A
+grader disagreement opens to the grader's reason. A retro candidate lists its transcript paths,
+each with a Copy button, plus a **Copy /retro command** that names every path so the retro skill
+reads the past session. The **7d quota** heading explains that a dash means no status-line sample
+covered the Attempt, and the report says so outright when no sample covered the window.
 
-Each listed Attempt has a **Review** button, enabled only when the Attempt ended as done, isn't
-Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a view
-with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
+Each Attempt on **Recent** has a **Review** button, enabled only when the Attempt ended as done,
+isn't Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a
+view with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
 dropdown for an Override. Launching writes a pending launch marked as a Review, keyed by the
 Attempt's worktree (`review:<path>`, so it never collides with an Attempt's `owner/repo#N`), and
 calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
@@ -114,15 +124,15 @@ config), with no launch view: there is nothing to route. **New idea** creates a 
 with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
 new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
 
-A Needs triage card, and a Planning Ticket's detail page, carry a **Plan** menu with three
+A Planning card, and a Planning Ticket's detail page, carry a **Plan** overflow menu with three
 actions. **Triage** (`/triage N`) creates no worktree: it opens a terminal in the project's main
 worktree with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`.
 **Grill this issue** creates a worktree linked to the issue (`--issue N --name grill-N`) and starts
 `/grill-with-docs N`; it is recorded as a `grill` session. **Send to wayfinder** creates a worktree
 linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder N`; it is recorded as a
 `wayfinder` session, and changes no labels and no issue body, leaving the skill to chart the map
-and link the issue. **Triage queue** on the Planning header opens `/triage` for the whole queue.
-**Grill**, on each open Wayfinder ticket listed under its Wayfinder map (a sub-issue of a
+and link the issue. **Triage queue** on the board's toolbar opens `/triage` for the whole queue.
+**Grill**, on each open Wayfinder ticket on the **Maps and specs** page (a sub-issue of a
 `wayfinder:map` issue), is the wayfinder skill's own grill: it creates a worktree for the ticket
 with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
 
@@ -284,10 +294,11 @@ corrected table re-prices old Attempts; `priceTable` in the JSON gives its versi
 priced at the rate for its UTC hour: peak is Monday to Friday 01:00-04:00 and 06:00-10:00, and
 Chinese public holidays are priced as peak, which can overstate. Cache writes count as missed
 input; a DeepSeek model the table lacks is listed as unpriced tokens rather than guessed at.
-Notional dollars (Claude Code's own estimate) are never added to dollars. A Ticket cost table
-follows: each Ticket with an Attempt in the window, summed over all its Attempts, with the
-winning (newest done, preferring a merged PR) Attempt's cost beside it. Reviews, Planning sessions and grader runs are
-not in a Ticket's cost.
+Notional dollars (Claude Code's own estimate, explained by the info icon beside the column
+heading) are never added to dollars. A Ticket cost table follows: each Ticket with an Attempt in
+the window, named by the title its newest Attempt recorded, summed over all its Attempts, with the
+winning (newest done, preferring a merged PR) Attempt's cost beside it. Reviews, Planning sessions
+and grader runs are not in a Ticket's cost.
 
 `cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
 abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
@@ -435,11 +446,14 @@ pnpm typecheck
 ```
 
 The front end (`web/`, Vite + React with TanStack Router and Query) builds into `dist/web`,
-which `cph ui` serves. For front-end work, run `cph ui --no-open` for the API and
-`pnpm exec vite --config web/vite.config.ts`, which proxies `/api` to port 4747. Styles come
-from `web/src/styles.css`: Tailwind v4 with a small CSS-variable token set, and the reusable
-shadcn/ui components live in `web/src/components/ui`; add more with
-`pnpm dlx shadcn@latest add <name>` from `web/`.
+which `cph ui` serves. For front-end work, `pnpm dev` runs `cph ui --dev` from source: Vite serves
+`web/` through the same server on port 4747, so saved changes hot-reload without a build, and
+`tsx watch` restarts the server when `src/` changes. Open <http://127.0.0.1:4747/> after starting
+it. `cph ui --dev` on its own (from a cph checkout) serves the same page but leaves server changes
+to a restart. Styles come from `web/src/styles.css`: Tailwind v4 with a small CSS-variable token
+set, and the reusable shadcn/ui components live in `web/src/components/ui`, including the small
+native dropdown menu used for every row action; add more with `pnpm dlx shadcn@latest add <name>`
+from `web/`.
 
 The outer seam is the CLI as a separate process: tests get a temporary `CPH_HOME` and `HOME`,
 stub `orca-ide`/`claude`/`dsh-tui`/`gh`/`git` programs on `PATH` that record argv and env,

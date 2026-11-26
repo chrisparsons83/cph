@@ -23,6 +23,8 @@ export interface UiServerOptions {
   cwd: string;
   /** The address the server was bound to; loopback is always allowed as well. */
   host?: UiHost;
+  /** In dev, Vite serves the page from source instead of `dist/web`, with hot reload. */
+  devPage?: (request: IncomingMessage, response: ServerResponse) => void;
 }
 
 type ApiHandler = (url: URL) => unknown;
@@ -103,6 +105,10 @@ export function createUiServer(options: UiServerOptions): Server {
       return;
     }
 
+    if (options.devPage !== undefined) {
+      options.devPage(request, response);
+      return;
+    }
     serveStatic(WEB_ROOT, url.pathname, request, response);
   });
 }

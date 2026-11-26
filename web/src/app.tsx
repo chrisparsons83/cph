@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   Link,
   Outlet,
@@ -16,11 +16,11 @@ import {
 import { inFlightQuery, projectsQuery, recentQuery, type AttemptRow } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
 import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
-import { Button } from './components/ui/button.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
-import { ProjectBoard } from './board.tsx';
+import { ProjectBoard, ProjectMaps } from './board.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
+import { CardActions, type CardAction } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
 
 const rootRoute = createRootRoute({ component: Layout });
@@ -55,6 +55,23 @@ function Ticket() {
   return <TicketPage key={`${owner}/${repo}#${number}`} repo={`${owner}/${repo}`} issue={Number(number)} />;
 }
 
+const mapsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$owner/$repo/maps',
+  component: Maps,
+});
+
+function Maps() {
+  const { owner, repo } = mapsRoute.useParams();
+  return <ProjectMaps key={`${owner}/${repo}`} repo={`${owner}/${repo}`} />;
+}
+
+const recentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/recent',
+  component: Recent,
+});
+
 interface ReportSearch {
   days?: number;
   tier?: string;
@@ -86,7 +103,7 @@ function Report() {
   );
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ticketRoute, reportRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ticketRoute, mapsRoute, recentRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });
@@ -106,26 +123,110 @@ export function App({ router, queryClient }: { router: ReturnType<typeof createA
   );
 }
 
+const NAV_LINK =
+  'inline-flex h-9 items-center rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground';
+
+/** The Project last opened, so the nav can lead back to it from Recent and Report. */
+const LAST_PROJECT_KEY = 'cph.ui.project';
+
+function rememberedProject(): { owner: string; repo: string } | null {
+  try {
+    const [owner, repo, ...rest] = (window.localStorage.getItem(LAST_PROJECT_KEY) ?? '').split('/');
+    return owner !== undefined && owner !== '' && repo !== undefined && repo !== '' && rest.length === 0
+      ? { owner, repo }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function useRememberProject(): void {
+  const params = useParams({ strict: false });
+  useEffect(() => {
+    if (params.owner !== undefined && params.repo !== undefined) {
+      try {
+        window.localStorage.setItem(LAST_PROJECT_KEY, `${params.owner}/${params.repo}`);
+      } catch {
+        // A browser with storage turned off still works; it just forgets the Project.
+      }
+    }
+  }, [params.owner, params.repo]);
+}
+
 function Layout() {
+  useRememberProject();
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-3">
-        <h1 className="text-lg font-semibold tracking-tight">cph</h1>
-        <ProjectPicker />
-        <Link to="/report" className="ml-auto text-sm font-medium">
-          Report
-        </Link>
+        <h1 className="text-lg font-semibold tracking-tight">
+          <Link to="/" activeOptions={{ exact: true }} className="text-foreground no-underline hover:no-underline">
+            cph
+          </Link>
+        </h1>
+        <nav aria-label="Primary" className="flex flex-wrap items-center gap-1">
+          <BoardLink />
+          <MapsLink />
+          <NavLink to="/recent">Recent</NavLink>
+          <NavLink to="/report">Report</NavLink>
+        </nav>
+        <div className="w-full sm:ml-auto sm:w-auto">
+          <ProjectPicker />
+        </div>
       </header>
-      <Attempts />
+      <InFlight />
       <Outlet />
     </div>
+  );
+}
+
+function NavLink({ to, children }: { to: '/' | '/recent' | '/report'; children: ReactNode }) {
+  return (
+    <Link to={to} className={NAV_LINK} activeOptions={to === '/' ? { exact: true } : undefined}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * The Board is whichever Project the page is showing, or the last one it showed. With no Project
+ * at all (a first visit to Recent or Report), the link leads back to the project picker.
+ */
+function BoardLink() {
+  const params = useParams({ strict: false });
+  const project =
+    params.owner !== undefined && params.repo !== undefined ? { owner: params.owner, repo: params.repo } : rememberedProject();
+  return project === null ? (
+    <NavLink to="/">Board</NavLink>
+  ) : (
+    <Link to="/projects/$owner/$repo" params={project} activeOptions={{ exact: true }} className={NAV_LINK}>
+      Board
+    </Link>
+  );
+}
+
+/** The Project's Maps and specs page, a section beside the Board rather than a board action. */
+function MapsLink() {
+  const params = useParams({ strict: false });
+  const project =
+    params.owner !== undefined && params.repo !== undefined ? { owner: params.owner, repo: params.repo } : rememberedProject();
+  if (project === null) return null;
+  return (
+    <Link to="/projects/$owner/$repo/maps" params={project} activeOptions={{ exact: true }} className={NAV_LINK}>
+      Maps &amp; specs
+    </Link>
   );
 }
 
 function ProjectPicker() {
   const navigate = useNavigate();
   const params = useParams({ strict: false });
-  const current = params.owner !== undefined && params.repo !== undefined ? `${params.owner}/${params.repo}` : '';
+  const remembered = rememberedProject();
+  const current =
+    params.owner !== undefined && params.repo !== undefined
+      ? `${params.owner}/${params.repo}`
+      : remembered === null
+        ? ''
+        : `${remembered.owner}/${remembered.repo}`;
   const { data, error } = useQuery(projectsQuery);
 
   if (error) return <span className="danger text-sm">{error.message}</span>;
@@ -152,7 +253,7 @@ function ProjectPicker() {
   );
 }
 
-/** From this width the page has room to keep the Attempt lists open. */
+/** From this width the page has room to keep the In flight list open. */
 const WIDE_SCREEN = '(min-width: 60rem)';
 
 function watchScreenWidth(changed: () => void): () => void {
@@ -162,45 +263,69 @@ function watchScreenWidth(changed: () => void): () => void {
 }
 
 /**
- * In-flight and recently ended Attempts. In-flight ones can be ended (done, escalate, abandon);
- * any can be corrected through the mark form, which is open already on a closed-tab Attempt.
- * On a narrow screen both lists fold away behind their counts.
+ * In-flight Attempts, above whatever page is showing. They can be ended (done, escalate,
+ * abandon), and any can be corrected through the mark form. On a narrow screen they fold away.
  */
-function Attempts() {
+function InFlight() {
   const wide = useSyncExternalStore(watchScreenWidth, () => window.matchMedia(WIDE_SCREEN).matches);
   const [unfolded, setUnfolded] = useState(false);
-  const inFlight = useQuery(inFlightQuery);
-  const recent = useQuery(recentQuery);
+  const { data, error } = useQuery(inFlightQuery);
   const [message, setMessage] = useState<string | null>(null);
 
-  const error = inFlight.error ?? recent.error;
   if (error) return <p className="danger">{error.message}</p>;
-  const rows = (attempts: AttemptRow[]) =>
-    attempts.map((attempt) => <AttemptItem key={attempt.id} attempt={attempt} onMessage={setMessage} />);
-  const running = inFlight.data?.attempts ?? [];
-  const ended = recent.data?.attempts ?? [];
-  const list = (title: string, attempts: AttemptRow[]) =>
-    attempts.length > 0 && (
-      <section className="space-y-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
-        <ul className="space-y-1.5">{rows(attempts)}</ul>
-      </section>
-    );
+  const running = data?.attempts ?? [];
+  if (running.length === 0) return null;
   return (
     <div className="space-y-4">
       {message !== null && <p className="text-sm">{message}</p>}
-      {running.length + ended.length > 0 && (
-        <details open={wide || unfolded} onToggle={(event) => !wide && setUnfolded(event.currentTarget.open)}>
-          <summary className="text-sm font-medium min-[60rem]:hidden">
-            In flight {running.length} · Recent {ended.length}
-          </summary>
-          <div className="space-y-4 pt-2 min-[60rem]:pt-0">
-            {list('In flight', running)}
-            {list('Recent', ended)}
-          </div>
-        </details>
-      )}
+      <details open={wide || unfolded} onToggle={(event) => !wide && setUnfolded(event.currentTarget.open)}>
+        <summary className="text-sm font-medium min-[60rem]:hidden">In flight {running.length}</summary>
+        <div className="space-y-4 pt-2 min-[60rem]:pt-0">
+          <section className="space-y-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">In flight</h2>
+            <AttemptRows attempts={running} onMessage={setMessage} />
+          </section>
+        </div>
+      </details>
     </div>
+  );
+}
+
+/**
+ * Ended Attempts that may still need a Review, plus the last week's Settled ones. This is a page
+ * of its own, reached from the nav, so the board is not buried under a long history.
+ */
+function Recent() {
+  const { data, error } = useQuery(recentQuery);
+  const [message, setMessage] = useState<string | null>(null);
+
+  if (error) return <p className="danger">{error.message}</p>;
+  const attempts = data?.attempts ?? [];
+  return (
+    <section className="space-y-3">
+      <header className="space-y-1">
+        <h2 className="text-lg">Recent</h2>
+        <p className="muted text-sm">Ended Attempts that may still need a Review, plus the last week&rsquo;s Settled ones.</p>
+      </header>
+      {message !== null && <p className="text-sm">{message}</p>}
+      {data === undefined ? (
+        <p className="muted">Loading recent Attempts…</p>
+      ) : attempts.length === 0 ? (
+        <p className="muted">No recent Attempts.</p>
+      ) : (
+        <AttemptRows attempts={attempts} onMessage={setMessage} />
+      )}
+    </section>
+  );
+}
+
+function AttemptRows({ attempts, onMessage }: { attempts: AttemptRow[]; onMessage: (message: string | null) => void }) {
+  return (
+    <ul className="space-y-1.5">
+      {attempts.map((attempt) => (
+        <AttemptItem key={attempt.id} attempt={attempt} onMessage={onMessage} />
+      ))}
+    </ul>
   );
 }
 
@@ -230,6 +355,16 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     }
   }, [hash, attempt.id]);
   const { inFlight } = attempt;
+  const actions: CardAction[] = [];
+  if (inFlight) {
+    actions.push(
+      { label: 'Done', onSelect: () => open('done') },
+      { label: 'Escalate', onSelect: () => open('escalate') },
+      { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+    );
+  }
+  actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !attempt.review.available, title: attempt.review.reason ?? undefined });
+  actions.push({ label: 'Mark', onSelect: () => open('mark') });
   return (
     <li
       ref={item}
@@ -244,34 +379,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
         {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}
       </span>{' '}
       <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
-      <span className="flex flex-wrap items-center gap-1">
-        {inFlight && (
-          <>
-            <Button type="button" variant="outline" size="sm" onClick={() => open('done')}>
-              Done
-            </Button>{' '}
-            <Button type="button" variant="outline" size="sm" onClick={() => open('escalate')}>
-              Escalate
-            </Button>{' '}
-            <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
-              Abandon
-            </Button>{' '}
-          </>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!attempt.review.available}
-          title={attempt.review.reason ?? undefined}
-          onClick={() => open('review')}
-        >
-          Review
-        </Button>{' '}
-        <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
-          Mark
-        </Button>
-      </span>
+      <CardActions issue={attempt.issue} label={`Actions for ${attempt.ticket}`} actions={actions} />
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>

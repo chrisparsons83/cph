@@ -218,13 +218,20 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
   );
 }
 
+/** What a Review needs from its Attempt: it names the Attempt and the Ticket the Review opens on. */
+export interface ReviewTarget {
+  id: string;
+  ticket: string;
+  issue: number | null;
+}
+
 /** Before a Review launch: shows the Router's Review pick and takes an Override Tier. */
-function ReviewView({
+export function ReviewView({
   attempt,
   onCancel,
   onLaunched,
 }: {
-  attempt: AttemptRow;
+  attempt: ReviewTarget;
   onCancel: () => void;
   onLaunched: (result: PageReviewResult) => void;
 }) {

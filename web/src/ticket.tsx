@@ -17,7 +17,16 @@ import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { PlanMenu, PrLine, ScoreLine, SessionNote, TicketChips } from './ticket-parts.tsx';
+import {
+  CardActions,
+  PlanMenu,
+  PrLine,
+  ScoreLine,
+  SessionNote,
+  StageMeter,
+  TicketChips,
+  type CardAction,
+} from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -59,7 +68,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           </a>
         </h2>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {ticket.stage !== null && <Badge>{ticket.stage}</Badge>}
+          {ticket.stage !== null && <StageMeter stage={ticket.stage} />}
           {!ticket.onBoard && <Badge className="border-warning">off the board</Badge>}
           <ScoreLine ticket={ticket} className="contents" />
         </div>
@@ -166,6 +175,19 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
   const { panel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { available, reason } = attempt.review;
+  const refused = attempt.escalation?.refused ?? null;
+  const actions: CardAction[] = [];
+  if (attempt.inFlight) {
+    actions.push(
+      { label: 'Done', onSelect: () => open('done') },
+      { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
+      { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+    );
+  }
+  actions.push({ label: 'Mark', onSelect: () => open('mark') });
+  if (!attempt.inFlight) {
+    actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined });
+  }
   return (
     <li
       data-attempt={attempt.id}
@@ -184,6 +206,9 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
         <span className="muted text-xs">
           {attempt.inFlight ? `in flight for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
         </span>
+        <span className="ml-auto">
+          <CardActions issue={attempt.issue} label={`Actions for ${attempt.ticket}`} actions={actions} />
+        </span>
       </div>
       <p className="muted flex flex-wrap gap-x-3 text-xs">
         <span>started {new Date(attempt.startedAt).toLocaleString()}</span>
@@ -191,36 +216,6 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       </p>
       {attempt.pr !== null && <PrLine pr={attempt.pr} mergedAt={attempt.pr.mergedAt} />}
       {attempt.reviewRun !== null && <ReviewLine review={attempt.reviewRun} />}
-      <div className="actions">
-        {attempt.inFlight && (
-          <>
-            <Button type="button" size="sm" onClick={() => open('done')}>
-              Done
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={(attempt.escalation?.refused ?? null) !== null}
-              title={attempt.escalation?.refused ?? undefined}
-              onClick={() => open('escalate')}
-            >
-              Escalate
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
-              Abandon
-            </Button>
-          </>
-        )}
-        <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
-          Mark
-        </Button>
-        {!attempt.inFlight && (
-          <Button type="button" variant={available ? 'default' : 'outline'} size="sm" disabled={!available} title={reason ?? undefined} onClick={() => open('review')}>
-            Review
-          </Button>
-        )}
-      </div>
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
       {!attempt.inFlight && reason !== null && <p className="muted text-xs">{reason}</p>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />

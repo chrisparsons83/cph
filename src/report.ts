@@ -82,6 +82,8 @@ export interface TicketStep {
 /** One Ticket's cost over all its Attempts, with the winning Attempt's cost beside it. */
 export interface TicketCostRow {
   ticket: string;
+  /** The Ticket's title as its newest Attempt recorded it, or null when the log predates that field. */
+  title: string | null;
   score: ScoreSummary;
   /** Every Attempt on the Ticket, in the order they started. */
   path: TicketStep[];
@@ -307,20 +309,36 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
   const inWindowTickets = new Set(inWindow.map((attempt) => attempt.ticket));
   return projection.tickets
     .filter((ticket) => inWindowTickets.has(ticket.key))
-    .map((ticket) => ({
-      ticket: ticket.key,
-      score: scoreOf(attempts.get(ticket.attemptIds[0]!)!),
-      path: ticket.attemptIds.map((id) => {
-        const attempt = attempts.get(id)!;
-        return { attempt: id, rowName: rowName(attempt), grade: attempt.grade };
-      }),
-      attempts: ticket.attemptIds.length,
-      cost: ticket.cost,
-      winning:
-        ticket.winning === null
-          ? null
-          : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
-    }));
+    .map((ticket) => {
+      const first = attempts.get(ticket.attemptIds[0]!)!;
+      let title: string | null = null;
+      for (let index = ticket.attemptIds.length - 1; index >= 0; index -= 1) {
+        title = ticketTitle(attempts.get(ticket.attemptIds[index]!)!);
+        if (title !== null) break;
+      }
+      return {
+        ticket: ticket.key,
+        title,
+        score: scoreOf(first),
+        path: ticket.attemptIds.map((id) => {
+          const attempt = attempts.get(id)!;
+          return { attempt: id, rowName: rowName(attempt), grade: attempt.grade };
+        }),
+        attempts: ticket.attemptIds.length,
+        cost: ticket.cost,
+        winning:
+          ticket.winning === null
+            ? null
+            : { attempt: ticket.winning.attempt, rowName: rowName(attempts.get(ticket.winning.attempt)!), cost: ticket.winning.cost },
+      };
+    });
+}
+
+/** The title an Attempt recorded for its Ticket, or null for an older event that carried none. */
+function ticketTitle(attempt: ProjectedAttempt): string | null {
+  const spec = attempt.started['spec'];
+  const title = typeof spec === 'object' && spec !== null ? (spec as Record<string, unknown>)['title'] : null;
+  return typeof title === 'string' && title !== '' ? title : null;
 }
 
 function scoreOf(attempt: ProjectedAttempt): ScoreSummary {

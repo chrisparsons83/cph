@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
 
 import { DOLLARS_NOTE, graderText, notional, planningText, quotaCell as quota, usd } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
-import { Button } from './components/ui/button.tsx';
+import { ReviewView } from './attempt-forms.tsx';
+import { Button, buttonVariants } from './components/ui/button.tsx';
+import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { reportQuery, type Cost, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
@@ -48,6 +51,7 @@ export function ReportView({
   if (data === undefined) return <p className="muted">Collecting…</p>;
 
   const windows = WINDOWS.includes(days) ? WINDOWS : [...WINDOWS, days].sort((a, b) => a - b);
+  const quotaMeasured = [...data.tiers, ...data.offLadder].reduce((sum, row) => sum + row.sevenDayMeasured, 0);
   return (
     <div className="space-y-6">
       <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg">
@@ -66,6 +70,12 @@ export function ReportView({
       <TierTable report={data} onTier={onTier} />
       <div className="space-y-1 text-sm">
         <p className="muted">{DOLLARS_NOTE}</p>
+        {quotaMeasured === 0 && (
+          <p className="muted">
+            No status-line quota sample covered this window&rsquo;s Attempts, so <strong>7d quota</strong> is blank. Set{' '}
+            <code>cph statusline</code> as Claude Code&rsquo;s status-line command to record it.
+          </p>
+        )}
         <p>{graderText(data.grader, data.priceTable)}</p>
         <p>{planningText(data.planning)}</p>
       </div>
@@ -93,7 +103,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
           <li
             key={`${item.reason}-${item.attempt}`}
             data-needs={item.attempt}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 card-row"
+            className="card-row flex flex-wrap items-center gap-x-2 gap-y-1"
           >
             {where(item)}{' '}
             {item.reason === 'unmarked' ? (
@@ -101,36 +111,42 @@ function NeedsYou({ report }: { report: ReportModel }) {
                 <span className="muted text-xs">
                   {item.closedTab ? 'tab closed' : 'end menu skipped'} {day(item.endedAt)}
                 </span>{' '}
-                <Link to="/report" search={true} hash={`mark-${item.attempt}`}>
+                <Link to="/recent" hash={`mark-${item.attempt}`} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                   Mark
                 </Link>
               </>
             ) : (
               <>
                 <span className="muted text-xs">done {day(item.endedAt)}, no Review yet</span>{' '}
-                <Link to="/report" search={true} hash={`review-${item.attempt}`}>
-                  Review
-                </Link>
+                <ReviewAction attempt={item.attempt} ticket={item.ticket} />
               </>
             )}
+            <TicketLink ticket={item.ticket} />
           </li>
         ))}
         {disagreements.map((item) => (
-          <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="card-row">
+          <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="card-row space-y-1">
             <details>
               <summary>
                 {where(item)} · Grade v1 {item.grade}, grader {item.graderGrade}
               </summary>
               <p className="muted mt-1 text-xs">{item.graderReason}</p>
             </details>
+            <TicketLink ticket={item.ticket} />
           </li>
         ))}
         {retroCandidates.map((item) => (
-          <li key={`retro-${item.attempt}`} data-needs={item.attempt} className="card-row">
-            {where(item)}{' '}
-            <span className="muted">retro candidate, environment Blame {item.inferred ? '(inferred)' : '(mine)'}</span>
-            {item.graderReason !== null && <>: {item.graderReason}</>}
-            <ul className="mt-1 space-y-1">
+          <li key={`retro-${item.attempt}`} data-needs={item.attempt} className="card-row space-y-1">
+            <div>
+              {where(item)}{' '}
+              <span className="muted">retro candidate, environment Blame {item.inferred ? '(inferred)' : '(mine)'}</span>
+              {item.graderReason !== null && <>: {item.graderReason}</>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <TicketLink ticket={item.ticket} />
+              {item.transcripts.length > 0 && <RetroPrompt transcripts={item.transcripts} />}
+            </div>
+            <ul className="space-y-1">
               {item.transcripts.map((path) => (
                 <li key={path} className="flex flex-wrap items-center gap-2">
                   <code>{path}</code>{' '}
@@ -149,6 +165,79 @@ function NeedsYou({ report }: { report: ReportModel }) {
         )}
       </ul>
     </section>
+  );
+}
+
+/**
+ * Starts this Attempt's Review from the report itself: the same form Recent opens, without
+ * leaving the page that said the Review was needed.
+ */
+function ReviewAction({ attempt, ticket }: { attempt: string; ticket: string }) {
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  return (
+    <>
+      {!open && (
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            setMessage(null);
+            setOpen(true);
+          }}
+        >
+          Review
+        </Button>
+      )}
+      {open && (
+        <ReviewView
+          attempt={{ id: attempt, ticket, issue: issueOf(ticket) }}
+          onCancel={() => setOpen(false)}
+          onLaunched={(result) => {
+            setOpen(false);
+            setMessage(`Review on ${result.tier}. Opening in Orca…`);
+          }}
+        />
+      )}
+      {message !== null && <span className="muted text-xs">{message}</span>}
+    </>
+  );
+}
+
+/** A link to the Ticket's detail page, where every action on its history lives. */
+function TicketLink({ ticket }: { ticket: string }) {
+  const target = /^([^/]+)\/([^#]+)#(\d+)$/.exec(ticket);
+  if (target === null) {
+    return null;
+  }
+  return (
+    <Link
+      to="/projects/$owner/$repo/tickets/$number"
+      params={{ owner: target[1]!, repo: target[2]!, number: target[3]! }}
+      className={buttonVariants({ variant: 'outline', size: 'sm' })}
+    >
+      Open ticket
+    </Link>
+  );
+}
+
+/**
+ * Copies the `/retro` command with every transcript path, so the skill reads the session that
+ * earned the retro instead of starting from the current one.
+ */
+function RetroPrompt({ transcripts }: { transcripts: string[] }) {
+  const prompt = `/retro ${transcripts.map((path) => (path.includes(' ') ? `"${path}"` : path)).join(' ')}`;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      title={prompt}
+      aria-label="Copy the /retro command with this Attempt's transcripts"
+      onClick={() => void navigator.clipboard?.writeText(prompt)}
+    >
+      Copy /retro command
+    </Button>
   );
 }
 
@@ -182,7 +271,21 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
             <TableHead key={key}>{label}</TableHead>
           ))}
           {COST_COLUMNS.map((label) => (
-            <TableHead key={label}>{label}</TableHead>
+            <TableHead key={label}>
+              {label === '~notional $' ? (
+                <span className="inline-flex items-center gap-1">
+                  {label}
+                  <NotionalInfo />
+                </span>
+              ) : label === '7d quota' ? (
+                <span className="inline-flex items-center gap-1">
+                  {label}
+                  <QuotaInfo />
+                </span>
+              ) : (
+                label
+              )}
+            </TableHead>
           ))}
         </TableRow>
       </TableHeader>
@@ -223,15 +326,32 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
               <TableHead>Ticket</TableHead>
               <TableHead>Score</TableHead>
               <TableHead>Tiers</TableHead>
-              <TableHead>7d quota</TableHead>
+              <TableHead>
+                <span className="inline-flex items-center gap-1">
+                  7d quota
+                  <QuotaInfo />
+                </span>
+              </TableHead>
               <TableHead>DeepSeek $</TableHead>
-              <TableHead>~notional $</TableHead>
+              <TableHead>
+                <span className="inline-flex items-center gap-1">
+                  ~notional $
+                  <NotionalInfo />
+                </span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {shown.map((ticket) => (
               <TableRow key={ticket.ticket}>
-                <TableCell className="whitespace-nowrap">{ticket.ticket}</TableCell>
+                <TableCell className="min-w-52 max-w-80 whitespace-normal">
+                  <span className="block font-medium">{ticket.ticket}</span>
+                  {ticket.title !== null && (
+                    <span className="muted block text-xs" title={ticket.title}>
+                      {ticket.title}
+                    </span>
+                  )}
+                </TableCell>
                 <TableCell>
                   {ticket.score.unscored ? (
                     <span className="muted">unscored</span>
@@ -250,7 +370,15 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                     </span>
                   ))}
                 </TableCell>
-                <TableCell>{withWinner(ticket, (cost) => quota(cost.sevenDayPct))}</TableCell>
+                <TableCell
+                  title={
+                    ticket.cost.sevenDayMeasured === 0
+                      ? 'No status-line quota sample covered this Ticket’s Attempts, so the dash is missing data, not zero.'
+                      : undefined
+                  }
+                >
+                  {withWinner(ticket, (cost) => quota(cost.sevenDayPct))}
+                </TableCell>
                 <TableCell>{withWinner(ticket, (cost) => usd(cost.deepseekUSD))}</TableCell>
                 <TableCell>{withWinner(ticket, (cost) => notional(cost.notionalCostUSD))}</TableCell>
               </TableRow>
@@ -262,11 +390,46 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
   );
 }
 
-/** The Ticket's total, then the winning Attempt's part in brackets once one has won. */
+/** What a dash in the quota column means: no status-line sample covered the Attempt. */
+function QuotaInfo() {
+  return (
+    <InfoTip label="About 7d quota">
+      <strong className="block">7d quota</strong>
+      <span className="muted">
+        Percentage points of Claude&rsquo;s 7-day subscription quota the Attempts used, measured from{' '}
+        <code>cph statusline</code> samples. A dash means no sample covered the Attempt: the data is missing, not zero.
+      </span>
+    </InfoTip>
+  );
+}
+
+/** What the notional column means, beside its heading in both cost tables. */
+function NotionalInfo() {
+  return (
+    <InfoTip label="About ~notional $">
+      <strong className="block">~notional $</strong>
+      <span className="muted">
+        Claude Code&rsquo;s own estimate of what this usage would cost at API prices. It is a size measure, not money, and is
+        never added to DeepSeek $.
+      </span>
+    </InfoTip>
+  );
+}
+
+/**
+ * The Ticket's total, then the winning Attempt's part in brackets once one has won. A Ticket
+ * with a single Attempt needs no bracket: the total is that Attempt's figure.
+ */
 function withWinner(ticket: TicketCostRow, part: (cost: Cost) => string): string {
-  return ticket.winning === null ? part(ticket.cost) : `${part(ticket.cost)} (${part(ticket.winning.cost)})`;
+  return ticket.winning === null || ticket.attempts < 2 ? part(ticket.cost) : `${part(ticket.cost)} (${part(ticket.winning.cost)})`;
 }
 
 function day(iso: string): string {
   return iso.slice(0, 10);
+}
+
+/** The issue number a Ticket key ends with, or null when the key is not `owner/repo#N`. */
+function issueOf(ticket: string): number | null {
+  const match = /#(\d+)$/.exec(ticket);
+  return match === null ? null : Number(match[1]);
 }
