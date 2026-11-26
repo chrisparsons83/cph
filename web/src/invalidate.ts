@@ -10,12 +10,13 @@ export function useInvalidateAttempts() {
   };
 }
 
-/** Everything an action on the page can change, the Project board included. */
+/** Everything an action on the page can change, the Project board and open Ticket included. */
 export function useInvalidateAfterAction() {
   const queryClient = useQueryClient();
   const attempts = useInvalidateAttempts();
   return () => {
     attempts();
     void queryClient.invalidateQueries({ queryKey: ['board'] });
+    void queryClient.invalidateQueries({ queryKey: ['ticket'] });
   };
 }

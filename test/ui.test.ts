@@ -314,7 +314,7 @@ test('cph ui serves the built page at the root and at deep links', async (t) => 
   t.after(() => env.cleanup());
 
   const ui = await env.startUi();
-  for (const path of ['', 'projects/acme/widgets']) {
+  for (const path of ['', 'projects/acme/widgets', 'projects/acme/widgets/tickets/7']) {
     const response = await fetch(new URL(path, ui.url));
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /text\/html/);

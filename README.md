@@ -33,6 +33,14 @@ how many of them have a **Needs-you** flag: an unmarked Attempt, a grader disagr
 candidate. A card carries those chips too. The flags are read over all of the Ticket's Attempts,
 not a Report window, and never move a Ticket between stages.
 
+A card's title opens its **Ticket detail page** (`/projects/<owner>/<repo>/tickets/<number>`),
+which holds the Ticket's whole history: every Attempt with its Tier and Route, Grade, end reason,
+Blame and elapsed time; each Review with its own Grade and Review result; its PRs; and the action
+forms for Triage, Grill, Implement or Diagnose, Done, Escalate, Abandon, Mark and Review. A
+sub-issue under a map or spec links to its detail page too. A Ticket the
+board no longer shows (a merge more than seven days old) still has its detail, marked **off the
+board**.
+
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** collects
 the Project's Attempts, Reviews and Planning sessions and nothing of other Projects; loading or
@@ -124,7 +132,10 @@ Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/board?repo=owner/repo` (every Ticket with its stage, plus the containers; collects
 nothing), `POST /api/board/refresh` (`{ repo }`: collects that Project, then answers with the
-board), `GET /api/in-flight`, `GET /api/recent`,
+board), `GET /api/ticket?repo=&issue=` (one Ticket's whole Attempt, Review and PR history, with
+`onBoard` and a null `stage` when the board no longer shows it, and the `map` a Wayfinder ticket
+sits under; a map or spec answers 404),
+`GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
 `POST /api/planning` (`{ button: new-idea|grill|triage, repo, issue?, map? }`),
