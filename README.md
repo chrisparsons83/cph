@@ -22,8 +22,8 @@ The page shows all six Ticket stages:
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
   the board was read, with **Done**, **Escalate**, **Abandon** and **Mark**;
 - **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
-  flight and how long it had run. An unmarked Attempt has a **Mark first** chip and a **Mark**
-  button, and a done one whose PR GitHub can't report has a **PR unknown** chip;
+  flight and how long it had run. An unmarked Attempt has a **Mark** button (Review waits for
+  it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
 - **PR open**, linking to the PR, with **Mark**; and
 - **Merged**, for seven days after the PR merged, linking to it and showing when it merged.
 

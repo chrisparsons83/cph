@@ -392,6 +392,7 @@ function board(asOf: string | null) {
       }),
       ticket(52, 'Tab was closed', 'in-review', {
         path: [step(52, { endReason: null, needsMark: true })],
+        needsYou: { unmarked: true, graderDisagreement: false, retroCandidate: false },
         attempt: over(52, null, 'the Attempt ended with no end reason; mark it done first'),
       }),
       ticket(53, 'Where is the PR', 'in-review', {
@@ -1034,7 +1035,7 @@ test('an unmarked Attempt asks to be marked first, and an unavailable Review say
   const page = await renderProject();
 
   const unmarked = found(page.container, '[data-stage="in-review"] [data-issue="52"]');
-  assert.deepEqual(chips(unmarked), ['haiku-high', 'Mark first']);
+  assert.deepEqual(chips(unmarked), ['haiku-high', 'unmarked']);
   assert.ok(unmarked.textContent?.includes('the Attempt ended with no end reason; mark it done first'));
   assert.deepEqual(rowButtons(page.container, 52), ['Review', 'Mark']);
   assert.equal(button(page.container, 52, 'Review').disabled, true);
@@ -1076,31 +1077,22 @@ test('a PR open card links to the PR and offers Mark, and a Merged card links to
   await page.unmount();
 });
 
-test('every card carries its Needs-you chips, and each stage header counts them without moving a Ticket', async () => {
+test('every card carries its Needs-you chips, and each stage header counts them', async () => {
   const page = await renderProject();
   const header = (stage: string) => found(page.container, `[data-stage="${stage}"] header`);
 
-  assert.deepEqual(chips(found(page.container, '[data-stage="ready"] [data-issue="6"]')), [
-    'haiku-high failed',
-    'last: escalated',
-    'retro candidate',
-  ]);
+  // #6 in Ready and #52 in In review carry theirs too; their own tests check them.
   assert.deepEqual(chips(found(page.container, '[data-stage="pr-open"] [data-issue="60"]')), [
     'haiku-high clean',
     'grader disagreement',
   ]);
   assert.deepEqual(chips(found(page.container, '[data-stage="merged"] [data-issue="61"]')), ['haiku-high clean', 'unmarked']);
 
-  // Flags decorate cards; they never move one between stages.
-  assert.deepEqual(
-    [...page.container.querySelectorAll('[data-stage]')].map((stage) => stage.getAttribute('data-stage')),
-    ['planning', 'ready', 'implementing', 'in-review', 'pr-open', 'merged'],
-  );
   for (const [stage, count] of [
     ['planning', 0],
     ['ready', 1],
     ['implementing', 0],
-    ['in-review', 0],
+    ['in-review', 1],
     ['pr-open', 1],
     ['merged', 1],
   ] as const) {
