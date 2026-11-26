@@ -165,12 +165,20 @@ export interface TicketAttempt extends AttemptRow {
 export interface TicketDetail extends Omit<BoardTicket, 'stage'> {
   /** Its Ticket stage, or null when the board would not give it one. */
   stage: TicketStage | null;
-  /** Whether the board shows the issue: as a Ticket card, a map or spec, or a sub-issue under one. */
+  /** Whether the board shows the Ticket: as its own card, or as a sub-issue under a map or spec. */
   onBoard: boolean;
   /** The Wayfinder map the board lists this issue under, which a Grill on it names; else null. */
   map: number | null;
   /** Every Attempt, in the order they started, with its Grade and Review. */
   attempts: TicketAttempt[];
+}
+
+/** What a Ticket's card fields are read against, beyond its issue and history. */
+interface TicketContext {
+  config: Config;
+  events: readonly StoredEvent[];
+  session: PlanningKind | null;
+  now: number;
 }
 
 /** Where a Ticket stands, as the stage ladder reads it. */
@@ -213,29 +221,25 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
 export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
   const state = readBoardState(repo, env, cwd, now);
   const history = historyOf(state.histories, issue);
-  const onCard = state.tickets.some((ticket) => ticket.issue === issue);
-  const container = state.containers.find((shown) => shown.number === issue) ?? null;
-  const parent = state.containers.find((shown) => shown.children.some((child) => child.number === issue)) ?? null;
   const entry = ticketEntry(state, repo, issue, history, env, cwd);
   if (entry === null) {
     throw new NotFound(`no Ticket #${issue} in ${repo}`);
   }
-  const { issue: found } = entry;
-  const ladder = placeTicket(history, found.labels, now);
-  // Wayfinder work is Planning whatever happened to it.
-  const placement: Placement | null = entry.wayfinder
-    ? { lastOutcome: null, enteredAt: null, ...(ladder ?? {}), stage: 'planning' }
-    : ladder;
-  // A container is not a Ticket, so it never takes a Ticket stage.
-  const stage = entry.container === null ? (placement?.stage ?? null) : null;
+  // A map or spec holds Tickets but is never one itself.
+  if (entry.container !== null) {
+    throw new NotFound(`#${issue} in ${repo} is a ${entry.container}, not a Ticket`);
+  }
+  const onCard = state.tickets.some((ticket) => ticket.issue === issue);
+  const parent = state.containers.find((shown) => shown.children.some((child) => child.number === issue)) ?? null;
+  const placement = placementOf(entry, history, now);
   return {
-    ...ticketFields(repo, found, history, stage, placement, {
+    ...ticketFields(repo, entry.issue, history, placement?.stage ?? null, placement, {
       config: state.config,
       events: state.events,
       session: state.sessions.get(issue) ?? null,
       now,
     }),
-    onBoard: onCard || container !== null || parent !== null,
+    onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
     attempts: ticketAttempts(history, state.events, state.config, now),
   };
@@ -283,11 +287,7 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
       return [];
     }
     const history = historyOf(histories, issue.number);
-    const ladder = placeTicket(history, issue.labels, now);
-    // Wayfinder work is Planning whatever happened to it.
-    const placement: Placement | null = entry.wayfinder
-      ? { lastOutcome: null, enteredAt: null, ...ladder, stage: 'planning' }
-      : ladder;
+    const placement = placementOf(entry, history, now);
     if (placement === null) {
       return [];
     }
@@ -324,6 +324,12 @@ function ticketEntry(
   return read === null ? null : (classifyIssues([read])[0] ?? null);
 }
 
+/** Where a Ticket stands on the stage ladder; Wayfinder work is Planning whatever happened to it. */
+function placementOf(entry: ClassifiedIssue, history: readonly ProjectedAttempt[], now: number): Placement | null {
+  const ladder = placeTicket(history, entry.issue.labels, now);
+  return entry.wayfinder ? { lastOutcome: null, enteredAt: null, ...ladder, stage: 'planning' } : ladder;
+}
+
 /** One Ticket's shared card fields, with a nullable stage so an off-board Ticket can carry them too. */
 function ticketFields(
   repo: string,
@@ -331,7 +337,7 @@ function ticketFields(
   history: readonly ProjectedAttempt[],
   stage: TicketStage | null,
   placement: Pick<Placement, 'lastOutcome' | 'enteredAt'> | null,
-  context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
+  context: TicketContext,
 ): Omit<TicketDetail, 'onBoard' | 'map' | 'attempts'> {
   const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
@@ -377,11 +383,10 @@ function ticketAttempts(
   now: number,
 ): TicketAttempt[] {
   return history.map((attempt) => {
-    const end = attempt.open ? now : Date.parse(endOf(attempt));
     return {
       ...attemptRow(attempt, events, config),
       grade: attempt.grade,
-      elapsedMs: Math.max(0, end - Date.parse(attempt.started.ts)),
+      elapsedMs: elapsedBetween(attempt.started.ts, attempt.open ? null : endOf(attempt), now),
       pr: boardPr(attempt),
       reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
     };
@@ -390,7 +395,6 @@ function ticketAttempts(
 
 /** The Review's own record: which Tier it ran on, how long it took and what it found. */
 function ticketReview(review: ProjectedReview, now: number): TicketReview {
-  const end = review.open ? now : Date.parse(review.ended?.ts ?? review.started.ts);
   return {
     id: review.id,
     attempt: review.attempt,
@@ -399,10 +403,15 @@ function ticketReview(review: ProjectedReview, now: number): TicketReview {
     open: review.open,
     startedAt: review.started.ts,
     endedAt: review.ended?.ts ?? null,
-    elapsedMs: Math.max(0, end - Date.parse(review.started.ts)),
+    elapsedMs: elapsedBetween(review.started.ts, review.open ? null : (review.ended?.ts ?? review.started.ts), now),
     grade: review.grade,
     result: review.reviewResult,
   };
+}
+
+/** From `startedAt` to `endedAt`, or to now while it has no end; never negative. */
+function elapsedBetween(startedAt: string, endedAt: string | null, now: number): number {
+  return Math.max(0, (endedAt === null ? now : Date.parse(endedAt)) - Date.parse(startedAt));
 }
 
 function boardTicket(
@@ -410,7 +419,7 @@ function boardTicket(
   issue: Issue,
   history: readonly ProjectedAttempt[],
   { stage, lastOutcome, enteredAt }: Placement,
-  context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
+  context: TicketContext,
 ): BoardTicket {
   return {
     ...ticketFields(repo, issue, history, stage, { lastOutcome, enteredAt }, context),

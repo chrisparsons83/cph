@@ -11,13 +11,13 @@ import {
   type TicketReview,
 } from './api.ts';
 import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
-import { PrLine, TicketChips } from './board.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
-import { duration, routeName } from './display.ts';
+import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
+import { PrLine, ScoreLine, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -46,12 +46,11 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
       setNotice(`${result.prompt} on the Planning Route. Opening in Orca…`);
     },
   });
-  const [owner = '', name = ''] = ticket.repo.split('/');
-  const { score, blockers, map } = ticket;
+  const { map } = ticket;
   return (
     <article className="space-y-5" data-ticket={ticket.issue}>
       <header className="space-y-2">
-        <Link to="/projects/$owner/$repo" params={{ owner, repo: name }} className="text-sm">
+        <Link to="/projects/$owner/$repo" params={repoParams(ticket.repo)} className="text-sm">
           ← {ticket.repo}
         </Link>
         <h2 className="break-words text-lg">
@@ -59,19 +58,11 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
             #{ticket.issue} {ticket.title}
           </a>
         </h2>
-        <p className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           {ticket.stage !== null && <Badge>{ticket.stage}</Badge>}
           {!ticket.onBoard && <Badge className="border-warning">off the board</Badge>}
-          <span>{score.unscored ? 'unscored' : `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`}</span>
-          <span>Starting Tier {ticket.startingTier.name}</span>
-          {blockers.allClosed ? (
-            <span className="muted">no open blockers</span>
-          ) : (
-            <span className="danger">
-              blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
-            </span>
-          )}
-        </p>
+          <ScoreLine ticket={ticket} className="contents" />
+        </div>
         <div className="flex flex-wrap items-center gap-1">
           {ticket.labels.map((label) => (
             <Badge key={label}>{label}</Badge>

@@ -295,7 +295,7 @@ test('reading one Ticket collects nothing, and a missing or unknown Ticket is re
   assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
 });
 
-test('a Wayfinder ticket shown under its map is on the board and names the map a Grill needs', async (t) => {
+test('a Wayfinder ticket shown under its map is on the board and names the map a Grill needs; the map has no detail', async (t) => {
   const env = setup(t);
   env.setIssues([ghIssue(5, ['wayfinder:map']), ghIssue(14, ['wayfinder:ticket'], { parent: { number: 5 } })]);
   const ui = await env.startUi();
@@ -304,7 +304,6 @@ test('a Wayfinder ticket shown under its map is on the board and names the map a
   assert.equal(child.onBoard, true);
   assert.equal(child.map, 5);
 
-  const map = await readTicket(ui, 5);
-  assert.equal(map.onBoard, true, 'the map itself is listed under Maps and specs');
-  assert.equal(map.map, null);
+  const map = await ui.getJson('api/ticket?repo=acme/widgets&issue=5');
+  assert.equal(map.status, 404, 'a map holds Tickets but is not one');
 });

@@ -10,28 +10,16 @@ import {
   type BoardContainer,
   type BoardTicket,
   type BuildKind,
-  type LastOutcome,
   type PagePlanningRequest,
-  type PlanningKind,
 } from './api.ts';
 import { AttemptPanel, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
-import { duration, routeName } from './display.ts';
+import { duration, repoParams, routeName } from './display.ts';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
+import { NEEDS_YOU_FLAGS, PrLine, ScoreLine, SessionChip, TicketChips } from './ticket-parts.tsx';
 
-const SESSION_LABELS: Record<PlanningKind, string> = { triage: 'triaging', grill: 'grilling' };
-const OUTCOME_LABELS: Record<LastOutcome, string> = { escalated: 'escalated', abandoned: 'abandoned', 'pr-closed': 'PR closed' };
-
-type NeedsYouFlag = keyof BoardTicket['needsYou'];
-/** The Needs-you flags' chips, in card order. The flags never move a Ticket between stages. */
-const NEEDS_YOU_LABELS: Record<NeedsYouFlag, string> = {
-  unmarked: 'unmarked',
-  graderDisagreement: 'grader disagreement',
-  retroCandidate: 'retro candidate',
-};
-const NEEDS_YOU_FLAGS = Object.keys(NEEDS_YOU_LABELS) as NeedsYouFlag[];
 
 /** Whether any Needs-you flag decorates a Ticket. */
 function flagged({ needsYou }: BoardTicket): boolean {
@@ -74,7 +62,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
       {planning.error && <p className="danger text-sm">{planning.error.message}</p>}
       {notice !== null && <Notice>{notice}</Notice>}
       <div className="space-y-6">
-        <PlanningStage tickets={inStage('planning')} containers={data.containers} onPlan={plan} />
+        <PlanningStage repo={data.repo} tickets={inStage('planning')} containers={data.containers} onPlan={plan} />
         <Stage stage="ready" title="Ready" tickets={inStage('ready')}>
           <Cards empty="Nothing ready.">
             {inStage('ready').map((ticket) => (
@@ -198,7 +186,17 @@ function Cards({ empty, children }: { empty: string; children: ReactNode[] }) {
 }
 
 /** Everything not yet ready for Build: the cards waiting on triage, then the Maps and specs. */
-function PlanningStage({ tickets, containers, onPlan }: { tickets: BoardTicket[]; containers: BoardContainer[]; onPlan: Plan }) {
+function PlanningStage({
+  repo,
+  tickets,
+  containers,
+  onPlan,
+}: {
+  repo: string;
+  tickets: BoardTicket[];
+  containers: BoardContainer[];
+  onPlan: Plan;
+}) {
   return (
     <Stage
       stage="planning"
@@ -238,7 +236,7 @@ function PlanningStage({ tickets, containers, onPlan }: { tickets: BoardTicket[]
         <h3 className="text-sm">Maps and specs</h3>
         <Cards empty="No open maps or specs.">
           {containers.map((container) => (
-            <ContainerItem key={container.number} container={container} onPlan={onPlan} />
+            <ContainerItem key={container.number} repo={repo} container={container} onPlan={onPlan} />
           ))}
         </Cards>
       </section>
@@ -246,8 +244,8 @@ function PlanningStage({ tickets, containers, onPlan }: { tickets: BoardTicket[]
   );
 }
 
-/** A Wayfinder map or spec with its open sub-issues. A map's own Wayfinder tickets can each be Grilled from here. */
-function ContainerItem({ container, onPlan }: { container: BoardContainer; onPlan: Plan }) {
+/** A Wayfinder map or spec with its open sub-issues, each linking to its detail page. A map's own Wayfinder tickets can each be Grilled from here. */
+function ContainerItem({ repo, container, onPlan }: { repo: string; container: BoardContainer; onPlan: Plan }) {
   const grillable = container.kind === 'map';
   return (
     <li data-container={container.number} className="card-row text-sm">
@@ -260,7 +258,7 @@ function ContainerItem({ container, onPlan }: { container: BoardContainer; onPla
         <ul className="space-y-1.5">
           {container.children.map((child) => (
             <li key={child.number} data-child={child.number} className="flex flex-wrap items-center gap-2">
-              <IssueLink number={child.number} title={child.title} url={child.url} />
+              <TicketLink repo={repo} issue={child.number} title={child.title} />
               <SessionChip session={child.session} />
               {grillable && (
                 <Button
@@ -282,21 +280,10 @@ function ContainerItem({ container, onPlan }: { container: BoardContainer; onPla
 }
 
 function ReadyCard({ ticket, onStart, children }: { ticket: BoardTicket; onStart: (kind: BuildKind) => void; children: ReactNode }) {
-  const { score, startingTier, blockers } = ticket;
   return (
     <li data-issue={ticket.issue} className="card-row space-y-1.5 py-2 text-sm">
       <TicketLink repo={ticket.repo} issue={ticket.issue} title={ticket.title} />
-      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-        <span>{score.unscored ? 'unscored' : `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`}</span>
-        <span>Starting Tier {startingTier.name}</span>
-        {blockers.allClosed ? (
-          <span className="muted">no open blockers</span>
-        ) : (
-          <span className="danger">
-            blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
-          </span>
-        )}
-      </p>
+      <ScoreLine ticket={ticket} className="flex flex-wrap gap-x-3 gap-y-1 text-xs" />
       <Chips>
         <TicketChips ticket={ticket} />
       </Chips>
@@ -497,55 +484,9 @@ function MergedCard({ ticket, onMessage }: AttemptCardProps) {
   );
 }
 
-/** The PR's link, with when it merged on a Merged card. */
-export function PrLine({ pr, mergedAt }: { pr: BoardTicket['pr']; mergedAt: string | null }) {
-  if (pr === null) {
-    return null;
-  }
-  const label = pr.number === null ? 'PR' : `PR #${pr.number}`;
-  return (
-    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {pr.url === null ? (
-        <span>{label}</span>
-      ) : (
-        <a href={pr.url} target="_blank" rel="noreferrer">
-          {label}
-        </a>
-      )}
-      {mergedAt !== null && (
-        <span>
-          merged <time dateTime={mergedAt}>{new Date(mergedAt).toLocaleString()}</time>
-        </span>
-      )}
-    </p>
-  );
-}
-
 /** A card's row of chips; it takes no room when there are none. */
 function Chips({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-1 empty:hidden">{children}</div>;
-}
-
-/** The open Planning session, then the Tiers and Grades that brought the Ticket here and how that ended. */
-export function TicketChips({ ticket }: { ticket: Pick<BoardTicket, 'session' | 'path' | 'lastOutcome' | 'needsYou'> }) {
-  return (
-    <>
-      <SessionChip session={ticket.session} />
-      {ticket.path.map((step) => (
-        <Badge key={step.attempt}>{step.grade === null ? step.rowName : `${step.rowName} ${step.grade}`}</Badge>
-      ))}
-      {ticket.lastOutcome !== null && <Badge className="border-warning">last: {OUTCOME_LABELS[ticket.lastOutcome]}</Badge>}
-      {NEEDS_YOU_FLAGS.filter((flag) => ticket.needsYou[flag]).map((flag) => (
-        <Badge key={flag} className="border-warning">
-          {NEEDS_YOU_LABELS[flag]}
-        </Badge>
-      ))}
-    </>
-  );
-}
-
-function SessionChip({ session }: { session: PlanningKind | null }) {
-  return session === null ? null : <Badge className="border-ring">{SESSION_LABELS[session]}</Badge>;
 }
 
 /** The triage roles a Planning card names. An issue with no role at all still needs triage. */
@@ -561,11 +502,10 @@ function triageRoles(labels: string[]): string[] {
 
 /** A Ticket card's title, linking to its detail page. */
 function TicketLink({ repo, issue, title }: { repo: string; issue: number; title: string }) {
-  const [owner = '', name = ''] = repo.split('/');
   return (
     <Link
       to="/projects/$owner/$repo/tickets/$number"
-      params={{ owner, repo: name, number: String(issue) }}
+      params={{ ...repoParams(repo), number: String(issue) }}
       className="mr-auto min-w-0 break-words"
     >
       #{issue} {title}

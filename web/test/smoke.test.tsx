@@ -1315,8 +1315,9 @@ test('Needs you items link to their action: the mark form, the Review, the disag
   await page.unmount();
 });
 
-test('a board card links to its Ticket detail page', async () => {
+test('a board card, and a sub-issue under a map or spec, links to its Ticket detail page', async () => {
   const page = await renderProject();
+  assert.ok(page.container.querySelector('[data-child="14"] a[href="/projects/acme/widgets/tickets/14"]'), 'a map sub-issue links to its detail');
   const link = found(page.container, 'a[href="/projects/acme/widgets/tickets/40"]');
   assert.match(link.textContent ?? '', /#40 Still being built/);
 
