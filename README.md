@@ -13,7 +13,7 @@ default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WS
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
 project (an Orca repo with a GitHub remote; others are hidden) to see its **Project board**: its
 Tickets by Ticket stage, from the open issues (read through your `gh` login) and the event log.
-The page shows the first four Ticket stages so far:
+The page shows all six Ticket stages:
 
 - **Planning**: everything not ready for Build, as **Needs triage** cards (no triage label,
   `needs-triage` or `needs-info`) and **Maps and specs**, each with its open sub-issues;
@@ -22,11 +22,16 @@ The page shows the first four Ticket stages so far:
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
   the board was read, with **Done**, **Escalate**, **Abandon** and **Mark**;
 - **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
-  flight and how long it had run. An unmarked Attempt has a **Mark first** chip and a **Mark**
-  button, and a done one whose PR GitHub can't report has a **PR unknown** chip.
+  flight and how long it had run. An unmarked Attempt has a **Mark** button (Review waits for
+  it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
+- **PR open**, linking to the PR, with **Mark**; and
+- **Merged**, for seven days after the PR merged, linking to it and showing when it merged.
 
 A card's buttons open the same forms as the lists above the board. Where Escalate or Review is
-refused, the button is disabled and the card says why.
+refused, the button is disabled and the card says why. Each stage header counts its Tickets and
+how many of them have a **Needs-you** flag: an unmarked Attempt, a grader disagreement, or a retro
+candidate. A card carries those chips too. The flags are read over all of the Ticket's Attempts,
+not a Report window, and never move a Ticket between stages.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** collects
