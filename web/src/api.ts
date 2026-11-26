@@ -39,6 +39,7 @@ export type {
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketDetail, TicketReview } from '../../src/board.ts';
 export type { PlanningKind } from '../../src/pending.ts';
+export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
 export type { NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';

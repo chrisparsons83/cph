@@ -23,7 +23,7 @@ import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
-import type { PlanningKind } from './pending.js';
+import { PLANNING_KINDS, type PlanningKind } from './pending.js';
 import {
   DOLLARS_NOTE,
   graderText,
@@ -354,7 +354,7 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
     const started = Date.parse(session.started.ts);
     return started >= from.getTime() && started <= now.getTime();
   });
-  const byKind: Record<PlanningKind, number> = { grill: 0, triage: 0, wayfinder: 0 };
+  const byKind = Object.fromEntries(PLANNING_KINDS.map((kind) => [kind, 0])) as Record<PlanningKind, number>;
   let tokens = 0;
   let notionalCostUSD = 0;
   const used: number[] = [];

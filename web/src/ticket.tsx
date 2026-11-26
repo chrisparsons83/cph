@@ -17,7 +17,7 @@ import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { PlanMenu, PrLine, ScoreLine, TicketChips } from './ticket-parts.tsx';
+import { PlanMenu, PrLine, ScoreLine, SessionNote, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -101,7 +101,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
             >
               Triage now
             </Button>
-            {ticket.session !== null && <span className="muted text-xs">a {ticket.session} session is open</span>}
+            <SessionNote session={ticket.session} />
           </div>
         )}
         {map !== null && (

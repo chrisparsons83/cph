@@ -127,10 +127,10 @@ and link the issue. **Triage queue** on the Planning header opens `/triage` for 
 with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
 
 The pending launch is keyed `owner/repo#<issue>` for a session about one issue (a Ticket or a
-Wayfinder ticket) and `worktree:<path>` otherwise (Orca's WSL UNC paths are read as their `/home/...` spelling). At most
-one Planning session per Ticket: while one is open, or its launch still waits for its tab, the
-Plan menu is disabled and shows the session's kind, and any second Plan action for that Ticket is
-refused.
+Wayfinder ticket) and `worktree:<path>` otherwise (Orca's WSL UNC paths are read as their
+`/home/...` spelling). At most one Planning session per Ticket: while one is open the Plan menu is
+disabled and shows the session's kind, and while one is open or its launch still waits for its tab
+any second Plan action for that Ticket is refused.
 
 When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
 launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`

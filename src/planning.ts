@@ -78,18 +78,7 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
   if (ticket === null || map === null) {
     throw new NotPlannable('a Grill needs both the wayfinder map and the ticket');
   }
-  const plan: SessionPlan = { kind: 'grill', issue: ticket, prompt: `/wayfinder ${map} ${ticket}` };
-  return writeAndLaunch(pendingLaunchKey(project.repo, ticket), `#${ticket}`, plan, project, options, (launch) => [
-    ...worktreeCreateArgs(project, `grill-${ticket}`),
-    '--issue',
-    String(ticket),
-    '--agent',
-    orcaAgentFor(launch.route),
-    '--surface',
-    'terminal',
-    '--prompt',
-    plan.prompt,
-  ]);
+  return launchInIssueWorktree({ kind: 'grill', issue: ticket, prompt: `/wayfinder ${map} ${ticket}` }, project, options);
 }
 
 /**
@@ -107,9 +96,18 @@ function launchIssueSession(
   if (issue === null) {
     throw new NotPlannable(`a ${kind} session needs the issue it is about`);
   }
-  const plan: SessionPlan = { kind, issue, prompt: `${command} ${issue}` };
+  return launchInIssueWorktree({ kind, issue, prompt: `${command} ${issue}` }, project, options);
+}
+
+/** Starts the session in a fresh worktree named `<kind>-<issue>` and linked to the issue, keyed by the issue. */
+function launchInIssueWorktree(
+  plan: SessionPlan & { issue: number },
+  project: Project,
+  options: PlanningOptions,
+): { launch: PendingSession } {
+  const { issue } = plan;
   return writeAndLaunch(pendingLaunchKey(project.repo, issue), `#${issue}`, plan, project, options, (launch) => [
-    ...worktreeCreateArgs(project, `${kind}-${issue}`),
+    ...worktreeCreateArgs(project, `${plan.kind}-${issue}`),
     '--issue',
     String(issue),
     '--agent',

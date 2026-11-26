@@ -1,4 +1,4 @@
-import type { BoardTicket, LastOutcome, PlanningKind } from './api.ts';
+import type { BoardTicket, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 
@@ -78,9 +78,14 @@ export function SessionChip({ session }: { session: PlanningKind | null }) {
   return session === null ? null : <Badge className="border-ring">{SESSION_LABELS[session]}</Badge>;
 }
 
+/** Says which Planning session is open for a Ticket, beside the actions it disables. */
+export function SessionNote({ session }: { session: PlanningKind | null }) {
+  return session === null ? null : <span className="muted text-xs">a {session} session is open</span>;
+}
+
 /** The one action a Plan button starts: Triage, Grill this issue or Send to wayfinder. */
 export interface PlanAction {
-  button: 'triage' | 'grill-issue' | 'wayfinder';
+  button: Extract<PlanningButton, 'triage' | 'grill-issue' | 'wayfinder'>;
   issue: number;
 }
 
@@ -116,7 +121,7 @@ export function PlanMenu({
       {action('triage', 'Triage', true)}
       {action('grill-issue', 'Grill this issue')}
       {action('wayfinder', 'Send to wayfinder')}
-      {session !== null && <span className="muted text-xs">a {session} session is open</span>}
+      <SessionNote session={session} />
     </div>
   );
 }
