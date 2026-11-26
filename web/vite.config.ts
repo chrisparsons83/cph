@@ -15,7 +15,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    // `vite --config web/vite.config.ts` for front-end work, with `cph ui` serving the API.
+    // Only needed when Vite runs on its own; `cph ui --dev` serves the API itself.
     proxy: { '/api': 'http://127.0.0.1:4747' },
   },
 });

@@ -48,6 +48,7 @@ interface ReportBody {
   planning: { sessions: number };
   tickets: Array<{
     ticket: string;
+    title: string | null;
     score: { size: string | null; verifiable: boolean | null; unscored: boolean };
     path: Array<{ attempt: string; rowName: string; grade: string | null }>;
     winning: { attempt: string } | null;
@@ -89,6 +90,7 @@ test('the report API returns the report model over the last 7 days, or the days 
 
   assert.deepEqual(report.tickets.map((ticket) => ticket.ticket), ['acme/widgets#2', 'acme/widgets#4']);
   const [two] = report.tickets;
+  assert.equal(two?.title, 'Ticket 2', 'the Ticket title comes from the Attempt that recorded it');
   assert.deepEqual(two?.score, { size: 'M', verifiable: false, unscored: false });
   assert.deepEqual(two?.path, [
     { attempt: 'att_esc', rowName: 'sonnet-high', grade: 'failed' },
@@ -99,6 +101,7 @@ test('the report API returns the report model over the last 7 days, or the days 
   const month = (await ui.getJson('api/report?days=30')).body as ReportBody;
   assert.equal(month.window.days, 30);
   const old = month.tickets.find((ticket) => ticket.ticket === 'acme/widgets#1');
+  assert.equal(old?.title, 'Ticket 1');
   assert.deepEqual(old?.score, { size: null, verifiable: null, unscored: true });
 });
 

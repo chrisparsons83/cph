@@ -1,18 +1,22 @@
 import { spawn } from 'node:child_process';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+
+import type { ViteDevServer } from 'vite';
 
 import type { CommandContext } from './end-commands.js';
 import { CphError, messageOf } from './errors.js';
 import { DEFAULT_UI_HOST, isWildcard, parseUiHost, wildcardError } from './ui-host.js';
-import { createUiServer } from './ui-server.js';
+import { createUiServer, type UiServerOptions } from './ui-server.js';
 
 export const DEFAULT_UI_PORT = 4747;
 
 /**
- * `cph ui [--port N] [--host ADDRESS] [--no-open]`: serves the page on localhost (and on the given
- * Tailscale address as well) and opens the browser, then runs until interrupted.
+ * `cph ui [--port N] [--host ADDRESS] [--no-open] [--dev]`: serves the page on localhost (and on
+ * the given Tailscale address as well) and opens the browser, then runs until interrupted. In
+ * dev, Vite serves `web/` through the same server, so changes hot-reload without a build.
  */
 export async function runUi(args: string[], context: CommandContext): Promise<number> {
   const { values } = parseArgs({
@@ -22,6 +26,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
       port: { type: 'string' },
       host: { type: 'string' },
       'no-open': { type: 'boolean' },
+      dev: { type: 'boolean' },
     },
   });
   const port = values.port === undefined ? DEFAULT_UI_PORT : Number(values.port);
@@ -30,7 +35,40 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
   }
   const host = parseUiHost(values.host ?? DEFAULT_UI_HOST);
 
-  const server = createUiServer({ env: context.env, cwd: context.cwd, host });
+  let vite: ViteDevServer | undefined;
+  const devPage: UiServerOptions['devPage'] =
+    values.dev === true
+      ? (request, response) => {
+          if (vite === undefined) {
+            response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+            response.end('The Vite dev server is still starting; reload shortly.\n');
+            return;
+          }
+          vite.middlewares(request, response, () => {
+            response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+            response.end('Not found.\n');
+          });
+        }
+      : undefined;
+  const options: UiServerOptions = {
+    env: context.env,
+    cwd: context.cwd,
+    host,
+    ...(devPage === undefined ? {} : { devPage }),
+  };
+  const server = createUiServer(options);
+  if (values.dev === true) {
+    try {
+      const { createServer } = await import('vite');
+      vite = await createServer({
+        configFile: fileURLToPath(new URL('../web/vite.config.ts', import.meta.url)),
+        server: { middlewareMode: true, allowedHosts: true, ws: { server } },
+        appType: 'spa',
+      });
+    } catch (error) {
+      throw new CphError(`cph ui --dev could not start Vite; run pnpm install in the cph checkout: ${messageOf(error)}`);
+    }
+  }
   const bound = await listen(server, port, host.bind);
   // A name such as `0` or `0x0` resolves to every interface; refuse it now that the socket says so.
   if (isWildcard(bound.address)) {
@@ -43,7 +81,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
   // The phone's address isn't one this machine's own browser can always reach (WSL's mirrored
   // networking only forwards loopback from Windows), so loopback keeps serving alongside it.
   if (!isLoopback(bound.address)) {
-    const local = createUiServer({ env: context.env, cwd: context.cwd, host });
+    const local = createUiServer(options);
     try {
       await listen(local, bound.port, DEFAULT_UI_HOST);
     } catch (error) {
@@ -64,7 +102,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
 
   await new Promise<void>((resolve) => {
     const stop = (): void => {
-      void Promise.all(servers.map(close)).then(() => resolve());
+      void Promise.all([vite?.close(), ...servers.map(close)]).then(() => resolve());
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
