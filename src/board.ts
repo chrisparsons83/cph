@@ -203,7 +203,7 @@ function boardTicket(
   context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
 ): BoardTicket {
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
-  const acting = history.find((attempt) => attempt.open) ?? openReview(history) ?? history.at(-1);
+  const subject = cardAttempt(history);
   return {
     key: `${repo}#${issue.number}`,
     repo,
@@ -233,7 +233,7 @@ function boardTicket(
     enteredAt,
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
-    attempt: acting === undefined ? null : attemptRow(acting, context.events, context.config),
+    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
   };
 }
 
@@ -318,8 +318,18 @@ function openReview(history: readonly ProjectedAttempt[]): ProjectedAttempt | un
   return history.find((attempt) => attempt.review?.open === true);
 }
 
+/** The Attempt a Review is about: the one under Review, else the newest. */
+function reviewSubject(history: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
+  return openReview(history) ?? history.at(-1);
+}
+
+/** The Attempt a card's actions are about: the one in flight, else the Review's subject. */
+function cardAttempt(history: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
+  return history.find((attempt) => attempt.open) ?? reviewSubject(history);
+}
+
 function boardReview(history: readonly ProjectedAttempt[]): BoardReview | null {
-  const subject = openReview(history) ?? history.at(-1);
+  const subject = reviewSubject(history);
   if (subject === undefined) {
     return null;
   }

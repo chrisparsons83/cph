@@ -19,7 +19,7 @@ import {
   type RouteChoice,
   type Size,
 } from './api.ts';
-import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
+import { AttemptPanel, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
@@ -60,7 +60,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
       <RefreshBar repo={repo} asOf={data.asOf} />
       {error && <p className="danger text-sm">{error.message}</p>}
       {planning.error && <p className="danger text-sm">{planning.error.message}</p>}
-      {notice !== null && <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{notice}</p>}
+      {notice !== null && <Notice>{notice}</Notice>}
       <div className="space-y-6">
         <PlanningStage tickets={inStage('planning')} containers={data.containers} onPlan={plan} />
         <Stage stage="ready" title="Ready" count={inStage('ready').length}>
@@ -108,6 +108,10 @@ export function ProjectBoard({ repo }: { repo: string }) {
       </div>
     </div>
   );
+}
+
+function Notice({ children }: { children: ReactNode }) {
+  return <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{children}</p>;
 }
 
 /** Sweeps the Project on request, and says when its work was last observed. */
@@ -285,36 +289,75 @@ interface AttemptCardProps {
   onMessage: (message: string | null) => void;
 }
 
-/** The Attempt in flight, on its Tier and Route, with the actions that end or correct it. */
-function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
-  // Only an Attempt puts a Ticket in this stage.
-  const attempt = ticket.attempt!;
-  const { panel, open, close } = useAttemptPanel(onMessage);
-  const refused = attempt.escalation?.refused ?? null;
+/** The frame both Attempt cards share: the issue, its chips, the card's buttons and the open form. */
+function AttemptCard({
+  ticket,
+  attempt,
+  panel,
+  onClose,
+  body,
+  chips,
+  actions,
+  footer,
+}: {
+  ticket: BoardTicket;
+  attempt: AttemptRow;
+  panel: Panel | null;
+  onClose: (message?: string) => void;
+  body?: ReactNode;
+  chips?: ReactNode;
+  actions: ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <li data-issue={ticket.issue} className="card-row space-y-1.5 py-2 text-sm">
       <IssueLink number={ticket.issue} title={ticket.title} url={ticket.url} />
-      <AttemptLine attempt={attempt} elapsedMs={ticket.elapsedMs} />
+      {body}
       <Chips>
         <TicketChips ticket={ticket} />
+        {chips}
       </Chips>
-      <div className="actions">
-        <Button type="button" size="sm" onClick={() => open('done')}>
-          Done
-        </Button>
-        <Button type="button" variant="outline" size="sm" disabled={refused !== null} title={refused ?? undefined} onClick={() => open('escalate')}>
-          Escalate
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
-          Abandon
-        </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
-          Mark
-        </Button>
-      </div>
-      {refused !== null && <p className="muted text-xs">{refused}</p>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
+      <div className="actions empty:hidden">{actions}</div>
+      {footer}
+      <AttemptPanel attempt={attempt} panel={panel} onClose={onClose} />
     </li>
+  );
+}
+
+/** The Attempt in flight, on its Tier and Route, with the actions that end or correct it. */
+function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
+  const { panel, open, close } = useAttemptPanel(onMessage);
+  const { attempt } = ticket;
+  // Only an Attempt puts a Ticket in this stage.
+  if (attempt === null) {
+    return null;
+  }
+  const refused = attempt.escalation?.refused ?? null;
+  return (
+    <AttemptCard
+      ticket={ticket}
+      attempt={attempt}
+      panel={panel}
+      onClose={close}
+      body={<AttemptLine attempt={attempt} elapsedMs={ticket.elapsedMs} />}
+      actions={
+        <>
+          <Button type="button" size="sm" onClick={() => open('done')}>
+            Done
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={refused !== null} title={refused ?? undefined} onClick={() => open('escalate')}>
+            Escalate
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
+            Abandon
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
+            Mark
+          </Button>
+        </>
+      }
+      footer={refused !== null && <p className="muted text-xs">{refused}</p>}
+    />
   );
 }
 
@@ -333,43 +376,52 @@ function AttemptLine({ attempt, elapsedMs }: { attempt: AttemptRow; elapsedMs: n
  * ended with no end reason.
  */
 function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
-  // Only an Attempt puts a Ticket in this stage.
-  const attempt = ticket.attempt!;
-  const { review, pr, elapsedMs } = ticket;
   const { panel, open, close } = useAttemptPanel(onMessage);
+  const { attempt, review, pr, elapsedMs } = ticket;
+  // Only an Attempt puts a Ticket in this stage.
+  if (attempt === null) {
+    return null;
+  }
   const reviewing = review?.open === true ? review : null;
   const unmarked = attempt.endReason === null;
   const prUnknown = reviewing === null && attempt.endReason === 'done' && (pr?.state ?? null) === null;
   const { available, reason } = attempt.review;
   return (
-    <li data-issue={ticket.issue} className="card-row space-y-1.5 py-2 text-sm">
-      <IssueLink number={ticket.issue} title={ticket.title} url={ticket.url} />
-      {reviewing !== null && (
-        <p className="text-xs">
-          Review in flight on {reviewing.tier}
-          {elapsedMs !== null && ` for ${duration(elapsedMs)}`}
-        </p>
-      )}
-      <Chips>
-        <TicketChips ticket={ticket} />
-        {unmarked && <Badge className="border-warning">Mark first</Badge>}
-        {prUnknown && <Badge>PR unknown</Badge>}
-      </Chips>
-      <div className="actions empty:hidden">
-        {reviewing === null && (
-          <Button type="button" variant={available ? 'default' : 'outline'} size="sm" disabled={!available} title={reason ?? undefined} onClick={() => open('review')}>
-            Review
-          </Button>
-        )}
-        {unmarked && (
-          <Button type="button" size="sm" onClick={() => open('mark')}>
-            Mark
-          </Button>
-        )}
-      </div>
-      {reviewing === null && reason !== null && <p className="muted text-xs">{reason}</p>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
-    </li>
+    <AttemptCard
+      ticket={ticket}
+      attempt={attempt}
+      panel={panel}
+      onClose={close}
+      body={
+        reviewing !== null && (
+          <p className="text-xs">
+            Review in flight on {reviewing.tier}
+            {elapsedMs !== null && ` for ${duration(elapsedMs)}`}
+          </p>
+        )
+      }
+      chips={
+        <>
+          {unmarked && <Badge className="border-warning">Mark first</Badge>}
+          {prUnknown && <Badge>PR unknown</Badge>}
+        </>
+      }
+      actions={
+        <>
+          {reviewing === null && (
+            <Button type="button" variant={available ? 'default' : 'outline'} size="sm" disabled={!available} title={reason ?? undefined} onClick={() => open('review')}>
+              Review
+            </Button>
+          )}
+          {unmarked && (
+            <Button type="button" size="sm" onClick={() => open('mark')}>
+              Mark
+            </Button>
+          )}
+        </>
+      }
+      footer={reviewing === null && reason !== null && <p className="muted text-xs">{reason}</p>}
+    />
   );
 }
 
