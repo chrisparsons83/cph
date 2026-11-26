@@ -398,8 +398,9 @@ test('a merged Ticket shows for seven days, then drops off without returning to 
     ended(env, attempt, ago(endedDays));
   };
   // Merged inside and outside the window, by the PR's own merge time.
+  const mergedAt = ago(6);
   done('att_1', 1, 20);
-  observed(env, 'att_1', ago(19), { state: 'merged', mergedAt: ago(6) });
+  observed(env, 'att_1', ago(19), { state: 'merged', mergedAt });
   done('att_2', 2, 1);
   observed(env, 'att_2', ago(0.5), { state: 'merged', mergedAt: ago(8) });
   // With no merge time the Attempt's end counts.
@@ -423,6 +424,13 @@ test('a merged Ticket shows for seven days, then drops off without returning to 
     [5, 'merged'],
     [1, 'merged'],
   ]);
+  assert.deepEqual(card(board, 1)['pr'], {
+    state: 'merged',
+    number: 50,
+    url: 'https://github.com/acme/widgets/pull/50',
+    mergedAt,
+  });
+  assert.equal(card(board, 1)['enteredAt'], mergedAt, 'Merged is timed by the merge, not the end');
 });
 
 test('an escalated or abandoned Attempt, or a PR closed unmerged, returns the Ticket to Ready or Planning', async (t) => {

@@ -31,6 +31,11 @@ const SESSION_LABELS: Record<PlanningKind, string> = { triage: 'triaging', grill
 const OUTCOME_LABELS: Record<LastOutcome, string> = { escalated: 'escalated', abandoned: 'abandoned', 'pr-closed': 'PR closed' };
 const OFF_LADDER = 'off-ladder';
 
+/** Whether any Needs-you flag decorates a Ticket. The flags never move it between stages. */
+function flagged({ needsYou }: BoardTicket): boolean {
+  return needsYou.unmarked || needsYou.graderDisagreement || needsYou.retroCandidate;
+}
+
 type Plan = (request: Omit<PagePlanningRequest, 'repo'>) => void;
 
 /**
@@ -55,6 +60,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
 
   if (data === undefined) return error ? <p className="danger">{error.message}</p> : <p className="muted">Loading the board…</p>;
   const inStage = (stage: BoardTicket['stage']) => data.tickets.filter((ticket) => ticket.stage === stage);
+  const needsYou = (stage: BoardTicket['stage']) => inStage(stage).filter(flagged).length;
   return (
     <div className="space-y-4">
       <RefreshBar repo={repo} asOf={data.asOf} />
@@ -62,8 +68,13 @@ export function ProjectBoard({ repo }: { repo: string }) {
       {planning.error && <p className="danger text-sm">{planning.error.message}</p>}
       {notice !== null && <Notice>{notice}</Notice>}
       <div className="space-y-6">
-        <PlanningStage tickets={inStage('planning')} containers={data.containers} onPlan={plan} />
-        <Stage stage="ready" title="Ready" count={inStage('ready').length}>
+        <PlanningStage
+          tickets={inStage('planning')}
+          containers={data.containers}
+          needsYou={needsYou('planning')}
+          onPlan={plan}
+        />
+        <Stage stage="ready" title="Ready" count={inStage('ready').length} needsYou={needsYou('ready')}>
           <Cards empty="Nothing ready.">
             {inStage('ready').map((ticket) => (
               <ReadyCard
@@ -91,17 +102,31 @@ export function ProjectBoard({ repo }: { repo: string }) {
             ))}
           </Cards>
         </Stage>
-        <Stage stage="implementing" title="Implementing" count={inStage('implementing').length}>
+        <Stage stage="implementing" title="Implementing" count={inStage('implementing').length} needsYou={needsYou('implementing')}>
           <Cards empty="Nothing in flight.">
             {inStage('implementing').map((ticket) => (
               <ImplementingCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
             ))}
           </Cards>
         </Stage>
-        <Stage stage="in-review" title="In review" count={inStage('in-review').length}>
+        <Stage stage="in-review" title="In review" count={inStage('in-review').length} needsYou={needsYou('in-review')}>
           <Cards empty="Nothing in review.">
             {inStage('in-review').map((ticket) => (
               <InReviewCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+            ))}
+          </Cards>
+        </Stage>
+        <Stage stage="pr-open" title="PR open" count={inStage('pr-open').length} needsYou={needsYou('pr-open')}>
+          <Cards empty="No PR open.">
+            {inStage('pr-open').map((ticket) => (
+              <FinalCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+            ))}
+          </Cards>
+        </Stage>
+        <Stage stage="merged" title="Merged" count={inStage('merged').length} needsYou={needsYou('merged')}>
+          <Cards empty="Nothing merged this week.">
+            {inStage('merged').map((ticket) => (
+              <FinalCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
             ))}
           </Cards>
         </Stage>
@@ -143,12 +168,14 @@ function Stage({
   stage,
   title,
   count,
+  needsYou,
   actions,
   children,
 }: {
   stage: BoardTicket['stage'];
   title: string;
   count: number;
+  needsYou: number;
   actions?: ReactNode;
   children: ReactNode;
 }) {
@@ -158,6 +185,7 @@ function Stage({
         <h2 className="mr-auto">
           {title} <span className="muted font-normal">{count}</span>
         </h2>
+        <Badge className={needsYou === 0 ? 'muted' : 'border-warning'}>{needsYou} needs you</Badge>
         {actions}
       </header>
       {children}
@@ -170,12 +198,23 @@ function Cards({ empty, children }: { empty: string; children: ReactNode[] }) {
 }
 
 /** Everything not yet ready for Build: the cards waiting on triage, then the Maps and specs. */
-function PlanningStage({ tickets, containers, onPlan }: { tickets: BoardTicket[]; containers: BoardContainer[]; onPlan: Plan }) {
+function PlanningStage({
+  tickets,
+  containers,
+  needsYou,
+  onPlan,
+}: {
+  tickets: BoardTicket[];
+  containers: BoardContainer[];
+  needsYou: number;
+  onPlan: Plan;
+}) {
   return (
     <Stage
       stage="planning"
       title="Planning"
       count={tickets.length}
+      needsYou={needsYou}
       actions={
         <>
           <Button type="button" size="sm" aria-label="New idea" onClick={() => onPlan({ button: 'new-idea' })}>
@@ -425,6 +464,56 @@ function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
   );
 }
 
+/** A finished Ticket: its PR, and on PR open Mark to correct the Attempt's end; Merged also shows when. */
+function FinalCard({ ticket, onMessage }: AttemptCardProps) {
+  const { panel, open, close } = useAttemptPanel(onMessage);
+  const { attempt, pr } = ticket;
+  // Every Ticket in these stages got there through an Attempt.
+  if (attempt === null) {
+    return null;
+  }
+  return (
+    <AttemptCard
+      ticket={ticket}
+      attempt={attempt}
+      panel={panel}
+      onClose={close}
+      body={<PrLine pr={pr} mergedAt={ticket.stage === 'merged' ? (pr?.mergedAt ?? ticket.enteredAt) : null} />}
+      actions={
+        ticket.stage === 'pr-open' ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
+            Mark
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
+/** The PR's link, with when it merged on a Merged card. */
+function PrLine({ pr, mergedAt }: { pr: BoardTicket['pr']; mergedAt: string | null }) {
+  if (pr === null) {
+    return null;
+  }
+  const label = pr.number === null ? 'PR' : `PR #${pr.number}`;
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      {pr.url === null ? (
+        <span>{label}</span>
+      ) : (
+        <a href={pr.url} target="_blank" rel="noreferrer">
+          {label}
+        </a>
+      )}
+      {mergedAt !== null && (
+        <span>
+          merged <time dateTime={mergedAt}>{new Date(mergedAt).toLocaleString()}</time>
+        </span>
+      )}
+    </p>
+  );
+}
+
 /** A card's row of chips; it takes no room when there are none. */
 function Chips({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-1 empty:hidden">{children}</div>;
@@ -439,6 +528,9 @@ function TicketChips({ ticket }: { ticket: BoardTicket }) {
         <Badge key={step.attempt}>{step.grade === null ? step.rowName : `${step.rowName} ${step.grade}`}</Badge>
       ))}
       {ticket.lastOutcome !== null && <Badge className="border-warning">last: {OUTCOME_LABELS[ticket.lastOutcome]}</Badge>}
+      {ticket.needsYou.unmarked && <Badge className="border-warning">unmarked</Badge>}
+      {ticket.needsYou.graderDisagreement && <Badge className="border-warning">grader disagreement</Badge>}
+      {ticket.needsYou.retroCandidate && <Badge className="border-warning">retro candidate</Badge>}
     </>
   );
 }

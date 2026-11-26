@@ -356,6 +356,7 @@ function board(asOf: string | null) {
         kinds: ['diagnose', 'implement'],
         path: [{ attempt: 'att_k', rowName: 'haiku-high', grade: 'failed', endReason: 'escalated', open: false, needsMark: false }],
         lastOutcome: 'escalated',
+        needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
       }),
       ticket(40, 'Still being built', 'implementing', {
         path: [step(40, { endReason: null, open: true })],
@@ -396,6 +397,20 @@ function board(asOf: string | null) {
       ticket(53, 'Where is the PR', 'in-review', {
         path: [step(53)],
         attempt: over(53, 'done', 'the Attempt already has a Review'),
+      }),
+      ticket(60, 'Ready to merge', 'pr-open', {
+        path: [step(60, { grade: 'clean' })],
+        pr: { state: 'open', number: 64, url: 'https://github.com/acme/widgets/pull/64', mergedAt: null },
+        enteredAt: '2026-11-23T10:00:00.000Z',
+        needsYou: { unmarked: false, graderDisagreement: true, retroCandidate: false },
+        attempt: over(60, 'done', 'the Attempt already has a Review'),
+      }),
+      ticket(61, 'Merged yesterday', 'merged', {
+        path: [step(61, { grade: 'clean' })],
+        pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-23T08:00:00.000Z' },
+        enteredAt: '2026-11-23T08:00:00.000Z',
+        needsYou: { unmarked: true, graderDisagreement: false, retroCandidate: false },
+        attempt: over(61, 'done', 'the Attempt already has a Review'),
       }),
     ],
     containers: [
@@ -732,7 +747,7 @@ test('the Planning stage leads with its header actions, then Needs triage cards 
   const page = await renderProject();
 
   const stages = [...page.container.querySelectorAll('[data-stage]')].map((stage) => stage.getAttribute('data-stage'));
-  assert.deepEqual(stages, ['planning', 'ready', 'implementing', 'in-review']);
+  assert.deepEqual(stages, ['planning', 'ready', 'implementing', 'in-review', 'pr-open', 'merged']);
 
   const planning = found(page.container, '[data-stage="planning"]');
   assert.match(planning.querySelector('h2')?.textContent ?? '', /^Planning\s*2$/);
@@ -774,7 +789,7 @@ test('the Ready stage shows each Ticket with its score, Starting Tier, blockers 
   for (const expected of ['unscored', 'Starting Tier sonnet-high', 'no open blockers']) {
     assert.ok(six.textContent?.includes(expected), `#6 shows "${expected}": ${six.textContent ?? ''}`);
   }
-  assert.deepEqual(chips(six), ['haiku-high failed', 'last: escalated']);
+  assert.deepEqual(chips(six), ['haiku-high failed', 'last: escalated', 'retro candidate']);
   await page.unmount();
 });
 
@@ -1035,6 +1050,62 @@ test('an unmarked Attempt asks to be marked first, and an unavailable Review say
   await page.act(() => control<HTMLButtonElement>(unmarked, 'Save mark').click());
   await until(() => posted.length === 1, 'the mark is sent');
   assert.deepEqual(posted, [{ path: '/api/mark', body: { attempt: 'att_52', endReason: 'done' } }]);
+  await page.unmount();
+});
+
+test('a PR open card links to the PR and offers Mark, and a Merged card links to it with its merge time', async () => {
+  const page = await renderProject();
+
+  const prOpen = found(page.container, '[data-stage="pr-open"]');
+  assert.match(prOpen.querySelector('h2')?.textContent ?? '', /^PR open\s*1$/);
+  const sixty = found(prOpen, '[data-issue="60"]');
+  assert.ok(sixty.textContent?.includes('#60 Ready to merge'), sixty.textContent ?? '');
+  const pr = found(sixty, 'a[href="https://github.com/acme/widgets/pull/64"]');
+  assert.equal(pr.textContent, 'PR #64');
+  assert.deepEqual(rowButtons(page.container, 60), ['Mark']);
+
+  const merged = found(page.container, '[data-stage="merged"]');
+  assert.match(merged.querySelector('h2')?.textContent ?? '', /^Merged\s*1$/);
+  const sixtyOne = found(merged, '[data-issue="61"]');
+  assert.ok(sixtyOne.textContent?.includes('#61 Merged yesterday'), sixtyOne.textContent ?? '');
+  found(sixtyOne, 'a[href="https://github.com/acme/widgets/pull/65"]');
+  assert.ok(
+    sixtyOne.textContent?.includes(`merged ${new Date('2026-11-23T08:00:00.000Z').toLocaleString()}`),
+    sixtyOne.textContent ?? '',
+  );
+  await page.unmount();
+});
+
+test('every card carries its Needs-you chips, and each stage header counts them without moving a Ticket', async () => {
+  const page = await renderProject();
+  const header = (stage: string) => found(page.container, `[data-stage="${stage}"] header`);
+
+  assert.deepEqual(chips(found(page.container, '[data-stage="ready"] [data-issue="6"]')), [
+    'haiku-high failed',
+    'last: escalated',
+    'retro candidate',
+  ]);
+  assert.deepEqual(chips(found(page.container, '[data-stage="pr-open"] [data-issue="60"]')), [
+    'haiku-high clean',
+    'grader disagreement',
+  ]);
+  assert.deepEqual(chips(found(page.container, '[data-stage="merged"] [data-issue="61"]')), ['haiku-high clean', 'unmarked']);
+
+  // Flags decorate cards; they never move one between stages.
+  assert.deepEqual(
+    [...page.container.querySelectorAll('[data-stage]')].map((stage) => stage.getAttribute('data-stage')),
+    ['planning', 'ready', 'implementing', 'in-review', 'pr-open', 'merged'],
+  );
+  for (const [stage, count] of [
+    ['planning', 0],
+    ['ready', 1],
+    ['implementing', 0],
+    ['in-review', 0],
+    ['pr-open', 1],
+    ['merged', 1],
+  ] as const) {
+    assert.ok(header(stage).textContent?.includes(`${count} needs you`), `${stage} header: ${header(stage).textContent ?? ''}`);
+  }
   await page.unmount();
 });
 
