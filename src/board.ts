@@ -5,6 +5,7 @@ import {
   classifyIssues,
   isReadyForBuild,
   readIssueByNumber,
+  readIssuesByNumber,
   readOpenIssues,
   ticketBuild,
   type ClassifiedIssue,
@@ -252,11 +253,16 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
   const projection = project(events);
   const histories = attemptsByIssue(repo, projection);
 
-  // A merge usually closes its issue, so a closed one that may still be shown is asked for by number.
+  // A merge usually closes its issue, so every closed one that may still be shown is asked for in
+  // one batched lookup; what `gh` can't give falls back to the title the event log recorded.
   const listed = new Set(open.map((issue) => issue.number));
-  const closed = [...histories]
-    .filter(([number, history]) => !listed.has(number) && showsWhenClosed(history, now))
-    .map(([number, history]) => readIssueByNumber(repo, number, env, cwd) ?? recordedIssue(repo, number, history));
+  const candidates = [...histories].filter(
+    ([number, history]) => !listed.has(number) && showsWhenClosed(history, now),
+  );
+  const fetched = readIssuesByNumber(repo, candidates.map(([number]) => number), env, cwd);
+  const closed = candidates.map(
+    ([number, history]) => fetched.get(number) ?? recordedIssue(repo, number, history),
+  );
 
   const sessions = openSessions(repo, projection);
   const issues = classifyIssues(open);

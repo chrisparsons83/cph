@@ -532,10 +532,10 @@ test('Implementing lists the longest-running Attempt first', async (t) => {
   ]);
 });
 
-test('a closed issue merged within the window is looked up by number, and one merged earlier is not', async (t) => {
+test('a closed issue merged within the window is looked up in the batch, and one merged earlier is not', async (t) => {
   const env = setup(t);
   env.setIssues([ghIssue(1, [])]);
-  env.setIssue({ ...ghIssue(7, ['size:s', 'verifiable:yes']), title: 'Closed by its merge' });
+  env.setClosedIssues([{ ...ghIssue(7, ['size:s', 'verifiable:yes']), title: 'Closed by its merge' }]);
   const done = (attempt: string, issue: number, mergedDays: number): void => {
     started(env, attempt, issue, ago(mergedDays + 0.2));
     ended(env, attempt, ago(mergedDays + 0.1));
@@ -560,22 +560,97 @@ test('a closed issue merged within the window is looked up by number, and one me
   ]);
   assert.equal(card(board, 7)['title'], 'Closed by its merge');
   assert.equal(card(board, 7)['url'], 'https://github.com/acme/widgets/issues/7');
-  const looked = env.logs('gh').filter((call) => call.argv[1] === 'view');
-  assert.deepEqual(looked.map((call) => call.argv.slice(0, 5)), [['issue', 'view', '7', '--repo', 'acme/widgets']]);
+  const looked = env.logs('gh').filter((call) => call.argv[0] === 'api');
+  assert.equal(looked.length, 1);
+  const query = looked[0]!.argv.at(-1) ?? '';
+  assert.match(query, /issue7: issue\(number: 7\)/);
+  assert.doesNotMatch(query, /issue8|issue\(number: 8\)/, 'an issue merged outside the window is not asked for');
+});
+
+test('a board read with several closed issues makes one batched gh call, keeping their labels and blockers', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, [])]);
+  env.setClosedIssues([
+    ghIssue(7, ['ready-for-agent', 'size:s', 'verifiable:yes']),
+    ghIssue(8, ['ready-for-agent'], blockedBy([3, 'OPEN'])),
+  ]);
+  const done = (attempt: string, issue: number): void => {
+    started(env, attempt, issue, ago(1.2));
+    ended(env, attempt, ago(1.1));
+    observed(env, attempt, ago(1), { state: 'merged', mergedAt: ago(1) });
+  };
+  done('att_7', 7);
+  done('att_8', 8);
+
+  const board = await readBoard(await env.startUi());
+
+  assert.deepEqual(
+    board.tickets.map((ticket) => ticket.issue).sort((left, right) => left - right),
+    [1, 7, 8],
+  );
+  assert.deepEqual(card(board, 7)['labels'], ['ready-for-agent', 'size:s', 'verifiable:yes']);
+  assert.deepEqual(card(board, 8)['blockers'], { allClosed: false, open: [{ number: 3, title: 'Issue 3' }] });
+
+  const calls = env.logs('gh');
+  assert.deepEqual(
+    calls.map((call) => call.argv.slice(0, 2)),
+    [
+      ['issue', 'list'],
+      ['api', 'graphql'],
+    ],
+    'one open-issue list and one batched closed lookup',
+  );
+  const query = calls[1]!.argv.at(-1) ?? '';
+  assert.match(query, /issue7: issue\(number: 7\)/);
+  assert.match(query, /issue8: issue\(number: 8\)/);
+});
+
+test('a board read with no closed issues to show makes one gh call', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, [])]);
+
+  await readBoard(await env.startUi());
+
+  assert.deepEqual(env.logs('gh').map((call) => call.argv.slice(0, 2)), [['issue', 'list']]);
 });
 
 test('a closed issue with an Attempt still in flight is shown, under the title it was started with if gh cannot give it', async (t) => {
   const env = setup(t);
   env.setIssues([]);
   started(env, 'att_7', 7, ago(1));
-  // The stub answers any `issue view` with this file, so one that is not an issue stands for a failed lookup.
-  env.setIssue({ number: null });
+  // The batch gives nothing for #7, as a deleted issue's lookup would.
+  env.setClosedIssues([]);
 
   const board = await readBoard(await env.startUi());
 
   assert.deepEqual(stages(board), [[7, 'implementing']]);
   assert.equal(card(board, 7)['title'], 'Recorded title 7');
   assert.equal(card(board, 7)['url'], 'https://github.com/acme/widgets/issues/7');
+});
+
+test('a closed issue gh cannot give does not cost the others in its batch', async (t) => {
+  const env = setup(t);
+  env.setIssues([]);
+  started(env, 'att_7', 7, ago(1));
+  started(env, 'att_8', 8, ago(1));
+  env.setClosedIssues([{ ...ghIssue(7, ['size:s']), title: 'Still there' }]);
+
+  const board = await readBoard(await env.startUi());
+
+  assert.equal(card(board, 7)['title'], 'Still there');
+  assert.deepEqual(card(board, 7)['labels'], ['size:s']);
+  assert.equal(card(board, 8)['title'], 'Recorded title 8');
+});
+
+test('when the whole batched closed lookup fails, the board still shows the recorded titles', async (t) => {
+  const env = setup(t);
+  env.setIssues([]);
+  started(env, 'att_7', 7, ago(1));
+
+  const board = await readBoard(await env.startUi({ env: { STUB_GH_GRAPHQL_FAIL: '1' } }));
+
+  assert.deepEqual(stages(board), [[7, 'implementing']]);
+  assert.equal(card(board, 7)['title'], 'Recorded title 7');
 });
 
 test('Needs-you flags are looked for in every Attempt of a Ticket and never move it', async (t) => {

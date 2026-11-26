@@ -1,6 +1,6 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError } from './errors.js';
-import { runCommand, tryRunCommand } from './exec.js';
+import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record } from './json.js';
 import { labelNames } from './orca.js';
 import type { BuildKind } from './pending.js';
@@ -52,6 +52,16 @@ export interface TicketBuild {
 const ISSUE_LIMIT = 500;
 
 const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent';
+
+/** `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses. Change the two together. */
+const ISSUE_FRAGMENT = [
+  'fragment issueFields on Issue {',
+  'number title url',
+  'labels(first: 100) { nodes { name } }',
+  'parent { number }',
+  'blockedBy(first: 50) { nodes { number title state } totalCount }',
+  '}',
+].join(' ');
 
 /** The triage roles (see docs/agents/triage-labels.md) plus the labels that mark containers. */
 const LABELS = {
@@ -148,6 +158,66 @@ export function readIssueByNumber(repo: string, number: number, env: NodeJS.Proc
     return null;
   }
   return toIssue(record(parseJsonOutput(result.stdout, `gh issue view ${number}`)));
+}
+
+/**
+ * Several issues whatever their state, in one `gh api graphql` call. Numbers `gh` can't give are
+ * left out of the map, so the caller can fall back to what its event log recorded.
+ */
+export function readIssuesByNumber(
+  repo: string,
+  numbers: readonly number[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Map<number, Issue> {
+  const found = new Map<number, Issue>();
+  if (numbers.length === 0) {
+    return found;
+  }
+  const [owner = '', name = ''] = repo.split('/');
+  const variables = ['-f', `owner=${owner}`, '-f', `name=${name}`];
+  let parsed: unknown;
+  try {
+    // One number gh can't resolve makes it exit non-zero, with the others still printed.
+    const result = captureCommand('gh', ['api', 'graphql', ...variables, '-f', `query=${issuesQuery(numbers)}`], {
+      cwd,
+      env,
+      timeoutMs: 60_000,
+    });
+    parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
+  } catch {
+    return found;
+  }
+  const repository = record(record(record(parsed)['data'])['repository']);
+  for (const number of numbers) {
+    const issue = fromGraphqlIssue(repository[graphqlAlias(number)]);
+    if (issue !== null) {
+      found.set(number, issue);
+    }
+  }
+  return found;
+}
+
+/** One query asking for every number at once, each aliased so its answer can be told apart. */
+function issuesQuery(numbers: readonly number[]): string {
+  // The query travels as one argument, which the OS caps in size, so each number's share stays short.
+  const selections = numbers.map((number) => `${graphqlAlias(number)}: issue(number: ${number}) { ...issueFields }`);
+  const repository = `repository(owner: $owner, name: $name) { ${selections.join(' ')} }`;
+  return `query($owner: String!, $name: String!) { ${repository} } ${ISSUE_FRAGMENT}`;
+}
+
+function graphqlAlias(number: number): string {
+  return `issue${number}`;
+}
+
+/** One issue as GraphQL gives it, rewritten as `gh issue view --json` does, labels and all. */
+function fromGraphqlIssue(value: unknown): Issue | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const issue = record(value);
+  const labels = record(issue['labels'])['nodes'];
+  return toIssue({ ...issue, labels: Array.isArray(labels) ? labels : [] });
 }
 
 function toIssue(issue: Record<string, unknown>): Issue | null {
