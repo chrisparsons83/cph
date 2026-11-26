@@ -1,4 +1,4 @@
-import type { Board } from '../../src/board.ts';
+import type { Board, TicketDetail } from '../../src/board.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
@@ -37,7 +37,7 @@ export type {
   ReviewPick,
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
-export type { BoardContainer, BoardTicket, LastOutcome } from '../../src/board.ts';
+export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketDetail, TicketReview } from '../../src/board.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
@@ -108,6 +108,14 @@ export function boardQuery(repo: string) {
   return {
     queryKey: ['board', repo],
     queryFn: () => getJson<Board>(`/api/board?repo=${encodeURIComponent(repo)}`),
+  };
+}
+
+/** One Ticket's whole Attempt, Review and PR history, whether or not the board lists it. */
+export function ticketQuery(repo: string, issue: number) {
+  return {
+    queryKey: ['ticket', repo, issue],
+    queryFn: () => getJson<TicketDetail>(`/api/ticket?repo=${encodeURIComponent(repo)}&issue=${String(issue)}`),
   };
 }
 

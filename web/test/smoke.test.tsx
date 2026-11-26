@@ -8,6 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 const BUILT_INDEX = fileURLToPath(new URL('../../dist/web/index.html', import.meta.url));
 
 const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
+const OPUS = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
 const FLASH = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' };
 const LADDER = [
   { name: 'flash-high', route: FLASH },
@@ -90,6 +91,97 @@ function report(days: number) {
     reviewGrades: [],
   };
 }
+
+/** One Ticket as /api/ticket answers it: the board's fields plus its whole history. */
+function detail(issue: number, title: string, stage: string, patch: Record<string, unknown> = {}) {
+  return { ...ticket(issue, title, stage), onBoard: true, attempts: [], ...patch };
+}
+
+const REVIEW_50 = {
+  id: 'rev_50a',
+  attempt: 'att_50a',
+  tier: 'opus-medium',
+  route: OPUS,
+  open: false,
+  startedAt: '2026-11-22T10:00:00.000Z',
+  endedAt: '2026-11-22T10:12:00.000Z',
+  elapsedMs: 12 * 60_000,
+  grade: 'assisted',
+  result: { fixed: 2, judgementCalls: 3, applied: 1 },
+};
+
+/** A Ticket whose older Attempt was reviewed and whose newer one is still waiting for its Review. */
+const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
+  labels: ['ready-for-agent', 'size:s', 'verifiable:yes', 'bug'],
+  score: { size: 'S', verifiable: true, unscored: false },
+  startingTier: { name: 'flash-high', route: FLASH },
+  blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
+  path: [
+    { attempt: 'att_50a', rowName: 'sonnet-high', grade: 'clean', endReason: 'done', open: false, needsMark: false },
+    { attempt: 'att_50b', rowName: 'sonnet-high', grade: 'clean', endReason: 'done', open: false, needsMark: false },
+  ],
+  review: { attempt: 'att_50b', open: false, tier: null, route: null, available: true, reason: null },
+  pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
+  needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
+  attempt: { ...over(50, 'done', null), id: 'att_50b' },
+  attempts: [
+    {
+      ...over(50, 'done', 'the Attempt already has a Review'),
+      id: 'att_50a',
+      grade: 'clean',
+      blame: 'route',
+      elapsedMs: 20 * 60_000,
+      pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
+      reviewRun: REVIEW_50,
+    },
+    {
+      ...over(50, 'done', null),
+      id: 'att_50b',
+      grade: 'clean',
+      elapsedMs: 30 * 60_000,
+      pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
+      reviewRun: null,
+    },
+  ],
+});
+
+/** A Ticket the board has long since dropped, with its history intact. */
+const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
+  stage: null,
+  onBoard: false,
+  labels: ['ready-for-agent', 'size:m', 'verifiable:yes'],
+  pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-01T08:00:00.000Z' },
+  attempt: { ...over(61, 'done', 'the Attempt already has a Review'), id: 'att_61' },
+  attempts: [
+    {
+      ...over(61, 'done', 'the Attempt already has a Review'),
+      id: 'att_61',
+      grade: 'clean',
+      elapsedMs: 4 * 60 * 60_000,
+      pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-01T08:00:00.000Z' },
+      reviewRun: null,
+    },
+  ],
+});
+
+/** An Implementing Ticket whose Attempt is in flight. */
+const DETAIL_40 = detail(40, 'Still being built', 'implementing', {
+  elapsedMs: (2 * 60 + 5) * 60_000,
+  attempt: acting(40),
+  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, reviewRun: null }],
+});
+
+/** A Ready Ticket, so Implement and Diagnose can be started from its detail. */
+const DETAIL_6 = detail(6, 'Knob falls off', 'ready', {
+  labels: ['ready-for-agent', 'bug'],
+  kinds: ['diagnose', 'implement'],
+  path: [step(6, { grade: 'failed', endReason: 'escalated' })],
+  lastOutcome: 'escalated',
+  needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
+});
+
+/** A Planning Ticket, whose only Planning action is Triage for now. */
+const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-triage'] });
 
 /** Bodies the page POSTed, in order. */
 const posted: Array<{ path: string; body: unknown }> = [];
@@ -267,6 +359,17 @@ const STUB_API: Record<string, unknown> = {
     ladder: LADDER,
   },
   '/api/board?repo=acme%2Fwidgets': board(null),
+  '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
+  '/api/ticket?repo=acme%2Fwidgets&issue=61': DETAIL_61,
+  '/api/ticket?repo=acme%2Fwidgets&issue=40': DETAIL_40,
+  '/api/ticket?repo=acme%2Fwidgets&issue=6': DETAIL_6,
+  '/api/ticket?repo=acme%2Fwidgets&issue=1': DETAIL_1,
+  '/api/review-pick?attempt=att_50b': {
+    attempt: 'att_50b',
+    score: { size: 'S', verifiable: true, source: 'label', unscored: false },
+    pick: { name: 'opus-medium', route: OPUS },
+    ladder: LADDER,
+  },
 };
 
 function link(number: number, title: string, labels: string[] = []) {
@@ -1206,4 +1309,124 @@ test('Needs you items link to their action: the mark form, the Review, the disag
   await page.act(() => item('att_9').querySelector<HTMLButtonElement>('[aria-label="Copy /home/me/.claude/projects/x/abc.jsonl"]')!.click());
   assert.deepEqual(copied, ['/home/me/.claude/projects/x/abc.jsonl']);
   await page.unmount();
+});
+
+test('a board card links to its Ticket detail page', async () => {
+  const page = await renderProject();
+  const link = found(page.container, 'a[href="/projects/acme/widgets/tickets/40"]');
+  assert.match(link.textContent ?? '', /#40 Still being built/);
+
+  await page.act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+  await waitForText('Still being built');
+  assert.ok(page.container.querySelector('[data-ticket="40"]'), 'the detail route rendered');
+  await page.unmount();
+});
+
+test('the Ticket detail shows its stage, score, blockers, labels and the whole Attempt and Review history', async () => {
+  const page = await renderAt('/projects/acme/widgets/tickets/50', 'Waiting for a Review');
+  const text = page.container.textContent ?? '';
+  for (const expected of [
+    '#50 Waiting for a Review',
+    'in-review',
+    'S · verifiable',
+    'Starting Tier flash-high',
+    'blocked by #3',
+    'ready-for-agent',
+    'PR #60',
+    'retro candidate',
+  ]) {
+    assert.ok(text.includes(expected), `the detail shows "${expected}"; page text: ${text}`);
+  }
+
+  const attempts = [...page.container.querySelectorAll('[aria-label="Attempts"] [data-attempt]')].map((attempt) => attempt.getAttribute('data-attempt'));
+  assert.deepEqual(attempts, ['att_50a', 'att_50b']);
+
+  const first = found(page.container, '[data-attempt="att_50a"]');
+  for (const expected of [
+    'haiku-high',
+    'claude-code:claude-haiku-5-5:high',
+    'clean',
+    'done',
+    'Blame route',
+    'took 20m',
+    'Review on opus-medium',
+    'assisted, took 12m',
+    'fixed 2 · 3 judgement calls · applied 1',
+  ]) {
+    assert.ok(first.textContent?.includes(expected), `the first Attempt shows "${expected}": ${first.textContent ?? ''}`);
+  }
+  const second = found(page.container, '[data-attempt="att_50b"]');
+  assert.ok(second.textContent?.includes('took 30m'), second.textContent ?? '');
+  assert.equal(attemptButton(page.container, 'att_50b').disabled, false);
+  await page.unmount();
+});
+
+test('a Ticket the board has dropped still renders its detail with an off the board note', async () => {
+  const page = await renderAt('/projects/acme/widgets/tickets/61', 'Merged long ago');
+  const text = page.container.textContent ?? '';
+  assert.match(text, /Off the board/);
+  assert.ok(text.includes('PR #65'), text);
+  assert.ok(page.container.querySelector('[data-attempt="att_61"]'), 'its Attempt is still shown');
+  await page.unmount();
+});
+
+test('a Ticket detail ends, abandons, escalates and marks its in-flight Attempt', async () => {
+  posted.length = 0;
+  const page = await renderAt('/projects/acme/widgets/tickets/40', 'Still being built');
+  const row = () => found(page.container, '[data-attempt="att_40"]');
+
+  await page.act(() => attemptButton(page.container, 'att_40', 'Done').click());
+  await page.act(() => choose(control(row(), 'Route again'), 'yes'));
+  await page.act(() => control<HTMLButtonElement>(row(), 'End as done').click());
+  await page.act(() => attemptButton(page.container, 'att_40', 'Abandon').click());
+  await page.act(() => control<HTMLButtonElement>(row(), 'End as abandoned').click());
+  await page.act(() => attemptButton(page.container, 'att_40', 'Escalate').click());
+  await page.act(() => control<HTMLButtonElement>(row(), 'Escalate now').click());
+  await page.act(() => attemptButton(page.container, 'att_40', 'Mark').click());
+  await page.act(() => choose(control(row(), 'Blame'), 'environment'));
+  await page.act(() => control<HTMLButtonElement>(row(), 'Save mark').click());
+
+  await until(() => posted.length === 4, 'all four actions are sent');
+  assert.deepEqual(posted, [
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'done', routeAgain: true, blame: null } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', routeAgain: null, blame: null } },
+    { path: '/api/escalate', body: { attempt: 'att_40', to: null, note: null } },
+    { path: '/api/mark', body: { attempt: 'att_40', blame: 'environment' } },
+  ]);
+  await page.unmount();
+});
+
+test('a Ticket detail starts a Review of a reviewable Attempt', async () => {
+  posted.length = 0;
+  const page = await renderAt('/projects/acme/widgets/tickets/50', 'Waiting for a Review');
+
+  await page.act(() => attemptButton(page.container, 'att_50b').click());
+  await waitForText('Router picks opus-medium');
+  const row = found(page.container, '[data-attempt="att_50b"]');
+  await page.act(() => control<HTMLButtonElement>(row, 'Launch Review').click());
+  await waitForText('Review of att_50b on opus-medium. Opening in Orca');
+  assert.deepEqual(posted, [{ path: '/api/review', body: { attempt: 'att_50b', tier: null } }]);
+  await page.unmount();
+});
+
+test('a Ready or Planning Ticket acts from its detail page', async () => {
+  posted.length = 0;
+  const ready = await renderAt('/projects/acme/widgets/tickets/6', 'Knob falls off');
+  const actions = [...ready.container.querySelectorAll('[aria-label="Actions"] button')].map((button) => button.textContent);
+  assert.deepEqual(actions, ['Diagnose', 'Implement']);
+
+  await ready.act(() => [...ready.container.querySelectorAll<HTMLButtonElement>('[aria-label="Actions"] button')].find((button) => button.textContent === 'Diagnose')!.click());
+  await waitForText('Starts on sonnet-high');
+  await ready.act(() => control<HTMLButtonElement>(ready.container, 'Launch').click());
+  await waitForText('Opening in Orca');
+  await ready.unmount();
+
+  const planning = await renderAt('/projects/acme/widgets/tickets/1', 'Odd crash');
+  await planning.act(() => labelled(planning.container, 'Triage #1').click());
+  await waitForText('Opening in Orca');
+  assert.deepEqual(posted, [
+    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'diagnose', size: null, verifiable: null, tier: null, route: null } },
+    { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets', issue: 1 } },
+  ]);
+  await planning.unmount();
 });

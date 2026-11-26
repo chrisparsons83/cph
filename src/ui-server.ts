@@ -4,13 +4,13 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configFromEnv } from './config.js';
-import { messageOf } from './errors.js';
+import { messageOf, NotFound } from './errors.js';
 import { listInFlight, listRecent } from './in-flight.js';
 import { listProjects } from './orca.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
-import { boardForPage, refreshFromPage } from './ui-board.js';
+import { boardForPage, refreshFromPage, ticketForPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
@@ -50,6 +50,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env)) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
     '/api/board': (url) => boardForPage(url, { env, cwd }),
+    '/api/ticket': (url) => ticketForPage(url, { env, cwd }),
     '/api/report': (url) => {
       const days = parseWindowDays(url.searchParams.get('days'));
       if (days === null) {
@@ -167,7 +168,7 @@ function isLocalOrigin(origin: string, host: string | undefined): boolean {
 }
 
 function sendError(response: ServerResponse, error: unknown): void {
-  const status = error instanceof BadRequest ? 400 : 502;
+  const status = error instanceof BadRequest ? 400 : error instanceof NotFound ? 404 : 502;
   sendJson(response, status, { error: messageOf(error) });
 }
 

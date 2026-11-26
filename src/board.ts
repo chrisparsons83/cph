@@ -1,5 +1,6 @@
 import { sweep } from './collector.js';
 import { configFromEnv, routeChoice, type Config, type RouteChoice } from './config.js';
+import { NotFound } from './errors.js';
 import {
   classifyIssues,
   isReadyForBuild,
@@ -24,9 +25,11 @@ import {
   rowName,
   type Grade,
   type ProjectedAttempt,
+  type ProjectedReview,
   type Projection,
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
+import type { ReviewResult } from './transcripts.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -125,6 +128,49 @@ export interface Board {
   containers: BoardContainer[];
 }
 
+/** One Review over an Attempt, as the Ticket detail page shows it. */
+export interface TicketReview {
+  id: string;
+  attempt: string;
+  /** The Tier the Review ran on, which is always one of the Ladder's. */
+  tier: string | null;
+  route: RouteChoice;
+  open: boolean;
+  startedAt: string;
+  endedAt: string | null;
+  /** From the Review's start to its end, or to now while it is in flight. */
+  elapsedMs: number;
+  /** The Review's own Grade, never blended into the Attempt's. */
+  grade: Grade | null;
+  /** What the Review found, or null when its transcript gave no result. */
+  result: ReviewResult | null;
+}
+
+/** One Attempt in a Ticket's history: its row, plus the Grade and Review it got. */
+export interface TicketAttempt extends AttemptRow {
+  /** Grade v1, or null while it can't be judged. */
+  grade: Grade | null;
+  /** From its start to its end, or to now while it is in flight. */
+  elapsedMs: number;
+  /** The PR this Attempt's newest snapshot saw, or null when it saw none. */
+  pr: BoardPr | null;
+  /** The Review over this Attempt, when one has started. */
+  reviewRun: TicketReview | null;
+}
+
+/**
+ * One Ticket's whole history, whether or not the board lists it. An older merged Ticket is off
+ * the board and has no stage, but its Attempts, Reviews and PR are still all here.
+ */
+export interface TicketDetail extends Omit<BoardTicket, 'stage'> {
+  /** Its Ticket stage, or null when the board would not give it one. */
+  stage: TicketStage | null;
+  /** Whether the board lists the issue as a Ticket card. */
+  onBoard: boolean;
+  /** Every Attempt, in the order they started, with its Grade and Review. */
+  attempts: TicketAttempt[];
+}
+
 /** Where a Ticket stands, as the stage ladder reads it. */
 interface Placement {
   stage: TicketStage;
@@ -138,8 +184,59 @@ export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string):
   return readBoard(repo, env, cwd);
 }
 
+/** What reading a Project's work gathers, before the board's page payload is cut from it. */
+interface BoardState {
+  config: Config;
+  events: readonly StoredEvent[];
+  projection: Projection;
+  histories: Map<number, ProjectedAttempt[]>;
+  sessions: Map<number, PlanningKind>;
+  /** The open issues, and the closed ones that may still be shown. */
+  issues: ClassifiedIssue[];
+  tickets: BoardTicket[];
+  containers: BoardContainer[];
+  asOf: string | null;
+}
+
 /** One Project's board, read from `gh` and the store as they are: nothing is collected. */
 export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): Board {
+  const state = readBoardState(repo, env, cwd, now);
+  return { repo, asOf: state.asOf, tickets: state.tickets, containers: state.containers };
+}
+
+/**
+ * One Ticket with its whole history, whether or not the board lists it: an older merged Ticket
+ * is off the board and has no stage, but its Attempts, Reviews and PR are still here.
+ */
+export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
+  const state = readBoardState(repo, env, cwd, now);
+  const history = historyOf(state.histories, issue);
+  const card = state.tickets.find((ticket) => ticket.issue === issue) ?? null;
+  const entry = ticketEntry(state, repo, issue, history, env, cwd);
+  if (entry === null) {
+    throw new NotFound(`no Ticket #${issue} in ${repo}`);
+  }
+  const { issue: found } = entry;
+  const ladder = placeTicket(history, found.labels, now);
+  // Wayfinder work is Planning whatever happened to it.
+  const placement: Placement | null = entry.wayfinder
+    ? { lastOutcome: null, enteredAt: null, ...(ladder ?? {}), stage: 'planning' }
+    : ladder;
+  // A container is not a Ticket, so it never takes a Ticket stage.
+  const stage = entry.container === null ? (placement?.stage ?? null) : null;
+  return {
+    ...ticketFields(repo, found, history, stage, placement, {
+      config: state.config,
+      events: state.events,
+      session: state.sessions.get(issue) ?? null,
+      now,
+    }),
+    onBoard: card !== null,
+    attempts: ticketAttempts(history, state.events, state.config, now),
+  };
+}
+
+function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: number): BoardState {
   const config = configFromEnv(env);
   const open = readOpenIssues(repo, env, cwd);
   const events = new EventStore({ env }).readEvents();
@@ -155,8 +252,7 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
   const sessions = openSessions(repo, projection);
   const issues = classifyIssues(open);
   const shown = (entry: ClassifiedIssue): boolean =>
-    !entry.hidden || historyOf(entry.issue.number).some((attempt) => attempt.open);
-  const historyOf = (number: number): ProjectedAttempt[] => histories.get(number) ?? [];
+    !entry.hidden || historyOf(histories, entry.issue.number).some((attempt) => attempt.open);
   const child = ({ issue }: ClassifiedIssue): BoardChild => ({
     number: issue.number,
     title: issue.title,
@@ -174,13 +270,14 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
     }));
   const contained = new Set(containers.flatMap((container) => container.children.map((entry) => entry.number)));
 
-  const tickets = [...issues, ...classifyIssues(closed)].flatMap((entry) => {
+  const allIssues = [...issues, ...classifyIssues(closed)];
+  const tickets = allIssues.flatMap((entry) => {
     const { issue } = entry;
     // A Wayfinder map's own tickets are shown under it; one with no container shown gets a card.
     if (entry.container !== null || !shown(entry) || (entry.wayfinder && contained.has(issue.number))) {
       return [];
     }
-    const history = historyOf(issue.number);
+    const history = historyOf(histories, issue.number);
     const ladder = placeTicket(history, issue.labels, now);
     // Wayfinder work is Planning whatever happened to it.
     const placement: Placement | null = entry.wayfinder
@@ -192,16 +289,46 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
     return [boardTicket(repo, issue, history, placement, { config, events, session: sessions.get(issue.number) ?? null, now })];
   });
 
-  return { repo, asOf: newestObservation(repo, projection), tickets: tickets.sort(boardOrder), containers };
+  return {
+    config,
+    events,
+    projection,
+    histories,
+    sessions,
+    issues: allIssues,
+    tickets: tickets.sort(boardOrder),
+    containers,
+    asOf: newestObservation(repo, projection),
+  };
 }
 
-function boardTicket(
+/** The issue a detail read is about: the board's copy when it has one, else `gh`'s, else what the log recorded. */
+function ticketEntry(
+  state: BoardState,
+  repo: string,
+  issue: number,
+  history: readonly ProjectedAttempt[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): ClassifiedIssue | null {
+  const known = state.issues.find((entry) => entry.issue.number === issue);
+  if (known !== undefined) {
+    return known;
+  }
+  const read = readIssueByNumber(repo, issue, env, cwd) ?? (history.length > 0 ? recordedIssue(repo, issue, history) : null);
+  return read === null ? null : (classifyIssues([read])[0] ?? null);
+}
+
+/** One Ticket's shared card fields, with a nullable stage so an off-board Ticket can carry them too. */
+function ticketFields(
   repo: string,
   issue: Issue,
   history: readonly ProjectedAttempt[],
-  { stage, lastOutcome, enteredAt }: Placement,
+  stage: TicketStage | null,
+  placement: Pick<Placement, 'lastOutcome' | 'enteredAt'> | null,
   context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
-): BoardTicket {
+): Omit<TicketDetail, 'onBoard' | 'attempts'> {
+  const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
   return {
@@ -234,6 +361,55 @@ function boardTicket(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
+  };
+}
+
+/** Every Attempt on a Ticket, oldest first, with its Grade, how long it ran and its Review. */
+function ticketAttempts(
+  history: readonly ProjectedAttempt[],
+  events: readonly StoredEvent[],
+  config: Config,
+  now: number,
+): TicketAttempt[] {
+  return history.map((attempt) => {
+    const end = attempt.open ? now : Date.parse(endOf(attempt));
+    return {
+      ...attemptRow(attempt, events, config),
+      grade: attempt.grade,
+      elapsedMs: Math.max(0, end - Date.parse(attempt.started.ts)),
+      pr: boardPr(attempt),
+      reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
+    };
+  });
+}
+
+/** The Review's own record: which Tier it ran on, how long it took and what it found. */
+function ticketReview(review: ProjectedReview, now: number): TicketReview {
+  const end = review.open ? now : Date.parse(review.ended?.ts ?? review.started.ts);
+  return {
+    id: review.id,
+    attempt: review.attempt,
+    tier: review.tier,
+    route: routeChoice(review.route),
+    open: review.open,
+    startedAt: review.started.ts,
+    endedAt: review.ended?.ts ?? null,
+    elapsedMs: Math.max(0, end - Date.parse(review.started.ts)),
+    grade: review.grade,
+    result: review.reviewResult,
+  };
+}
+
+function boardTicket(
+  repo: string,
+  issue: Issue,
+  history: readonly ProjectedAttempt[],
+  { stage, lastOutcome, enteredAt }: Placement,
+  context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
+): BoardTicket {
+  return {
+    ...ticketFields(repo, issue, history, stage, { lastOutcome, enteredAt }, context),
+    stage,
   };
 }
 
@@ -383,6 +559,10 @@ function attemptsByIssue(repo: string, projection: Projection): Map<number, Proj
     history.sort((left, right) => left.started.ts.localeCompare(right.started.ts));
   }
   return result;
+}
+
+function historyOf(histories: Map<number, ProjectedAttempt[]>, issue: number): ProjectedAttempt[] {
+  return histories.get(issue) ?? [];
 }
 
 /** When any of the Project's Attempts, Reviews or Planning sessions was last observed. */

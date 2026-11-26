@@ -276,7 +276,7 @@ export function parseRepo(value: unknown): string {
   return value;
 }
 
-function parseIssue(value: string | null): number {
+export function parseIssue(value: string | null): number {
   if (value === null || !/^\d+$/.test(value) || Number(value) < 1) {
     throw new BadRequest('issue must be a positive number');
   }

@@ -46,6 +46,11 @@ _Avoid_: Design doc, RFC
 The Project page's single view of its Tickets, one card each, grouped by Ticket stage.
 _Avoid_: Kanban, pipeline, dashboard
 
+**Ticket detail page**:
+The page for one Ticket at `/projects/:owner/:repo/tickets/:number`, holding its whole Attempt,
+Review and PR history and every action form, whether or not the Project board still shows it.
+_Avoid_: Ticket page, issue page
+
 **Ticket stage**:
 One position a Ticket has reached on the Project board: Planning, Ready, Implementing, In review, PR open or Merged. It is read from the Ticket's labels and its Attempts, Review and PR, never stored.
 _Avoid_: Stage (bare), column, lane, status

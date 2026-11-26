@@ -21,6 +21,7 @@ import { NativeSelect } from './components/ui/native-select.tsx';
 import { ProjectBoard } from './board.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
+import { TicketPage } from './ticket.tsx';
 
 const rootRoute = createRootRoute({ component: Layout });
 
@@ -41,6 +42,17 @@ function Project() {
   const slug = `${owner}/${repo}`;
   // Keyed, so an open form or message never carries over to another Project's board.
   return <ProjectBoard key={slug} repo={slug} />;
+}
+
+const ticketRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$owner/$repo/tickets/$number',
+  component: Ticket,
+});
+
+function Ticket() {
+  const { owner, repo, number } = ticketRoute.useParams();
+  return <TicketPage key={`${owner}/${repo}#${number}`} repo={`${owner}/${repo}`} issue={Number(number)} />;
 }
 
 interface ReportSearch {
@@ -74,7 +86,7 @@ function Report() {
   );
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute, reportRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ticketRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });
