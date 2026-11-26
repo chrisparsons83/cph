@@ -221,8 +221,8 @@ function writeAndLaunch(
 }
 
 /**
- * At most one Planning session per Ticket: while one is open, or its launch still waits for its
- * tab, a second Plan action for that Ticket is refused.
+ * At most one Planning session per issue (a Ticket or a Wayfinder ticket): while one is open, or
+ * its launch still waits for its tab, a second Planning action for that issue is refused.
  */
 function refuseSecondPlan(store: EventStore, repo: string, issue: number): void {
   const open = projectEvents(store.readEvents()).sessions.find(

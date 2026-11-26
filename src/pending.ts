@@ -108,7 +108,7 @@ export interface PendingSession {
   v: number;
   id: string;
   ts: string;
-  /** `owner/repo#N` for a session about a Ticket, else `worktree:<path>`; see `pendingWorktreeKey`. */
+  /** `owner/repo#N` for a session about one issue (a Ticket or a Wayfinder ticket), else `worktree:<path>`; see `pendingWorktreeKey`. */
   key: string;
   kind: PlanningKind;
   project: { repo: string };

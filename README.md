@@ -126,8 +126,8 @@ and link the issue. **Triage queue** on the Planning header opens `/triage` for 
 `wayfinder:map` issue), is the wayfinder skill's own grill: it creates a worktree for the ticket
 with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
 
-The pending launch is keyed `owner/repo#<ticket>` for a session about a Ticket and
-`worktree:<path>` otherwise (Orca's WSL UNC paths are read as their `/home/...` spelling). At most
+The pending launch is keyed `owner/repo#<issue>` for a session about one issue (a Ticket or a
+Wayfinder ticket) and `worktree:<path>` otherwise (Orca's WSL UNC paths are read as their `/home/...` spelling). At most
 one Planning session per Ticket: while one is open, or its launch still waits for its tab, the
 Plan menu is disabled and shows the session's kind, and any second Plan action for that Ticket is
 refused.
