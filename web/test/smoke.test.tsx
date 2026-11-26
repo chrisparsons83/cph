@@ -260,6 +260,12 @@ const STUB_API: Record<string, unknown> = {
     pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
     ladder: LADDER,
   },
+  '/api/review-pick?attempt=att_50': {
+    attempt: 'att_50',
+    score: { size: 'S', verifiable: true, source: 'label', unscored: false },
+    pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
+    ladder: LADDER,
+  },
   '/api/board?repo=acme%2Fwidgets': board(null),
 };
 
@@ -287,8 +293,50 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     lastOutcome: null,
     enteredAt: null,
     elapsedMs: null,
+    attempt: null,
     ...patch,
   };
+}
+
+/** The Attempt a board card acts on: in flight on haiku-high unless patched. */
+function acting(issue: number, patch: Record<string, unknown> = {}) {
+  return {
+    id: `att_${issue}`,
+    ticket: `acme/widgets#${issue}`,
+    repo: 'acme/widgets',
+    issue,
+    kind: 'implement',
+    tier: 'haiku-high',
+    route: { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
+    startedAt: '2026-11-21T10:00:00.000Z',
+    worktree: `/worktrees/issue-${issue}`,
+    endedAt: null,
+    inFlight: true,
+    endReason: null,
+    review: { available: false, reason: 'the Attempt is still in flight' },
+    escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
+    needsMark: false,
+    routeAgain: null,
+    blame: null,
+    note: null,
+    ...patch,
+  };
+}
+
+/** An ended Attempt as a board card acts on it. */
+function over(issue: number, endReason: string | null, reason: string | null) {
+  return acting(issue, {
+    endedAt: '2026-11-21T10:30:00.000Z',
+    inFlight: false,
+    endReason,
+    review: { available: reason === null, reason },
+    escalation: null,
+  });
+}
+
+/** One step of a Ticket's Attempt path. */
+function step(issue: number, patch: Record<string, unknown> = {}) {
+  return { attempt: `att_${issue}`, rowName: 'haiku-high', grade: null, endReason: 'done', open: false, needsMark: false, ...patch };
 }
 
 /** The Project board /api/board answers with, last observed at `asOf`. */
@@ -309,7 +357,46 @@ function board(asOf: string | null) {
         path: [{ attempt: 'att_k', rowName: 'haiku-high', grade: 'failed', endReason: 'escalated', open: false, needsMark: false }],
         lastOutcome: 'escalated',
       }),
-      ticket(40, 'Still being built', 'implementing'),
+      ticket(40, 'Still being built', 'implementing', {
+        path: [step(40, { endReason: null, open: true })],
+        elapsedMs: (2 * 60 + 5) * 60_000,
+        attempt: acting(40),
+      }),
+      ticket(41, 'At the top', 'implementing', {
+        path: [step(41, { rowName: 'claude-code claude-opus-5-5 max', endReason: null, open: true })],
+        elapsedMs: 30_000,
+        attempt: acting(41, {
+          tier: null,
+          route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'max' },
+          escalation: { refused: 'Attempt att_41 ran an Off-Ladder Route, which has no Tier to escalate from', tiers: [] },
+        }),
+      }),
+      ticket(50, 'Waiting for a Review', 'in-review', {
+        path: [step(50, { grade: 'clean' })],
+        pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
+        attempt: over(50, 'done', null),
+      }),
+      ticket(51, 'Under Review', 'in-review', {
+        path: [step(51)],
+        review: {
+          attempt: 'att_51',
+          open: true,
+          tier: 'opus-medium',
+          route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
+          available: false,
+          reason: 'the Attempt already has a Review',
+        },
+        elapsedMs: (3 * 24 * 60 + 4 * 60) * 60_000,
+        attempt: over(51, 'done', 'the Attempt already has a Review'),
+      }),
+      ticket(52, 'Tab was closed', 'in-review', {
+        path: [step(52, { endReason: null, needsMark: true })],
+        attempt: over(52, null, 'the Attempt ended with no end reason; mark it done first'),
+      }),
+      ticket(53, 'Where is the PR', 'in-review', {
+        path: [step(53)],
+        attempt: over(53, 'done', 'the Attempt already has a Review'),
+      }),
     ],
     containers: [
       {
@@ -487,7 +574,7 @@ function button(container: HTMLElement, issue: number, label: string): HTMLButto
   return found;
 }
 
-function control<T extends HTMLElement>(container: HTMLElement, label: string): T {
+function control<T extends HTMLElement>(container: Element, label: string): T {
   const found = container.querySelector<T>(`[aria-label="${label}"]`);
   assert.ok(found, `the launch panel has a ${label} control`);
   return found;
@@ -645,7 +732,7 @@ test('the Planning stage leads with its header actions, then Needs triage cards 
   const page = await renderProject();
 
   const stages = [...page.container.querySelectorAll('[data-stage]')].map((stage) => stage.getAttribute('data-stage'));
-  assert.deepEqual(stages, ['planning', 'ready']);
+  assert.deepEqual(stages, ['planning', 'ready', 'implementing', 'in-review']);
 
   const planning = found(page.container, '[data-stage="planning"]');
   assert.match(planning.querySelector('h2')?.textContent ?? '', /^Planning\s*2$/);
@@ -850,6 +937,104 @@ test('an Attempt ended by an annotation alone is shown as ended, with no in-flig
   await page.act(() => attemptButton(page.container, 'att_marked', 'Mark').click());
   const mark = page.container.querySelector('[data-attempt="att_marked"]')!;
   assert.equal(mark.querySelector<HTMLSelectElement>('[aria-label="End reason"]')?.value, 'abandoned', 'the mark form starts from the recorded end');
+  await page.unmount();
+});
+
+test('an Implementing card shows its Attempt on a Tier and Route with how long it has run', async () => {
+  const page = await renderProject();
+
+  const implementing = found(page.container, '[data-stage="implementing"]');
+  assert.match(implementing.querySelector('h2')?.textContent ?? '', /^Implementing\s*2$/);
+  assert.deepEqual(issues(implementing), [40, 41]);
+
+  const forty = found(implementing, '[data-issue="40"]');
+  for (const expected of ['#40 Still being built', 'haiku-high', 'claude-code:claude-haiku-5-5:high', 'in flight 2h 5m']) {
+    assert.ok(forty.textContent?.includes(expected), `#40 shows "${expected}": ${forty.textContent ?? ''}`);
+  }
+  assert.deepEqual(rowButtons(page.container, 40), ['Done', 'Escalate', 'Abandon', 'Mark']);
+  const top = found(implementing, '[data-issue="41"]');
+  for (const expected of ['Off-Ladder', 'claude-code:claude-opus-5-5:max', 'in flight under 1m']) {
+    assert.ok(top.textContent?.includes(expected), `#41 shows "${expected}": ${top.textContent ?? ''}`);
+  }
+  await page.unmount();
+});
+
+test('an Implementing card ends, escalates and marks its Attempt, and says why it cannot escalate', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+
+  assert.equal(button(page.container, 41, 'Escalate').disabled, true);
+  assert.ok(found(page.container, '[data-issue="41"]').textContent?.includes('ran an Off-Ladder Route'), 'the refusal is on the card');
+  assert.equal(button(page.container, 40, 'Escalate').disabled, false);
+
+  // The list above the board has forms of its own, so each control is looked for on the card.
+  const forty = found(page.container, '[data-issue="40"]');
+  await page.act(() => button(page.container, 40, 'Done').click());
+  await page.act(() => choose(control(forty, 'Route again'), 'yes'));
+  await page.act(() => control<HTMLButtonElement>(forty, 'End as done').click());
+  await page.act(() => button(page.container, 40, 'Abandon').click());
+  await page.act(() => control<HTMLButtonElement>(forty, 'End as abandoned').click());
+  await page.act(() => button(page.container, 40, 'Escalate').click());
+  await page.act(() => control<HTMLButtonElement>(forty, 'Escalate now').click());
+  await waitForText('Escalated to sonnet-high. Opening in Orca');
+  await page.act(() => button(page.container, 40, 'Mark').click());
+  await page.act(() => choose(control(forty, 'Blame'), 'environment'));
+  await page.act(() => control<HTMLButtonElement>(forty, 'Save mark').click());
+
+  await until(() => posted.length === 4, 'all four actions are sent');
+  assert.deepEqual(posted, [
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'done', routeAgain: true, blame: null } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', routeAgain: null, blame: null } },
+    { path: '/api/escalate', body: { attempt: 'att_40', to: null, note: null } },
+    { path: '/api/mark', body: { attempt: 'att_40', blame: 'environment' } },
+  ]);
+  await page.unmount();
+});
+
+test('an In review card offers Review for a done Attempt, and shows a Review in flight on its Tier', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+
+  const inReview = found(page.container, '[data-stage="in-review"]');
+  assert.match(inReview.querySelector('h2')?.textContent ?? '', /^In review\s*4$/);
+  assert.deepEqual(issues(inReview), [50, 51, 52, 53]);
+
+  const running = found(inReview, '[data-issue="51"]');
+  assert.ok(running.textContent?.includes('Review in flight on opus-medium for 3d 4h'), running.textContent ?? '');
+  assert.deepEqual(rowButtons(page.container, 51), []);
+
+  assert.deepEqual(rowButtons(page.container, 50), ['Review']);
+  assert.deepEqual(chips(found(inReview, '[data-issue="50"]')), ['haiku-high clean']);
+  assert.equal(button(page.container, 50, 'Review').disabled, false);
+  await page.act(() => button(page.container, 50, 'Review').click());
+  await waitForText('Router picks opus-medium');
+  await page.act(() => control<HTMLButtonElement>(found(page.container, '[data-issue="50"]'), 'Launch Review').click());
+  await waitForText('Review of att_50 on opus-medium. Opening in Orca');
+  assert.deepEqual(posted, [{ path: '/api/review', body: { attempt: 'att_50', tier: null } }]);
+  await page.unmount();
+});
+
+test('an unmarked Attempt asks to be marked first, and an unavailable Review says why on the card', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+
+  const unmarked = found(page.container, '[data-stage="in-review"] [data-issue="52"]');
+  assert.deepEqual(chips(unmarked), ['haiku-high', 'Mark first']);
+  assert.ok(unmarked.textContent?.includes('the Attempt ended with no end reason; mark it done first'));
+  assert.deepEqual(rowButtons(page.container, 52), ['Review', 'Mark']);
+  assert.equal(button(page.container, 52, 'Review').disabled, true);
+
+  const unknown = found(page.container, '[data-issue="53"]');
+  assert.deepEqual(chips(unknown), ['haiku-high', 'PR unknown']);
+  assert.ok(unknown.textContent?.includes('the Attempt already has a Review'));
+  assert.deepEqual(rowButtons(page.container, 53), ['Review']);
+  assert.equal(button(page.container, 53, 'Review').disabled, true);
+
+  await page.act(() => button(page.container, 52, 'Mark').click());
+  await page.act(() => choose(control(unmarked, 'End reason'), 'done'));
+  await page.act(() => control<HTMLButtonElement>(unmarked, 'Save mark').click());
+  await until(() => posted.length === 1, 'the mark is sent');
+  assert.deepEqual(posted, [{ path: '/api/mark', body: { attempt: 'att_52', endReason: 'done' } }]);
   await page.unmount();
 });
 

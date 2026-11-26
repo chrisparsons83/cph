@@ -13,12 +13,20 @@ default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WS
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
 project (an Orca repo with a GitHub remote; others are hidden) to see its **Project board**: its
 Tickets by Ticket stage, from the open issues (read through your `gh` login) and the event log.
-The page shows the first two stages so far:
+The page shows the first four Ticket stages so far:
 
 - **Planning**: everything not ready for Build, as **Needs triage** cards (no triage label,
   `needs-triage` or `needs-info`) and **Maps and specs**, each with its open sub-issues;
 - **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
-  Starting Tier and its open blockers.
+  Starting Tier and its open blockers;
+- **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
+  the board was read, with **Done**, **Escalate**, **Abandon** and **Mark**;
+- **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
+  flight and how long it had run. An unmarked Attempt has a **Mark first** chip and a **Mark**
+  button, and a done one whose PR GitHub can't report has a **PR unknown** chip.
+
+A card's buttons open the same forms as the lists above the board. Where Escalate or Review is
+refused, the button is disabled and the card says why.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** collects

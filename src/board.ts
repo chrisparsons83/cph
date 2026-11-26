@@ -12,6 +12,7 @@ import {
   type IssueSummary,
   type TicketBuild,
 } from './issues.js';
+import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
 import {
@@ -25,7 +26,7 @@ import {
   type ProjectedAttempt,
   type Projection,
 } from './projection.js';
-import { EventStore } from './store.js';
+import { EventStore, type StoredEvent } from './store.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -98,6 +99,11 @@ export interface BoardTicket extends TicketBuild {
   enteredAt: string | null;
   /** How long the Attempt or Review in flight has run. */
   elapsedMs: number | null;
+  /**
+   * The Attempt the card's actions are about: the one in flight, else the one under Review, else
+   * the newest.
+   */
+  attempt: AttemptRow | null;
 }
 
 /** A Wayfinder map or spec, or one of its open sub-issues. */
@@ -136,7 +142,8 @@ export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string):
 export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): Board {
   const config = configFromEnv(env);
   const open = readOpenIssues(repo, env, cwd);
-  const projection = project(new EventStore({ env }).readEvents());
+  const events = new EventStore({ env }).readEvents();
+  const projection = project(events);
   const histories = attemptsByIssue(repo, projection);
 
   // A merge usually closes its issue, so a closed one that may still be shown is asked for by number.
@@ -182,7 +189,7 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
     if (placement === null) {
       return [];
     }
-    return [boardTicket(repo, issue, history, placement, { config, session: sessions.get(issue.number) ?? null, now })];
+    return [boardTicket(repo, issue, history, placement, { config, events, session: sessions.get(issue.number) ?? null, now })];
   });
 
   return { repo, asOf: newestObservation(repo, projection), tickets: tickets.sort(boardOrder), containers };
@@ -193,9 +200,10 @@ function boardTicket(
   issue: Issue,
   history: readonly ProjectedAttempt[],
   { stage, lastOutcome, enteredAt }: Placement,
-  context: { config: Config; session: PlanningKind | null; now: number },
+  context: { config: Config; events: readonly StoredEvent[]; session: PlanningKind | null; now: number },
 ): BoardTicket {
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
+  const subject = cardAttempt(history);
   return {
     key: `${repo}#${issue.number}`,
     repo,
@@ -225,6 +233,7 @@ function boardTicket(
     enteredAt,
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
+    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
   };
 }
 
@@ -309,8 +318,18 @@ function openReview(history: readonly ProjectedAttempt[]): ProjectedAttempt | un
   return history.find((attempt) => attempt.review?.open === true);
 }
 
+/** The Attempt a Review is about: the one under Review, else the newest. */
+function reviewSubject(history: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
+  return openReview(history) ?? history.at(-1);
+}
+
+/** The Attempt a card's actions are about: the one in flight, else the Review's subject. */
+function cardAttempt(history: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
+  return history.find((attempt) => attempt.open) ?? reviewSubject(history);
+}
+
 function boardReview(history: readonly ProjectedAttempt[]): BoardReview | null {
-  const subject = openReview(history) ?? history.at(-1);
+  const subject = reviewSubject(history);
   if (subject === undefined) {
     return null;
   }

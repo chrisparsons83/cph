@@ -176,6 +176,7 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     lastOutcome: null,
     enteredAt: null,
     elapsedMs: null,
+    attempt: null,
   });
   assert.deepEqual(card(board, 6)['kinds'], ['diagnose', 'implement'], 'Diagnose leads on a bug');
 });
@@ -721,4 +722,46 @@ test('Wayfinder work stays in Planning whatever its Attempts say, even one the l
     [2, 'planning'],
   ]);
   assert.equal(card(board, 2)['elapsedMs'], null);
+});
+
+test('a card carries the Attempt its actions are about: the one in flight, else under Review, else the newest', async (t) => {
+  const env = setup(t);
+  env.setIssues([1, 2, 3].map((number) => ghIssue(number, ['ready-for-agent'])));
+  const since = ago(0.5);
+  started(env, 'att_1', 1, since);
+  // 2: an older Attempt under Review outranks a newer abandoned one.
+  started(env, 'att_2', 2, ago(3));
+  ended(env, 'att_2', ago(2.9));
+  reviewStarted(env, 'rev_2', 'att_2', 2, ago(2));
+  started(env, 'att_2b', 2, ago(1));
+  ended(env, 'att_2b', ago(0.9), 'abandoned');
+  started(env, 'att_3', 3, ago(2));
+  ended(env, 'att_3', ago(1), null);
+
+  const board = await readBoard(await env.startUi());
+
+  assert.deepEqual(card(board, 1)['attempt'], {
+    id: 'att_1',
+    ticket: 'acme/widgets#1',
+    repo: 'acme/widgets',
+    issue: 1,
+    kind: 'implement',
+    tier: 'sonnet-high',
+    route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+    startedAt: since,
+    worktree: env.worktree,
+    endedAt: null,
+    inFlight: true,
+    endReason: null,
+    review: { available: false, reason: 'the Attempt is still in flight' },
+    escalation: { refused: null, tiers: ['opus-medium', 'opus-high'] },
+    needsMark: false,
+    routeAgain: null,
+    blame: null,
+    note: null,
+  });
+  const acting = (issue: number) => card(board, issue)['attempt'] as { id: string; review: unknown };
+  assert.equal(acting(2).id, 'att_2');
+  assert.equal(acting(3).id, 'att_3');
+  assert.deepEqual(acting(3).review, { available: false, reason: 'the Attempt ended with no end reason; mark it done first' });
 });

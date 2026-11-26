@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Link,
@@ -13,27 +13,12 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 
-import {
-  endAttempt,
-  escalateAttempt,
-  inFlightQuery,
-  markAttempt,
-  launchReview,
-  projectsQuery,
-  recentQuery,
-  reviewPickQuery,
-  type AttemptRow,
-  type Blame,
-  type EndReason,
-  type PageEndReason,
-  type PageReviewResult,
-} from './api.ts';
+import { inFlightQuery, projectsQuery, recentQuery, type AttemptRow } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
+import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
 import { Button } from './components/ui/button.tsx';
-import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { ProjectBoard } from './board.tsx';
-import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
 
@@ -207,9 +192,6 @@ function Attempts() {
   );
 }
 
-/** The action whose form is open under an Attempt. */
-type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
-
 /** Since when an in-flight Attempt has run, or how and when it ended; an annotation-only end has no time. */
 function attemptWhen(attempt: AttemptRow): string {
   if (attempt.inFlight) return `since ${new Date(attempt.startedAt).toLocaleString()}`;
@@ -218,7 +200,7 @@ function attemptWhen(attempt: AttemptRow): string {
 }
 
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
-  const [panel, setPanel] = useState<Panel | null>(attempt.needsMark ? 'mark' : null);
+  const { panel, setPanel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const item = useRef<HTMLLIElement>(null);
   // The Report's Needs you links name an Attempt's form in the hash: `#mark-<id>` or `#review-<id>`.
   // The form opens and the hash is dropped at once, so the same link opens it again later.
@@ -235,14 +217,6 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       void navigate({ to: '.', search: true, hash: '', replace: true });
     }
   }, [hash, attempt.id]);
-  const open = (next: Panel) => {
-    onMessage(null);
-    setPanel(panel === next ? null : next);
-  };
-  const close = (message: string | null = null) => {
-    setPanel(null);
-    onMessage(message);
-  };
   const { inFlight } = attempt;
   return (
     <li
@@ -287,231 +261,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
         </Button>
       </span>
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
-      {panel === 'review' && (
-        <ReviewView attempt={attempt} onCancel={() => close()} onLaunched={(result) => close(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />
-      )}
-      {(panel === 'done' || panel === 'abandon') && <EndView key={panel} attempt={attempt} reason={panel === 'done' ? 'done' : 'abandoned'} onCancel={() => close()} onEnded={() => close()} />}
-      {panel === 'escalate' && (
-        <EscalateView attempt={attempt} onCancel={() => close()} onEscalated={(toTier) => close(`Escalated to ${toTier}. Opening in Orca…`)} />
-      )}
-      {panel === 'mark' && <MarkView attempt={attempt} onCancel={() => close()} onMarked={() => close()} />}
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>
   );
 }
-
-const BLAMES: Blame[] = ['route', 'spec', 'environment'];
-const END_REASONS: EndReason[] = ['done', 'escalated', 'abandoned'];
-
-function RouteAgainSelect({ value, onChange }: { value: boolean | null; onChange: (value: boolean | null) => void }) {
-  return (
-    <NativeSelect aria-label="Route again" value={value === null ? '' : value ? 'yes' : 'no'} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'yes')}>
-      <option value="">Route again?</option>
-      <option value="yes">route again: yes</option>
-      <option value="no">route again: no</option>
-    </NativeSelect>
-  );
-}
-
-function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (value: Blame | null) => void }) {
-  return (
-    <NativeSelect aria-label="Blame" value={value ?? ''} onChange={(event) => onChange((event.target.value || null) as Blame | null)}>
-      <option value="">Blame?</option>
-      {BLAMES.map((blame) => (
-        <option key={blame} value={blame}>
-          {blame}
-        </option>
-      ))}
-    </NativeSelect>
-  );
-}
-
-/** Done or abandon, with the optional "route again?" and Blame the end menu asks. */
-function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: PageEndReason; onCancel: () => void; onEnded: () => void }) {
-  const invalidate = useInvalidateAfterAction();
-  const [routeAgain, setRouteAgain] = useState<boolean | null>(null);
-  const [blame, setBlame] = useState<Blame | null>(null);
-  const end = useMutation({
-    mutationFn: endAttempt,
-    onSuccess: () => {
-      invalidate();
-      onEnded();
-    },
-  });
-  return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        end.mutate({ attempt: attempt.id, reason, routeAgain, blame });
-      }}
-    >
-      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
-      <BlameSelect value={blame} onChange={setBlame} />
-      <Button type="submit" size="sm" aria-label={`End as ${reason}`} disabled={end.isPending}>
-        {reason === 'done' ? 'Done' : 'Abandon'}
-      </Button>
-      <Button type="button" variant="link" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-      {end.error && <span className="danger text-xs">{end.error.message}</span>}
-    </form>
-  );
-}
-
-/** Escalate to the next rung or a chosen higher Tier, with an optional note; the refusal if there is none. */
-function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow; onCancel: () => void; onEscalated: (toTier: string) => void }) {
-  const invalidate = useInvalidateAfterAction();
-  const tiers = attempt.escalation?.tiers ?? [];
-  const [to, setTo] = useState(tiers[0] ?? '');
-  const [note, setNote] = useState('');
-  const escalate = useMutation({
-    mutationFn: escalateAttempt,
-    onSuccess: (result) => {
-      invalidate();
-      onEscalated(result.toTier);
-    },
-  });
-  const refused = attempt.escalation?.refused ?? (tiers.length === 0 ? 'there is no higher Tier to escalate to' : null);
-  if (refused !== null) {
-    return (
-      <p className="panel">
-        <span className="danger text-xs">{refused}</span>
-        <Button type="button" variant="link" size="sm" onClick={onCancel}>
-          Close
-        </Button>
-      </p>
-    );
-  }
-  return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        escalate.mutate({ attempt: attempt.id, to: to === tiers[0] ? null : to, note: note.trim() === '' ? null : note });
-      }}
-    >
-      <NativeSelect aria-label="Escalate to" value={to} onChange={(event) => setTo(event.target.value)}>
-        {tiers.map((tier) => (
-          <option key={tier} value={tier}>
-            {tier}
-          </option>
-        ))}
-      </NativeSelect>
-      <Input aria-label="Note for the next Attempt" placeholder="Note (optional)" value={note} onChange={(event) => setNote(event.target.value)} />
-      <Button type="submit" size="sm" aria-label="Escalate now" disabled={escalate.isPending}>
-        {escalate.isPending ? 'Launching…' : 'Escalate'}
-      </Button>
-      <Button type="button" variant="link" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-      {escalate.error && <span className="danger text-xs">{escalate.error.message}</span>}
-    </form>
-  );
-}
-
-/** Corrects an Attempt's end. Starts from what is recorded and sends only the fields changed. */
-function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCancel: () => void; onMarked: () => void }) {
-  const invalidate = useInvalidateAfterAction();
-  const [endReason, setEndReason] = useState<EndReason | null>(attempt.endReason);
-  const [routeAgain, setRouteAgain] = useState<boolean | null>(attempt.routeAgain);
-  const [blame, setBlame] = useState<Blame | null>(attempt.blame);
-  const [note, setNote] = useState(attempt.note ?? '');
-  const mark = useMutation({
-    mutationFn: markAttempt,
-    onSuccess: () => {
-      invalidate();
-      onMarked();
-    },
-  });
-  const changes = {
-    ...(endReason !== attempt.endReason && endReason !== null ? { endReason } : {}),
-    ...(routeAgain !== attempt.routeAgain && routeAgain !== null ? { routeAgain } : {}),
-    ...(blame !== attempt.blame && blame !== null ? { blame } : {}),
-    ...(note.trim() !== (attempt.note ?? '') && note.trim() !== '' ? { note: note.trim() } : {}),
-  };
-  return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        mark.mutate({ attempt: attempt.id, ...changes });
-      }}
-    >
-      <NativeSelect aria-label="End reason" value={endReason ?? ''} onChange={(event) => setEndReason((event.target.value || null) as EndReason | null)}>
-        <option value="">End reason?</option>
-        {END_REASONS.map((reason) => (
-          <option key={reason} value={reason}>
-            {reason}
-          </option>
-        ))}
-      </NativeSelect>
-      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
-      <BlameSelect value={blame} onChange={setBlame} />
-      <Input aria-label="Note" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} />
-      <Button type="submit" size="sm" aria-label="Save mark" disabled={mark.isPending || Object.keys(changes).length === 0}>
-        Save
-      </Button>
-      <Button type="button" variant="link" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-      {mark.error && <span className="danger text-xs">{mark.error.message}</span>}
-    </form>
-  );
-}
-
-/** Before a Review launch: shows the Router's Review pick and takes an Override Tier. */
-function ReviewView({
-  attempt,
-  onCancel,
-  onLaunched,
-}: {
-  attempt: AttemptRow;
-  onCancel: () => void;
-  onLaunched: (result: PageReviewResult) => void;
-}) {
-  const invalidate = useInvalidateAfterAction();
-  const [overrideTier, setOverrideTier] = useState<string | null>(null);
-  const { data, error } = useQuery(reviewPickQuery(attempt.id));
-  const start = useMutation({
-    mutationFn: launchReview,
-    onSuccess: (result) => {
-      invalidate();
-      onLaunched(result);
-    },
-  });
-
-  if (error) return <p className="danger">{error.message}</p>;
-  if (data === undefined) return <p className="muted">Asking the Router…</p>;
-
-  const selected = overrideTier ?? data.pick.name;
-  return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        start.mutate({ attempt: attempt.id, tier: selected === data.pick.name ? null : selected });
-      }}
-    >
-      <strong>Review {attempt.issue === null ? attempt.ticket : `#${attempt.issue}`}</strong>
-      <span>
-        Router picks {data.pick.name}
-        {data.score.unscored && <span className="muted"> (unscored)</span>}
-      </span>
-      <NativeSelect aria-label="Review Tier" value={selected} onChange={(event) => setOverrideTier(event.target.value === data.pick.name ? null : event.target.value)}>
-        {data.ladder.map((tier) => (
-          <option key={tier.name} value={tier.name}>
-            {tier.name}
-          </option>
-        ))}
-      </NativeSelect>
-      <Button type="submit" size="sm" aria-label="Launch Review" disabled={start.isPending}>
-        {start.isPending ? 'Launching…' : 'Launch'}
-      </Button>
-      <Button type="button" variant="link" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-      {start.error && <span className="danger text-xs">{start.error.message}</span>}
-    </form>
-  );
-}
-
