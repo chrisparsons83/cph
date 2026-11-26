@@ -13,7 +13,7 @@ default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under WS
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)). Pick a
 project (an Orca repo with a GitHub remote; others are hidden) to see its **Project board**: its
 Tickets by Ticket stage, from the open issues (read through your `gh` login) and the event log.
-The page shows the first four stages so far:
+The page shows the first four Ticket stages so far:
 
 - **Planning**: everything not ready for Build, as **Needs triage** cards (no triage label,
   `needs-triage` or `needs-info`) and **Maps and specs**, each with its open sub-issues;

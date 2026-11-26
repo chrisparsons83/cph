@@ -323,7 +323,7 @@ function AttemptLine({ attempt, elapsedMs }: { attempt: AttemptRow; elapsedMs: n
     <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
       <span>{attempt.tier ?? 'Off-Ladder'}</span>
       <span className="muted break-all">{routeName(attempt.route)}</span>
-      {elapsedMs !== null && <span>running {duration(elapsedMs)}</span>}
+      {elapsedMs !== null && <span>in flight {duration(elapsedMs)}</span>}
     </p>
   );
 }
