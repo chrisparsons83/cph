@@ -2,13 +2,17 @@ import { parseArgs } from 'node:util';
 
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
-import { configFromEnv, type Config, type Route } from './config.js';
+import { configFromEnv, type Config } from './config.js';
 import { addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import {
+  gradeDispute,
+  isRetroCandidate,
   needsGrading,
   project,
+  routeName,
+  rowName,
   transcriptsOf,
   type Grade,
   type ProjectedAttempt,
@@ -258,13 +262,13 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     priceTable: { version: DEEPSEEK_PRICES.version, checkedOn: DEEPSEEK_PRICES.checkedOn },
     needsYou,
     disagreements: inWindow.flatMap((attempt) => {
-      const { grade, verdict } = attempt;
-      return grade !== null && verdict !== null && verdict.grade !== grade
-        ? [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, grade, graderGrade: verdict.grade, graderReason: verdict.reason }]
-        : [];
+      const dispute = gradeDispute(attempt);
+      return dispute === null
+        ? []
+        : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, grade: dispute.grade, graderGrade: dispute.verdict.grade, graderReason: dispute.verdict.reason }];
     }),
     retroCandidates: inWindow
-      .filter((attempt) => attempt.effectiveBlame.blame === 'environment')
+      .filter(isRetroCandidate)
       .map((attempt) => ({
         attempt: attempt.id,
         ticket: attempt.ticket,
@@ -655,15 +659,6 @@ function count(row: TierRow, attempt: ProjectedAttempt): void {
   addCostInto(row, attempt.cost);
 }
 
-
-function routeName({ harness, model, effort }: Route): string {
-  return `${harness} ${model} ${effort}`;
-}
-
-/** The Tier an Attempt's row is under, or its Route when it ran Off-Ladder. */
-function rowName(attempt: ProjectedAttempt): string {
-  return attempt.tier === null || attempt.offLadder ? routeName(attempt.route) : attempt.tier;
-}
 
 function day(iso: string): string {
   return iso.slice(0, 10);

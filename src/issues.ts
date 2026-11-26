@@ -1,26 +1,10 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError } from './errors.js';
-import { runCommand } from './exec.js';
+import { runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record } from './json.js';
 import { labelNames } from './orca.js';
 import type { BuildKind } from './pending.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size } from './router.js';
-
-/** The page's columns: what an open issue needs next. */
-export interface IssueGroups {
-  repo: string;
-  /** Unlabelled (no triage role), `needs-triage` or `needs-info`. */
-  triage: IssueSummary[];
-  /** `ready-for-agent`. */
-  ready: ReadyTicket[];
-  /** `wayfinder:map`, each with its open tickets. */
-  maps: WayfinderMap[];
-}
-
-/** A wayfinder map and its open child tickets, each of which the page can Grill. */
-export interface WayfinderMap extends IssueSummary {
-  tickets: IssueSummary[];
-}
 
 export interface IssueSummary {
   number: number;
@@ -29,8 +13,29 @@ export interface IssueSummary {
   labels: string[];
 }
 
-/** An issue labelled ready for an agent: a Ticket waiting for its first Build Attempt. */
-export interface ReadyTicket extends IssueSummary {
+/** An issue as `gh` reports it, with what links it to other issues. */
+export interface Issue extends IssueSummary {
+  /** The parent issue's number, for a sub-issue. */
+  parent: number | null;
+  blockedBy: { nodes: Array<{ number: number; title: string; state: string }>; totalCount: number };
+}
+
+/** An issue that holds other work: a Wayfinder map or a spec. It is never a Ticket. */
+export type ContainerKind = 'map' | 'spec';
+
+/** What an issue's labels and sub-issues make of it, before any Attempt is looked at. */
+export interface ClassifiedIssue {
+  issue: Issue;
+  /** Labelled `wayfinder:map` or `spec`, or with open sub-issues; null for anything else. */
+  container: ContainerKind | null;
+  /** Labelled `wayfinder:*`, or nested under an issue that is: Planning work, whatever else it says. */
+  wayfinder: boolean;
+  /** `wontfix` or `ready-for-human`: off the board unless it has an open Attempt. */
+  hidden: boolean;
+}
+
+/** What a Ticket's labels and blockers say about building it. */
+export interface TicketBuild {
   /** From the `size:*` and `verifiable:*` labels; Unscored unless both are present. */
   score: { size: Size | null; verifiable: boolean | null; unscored: boolean };
   /** The Build kinds the page offers, in button order: Diagnose leads on a `bug`. */
@@ -44,17 +49,15 @@ export interface ReadyTicket extends IssueSummary {
   };
 }
 
-interface OpenIssue extends IssueSummary {
-  /** The parent issue's number, for a sub-issue. */
-  parent: number | null;
-  blockedBy: { nodes: Array<{ number: number; title: string; state: string }>; totalCount: number };
-}
-
 const ISSUE_LIMIT = 500;
 
-/** The triage roles (see docs/agents/triage-labels.md) plus the wayfinder map label. */
+const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent';
+
+/** The triage roles (see docs/agents/triage-labels.md) plus the labels that mark containers. */
 const LABELS = {
   map: 'wayfinder:map',
+  wayfinderPrefix: 'wayfinder:',
+  spec: 'spec',
   ready: 'ready-for-agent',
   bug: 'bug',
   triage: ['needs-triage', 'needs-info'],
@@ -62,51 +65,44 @@ const LABELS = {
   hidden: ['ready-for-human', 'wontfix'],
 } as const;
 
-/** The repo's open issues, read through `gh` and grouped by what they need. */
-export function readIssueGroups(
-  repo: string,
-  config: Config,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-): IssueGroups {
-  return groupIssues(repo, readOpenIssues(repo, env, cwd), config);
+/** Sorts each issue among the others: which hold work, which are Wayfinder work, which are hidden. */
+export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
+  const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
+  const parents = new Set(issues.map((issue) => issue.parent));
+  const inWayfinder = (issue: Issue): boolean => {
+    const seen = new Set<number>();
+    for (let current: Issue | undefined = issue; current !== undefined && !seen.has(current.number); ) {
+      if (lowered(current.labels).some((label) => label.startsWith(LABELS.wayfinderPrefix))) {
+        return true;
+      }
+      seen.add(current.number);
+      current = current.parent === null ? undefined : byNumber.get(current.parent);
+    }
+    return false;
+  };
+
+  return issues.map((issue) => {
+    const labels = lowered(issue.labels);
+    const wayfinder = inWayfinder(issue);
+    let container: ContainerKind | null = null;
+    if (labels.includes(LABELS.map)) {
+      container = 'map';
+    } else if (labels.includes(LABELS.spec)) {
+      container = 'spec';
+    } else if (parents.has(issue.number)) {
+      container = wayfinder ? 'map' : 'spec';
+    }
+    return { issue, container, wayfinder, hidden: LABELS.hidden.some((name) => labels.includes(name)) };
+  });
 }
 
-function groupIssues(repo: string, issues: readonly OpenIssue[], config: Config): IssueGroups {
-  const groups: IssueGroups = { repo, triage: [], ready: [], maps: [] };
-  const maps = new Map<number, WayfinderMap>();
-  for (const issue of issues) {
-    if (issue.labels.some((label) => label.toLowerCase() === LABELS.map)) {
-      maps.set(issue.number, { number: issue.number, title: issue.title, url: issue.url, labels: issue.labels, tickets: [] });
-    }
-  }
-  for (const issue of issues) {
-    const labels = issue.labels.map((label) => label.toLowerCase());
-    const summary: IssueSummary = {
-      number: issue.number,
-      title: issue.title,
-      url: issue.url,
-      labels: issue.labels,
-    };
-    const has = (names: readonly string[]): boolean => labels.some((label) => names.includes(label));
-    const map = issue.parent === null ? undefined : maps.get(issue.parent);
-    if (has([LABELS.map])) {
-      groups.maps.push(maps.get(issue.number)!);
-    } else if (map !== undefined) {
-      // A map's child is a wayfinder ticket: it is worked by Planning, never triaged or built.
-      map.tickets.push(summary);
-    } else if (has(LABELS.triage)) {
-      groups.triage.push(summary);
-    } else if (has([LABELS.ready])) {
-      groups.ready.push(readyTicket(summary, issue, config));
-    } else if (!has(LABELS.hidden)) {
-      groups.triage.push(summary);
-    }
-  }
-  return groups;
+/** Whether the labels ask for Build: `ready-for-agent`, with no triage label saying otherwise. */
+export function isReadyForBuild(labels: readonly string[]): boolean {
+  const names = lowered(labels);
+  return names.includes(LABELS.ready) && !LABELS.triage.some((name) => names.includes(name));
 }
 
-function readyTicket(summary: IssueSummary, issue: OpenIssue, config: Config): ReadyTicket {
+export function ticketBuild(issue: Issue, config: Config): TicketBuild {
   const score = scoreFromLabels(issue.labels);
   const tier = pickTier(config, score);
   const open = issue.blockedBy.nodes
@@ -115,31 +111,18 @@ function readyTicket(summary: IssueSummary, issue: OpenIssue, config: Config): R
   // gh returns only the first page of blockers; any beyond it can't be shown as closed.
   const complete = issue.blockedBy.totalCount <= issue.blockedBy.nodes.length;
   return {
-    ...summary,
     score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
-    kinds: issue.labels.some((label) => label.toLowerCase() === LABELS.bug)
-      ? ['diagnose', 'implement']
-      : ['implement', 'diagnose'],
+    kinds: lowered(issue.labels).includes(LABELS.bug) ? ['diagnose', 'implement'] : ['implement', 'diagnose'],
     startingTier: { name: tier.name, route: routeChoice(tier) },
     blockers: { allClosed: complete && open.length === 0, open },
   };
 }
 
-function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string): OpenIssue[] {
+/** The repo's open issues, by number, read through `gh`. */
+export function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string): Issue[] {
   const result = runCommand(
     'gh',
-    [
-      'issue',
-      'list',
-      '--repo',
-      repo,
-      '--state',
-      'open',
-      '--limit',
-      String(ISSUE_LIMIT),
-      '--json',
-      'number,title,url,labels,blockedBy,parent',
-    ],
+    ['issue', 'list', '--repo', repo, '--state', 'open', '--limit', String(ISSUE_LIMIT), '--json', ISSUE_FIELDS],
     { cwd, env, timeoutMs: 60_000 },
   );
 
@@ -149,12 +132,25 @@ function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string): Open
   }
 
   return parsed
-    .map((entry) => openIssue(record(entry)))
-    .filter((issue): issue is OpenIssue => issue !== null)
+    .map((entry) => toIssue(record(entry)))
+    .filter((issue): issue is Issue => issue !== null)
     .sort((a, b) => a.number - b.number);
 }
 
-function openIssue(issue: Record<string, unknown>): OpenIssue | null {
+/** One issue whatever its state, or null when `gh` can't give it. */
+export function readIssueByNumber(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string): Issue | null {
+  const result = tryRunCommand('gh', ['issue', 'view', String(number), '--repo', repo, '--json', ISSUE_FIELDS], {
+    cwd,
+    env,
+    timeoutMs: 60_000,
+  });
+  if (result === null) {
+    return null;
+  }
+  return toIssue(record(parseJsonOutput(result.stdout, `gh issue view ${number}`)));
+}
+
+function toIssue(issue: Record<string, unknown>): Issue | null {
   const number = issue['number'];
   if (typeof number !== 'number') {
     return null;
@@ -183,4 +179,8 @@ function openIssue(issue: Record<string, unknown>): OpenIssue | null {
       totalCount: typeof blockedBy['totalCount'] === 'number' ? blockedBy['totalCount'] : nodes.length,
     },
   };
+}
+
+function lowered(labels: readonly string[]): string[] {
+  return labels.map((label) => label.toLowerCase());
 }

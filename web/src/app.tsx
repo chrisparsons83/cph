@@ -1,5 +1,5 @@
-import { keepPreviousData, QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Link,
   Outlet,
@@ -18,40 +18,24 @@ import {
   escalateAttempt,
   inFlightQuery,
   markAttempt,
-  issuesQuery,
-  launch,
-  launchPlanning,
   launchReview,
-  pickQuery,
   projectsQuery,
   recentQuery,
   reviewPickQuery,
   type AttemptRow,
   type Blame,
-  type BuildKind,
   type EndReason,
-  type Harness,
-  type IssueSummary,
   type PageEndReason,
-  type PageLaunchResult,
-  type PagePlanningRequest,
-  type PagePlanningResult,
   type PageReviewResult,
-  type ReadyTicket,
-  type RouteChoice,
-  type Size,
-  type WayfinderMap,
 } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
+import { ProjectBoard } from './board.tsx';
+import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
-
-const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
-const OFF_LADDER = 'off-ladder';
 
 const rootRoute = createRootRoute({ component: Layout });
 
@@ -64,8 +48,15 @@ const indexRoute = createRoute({
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/projects/$owner/$repo',
-  component: ProjectIssues,
+  component: Project,
 });
+
+function Project() {
+  const { owner, repo } = projectRoute.useParams();
+  const slug = `${owner}/${repo}`;
+  // Keyed, so an open form or message never carries over to another Project's board.
+  return <ProjectBoard key={slug} repo={slug} />;
+}
 
 interface ReportSearch {
   days?: number;
@@ -164,11 +155,23 @@ function ProjectPicker() {
   );
 }
 
+/** From this width the page has room to keep the Attempt lists open. */
+const WIDE_SCREEN = '(min-width: 60rem)';
+
+function watchScreenWidth(changed: () => void): () => void {
+  const media = window.matchMedia(WIDE_SCREEN);
+  media.addEventListener('change', changed);
+  return () => media.removeEventListener('change', changed);
+}
+
 /**
  * In-flight and recently ended Attempts. In-flight ones can be ended (done, escalate, abandon);
  * any can be corrected through the mark form, which is open already on a closed-tab Attempt.
+ * On a narrow screen both lists fold away behind their counts.
  */
 function Attempts() {
+  const wide = useSyncExternalStore(watchScreenWidth, () => window.matchMedia(WIDE_SCREEN).matches);
+  const [unfolded, setUnfolded] = useState(false);
   const inFlight = useQuery(inFlightQuery);
   const recent = useQuery(recentQuery);
   const [message, setMessage] = useState<string | null>(null);
@@ -177,20 +180,28 @@ function Attempts() {
   if (error) return <p className="danger">{error.message}</p>;
   const rows = (attempts: AttemptRow[]) =>
     attempts.map((attempt) => <AttemptItem key={attempt.id} attempt={attempt} onMessage={setMessage} />);
+  const running = inFlight.data?.attempts ?? [];
+  const ended = recent.data?.attempts ?? [];
+  const list = (title: string, attempts: AttemptRow[]) =>
+    attempts.length > 0 && (
+      <section className="space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+        <ul className="space-y-1.5">{rows(attempts)}</ul>
+      </section>
+    );
   return (
     <div className="space-y-4">
       {message !== null && <p className="text-sm">{message}</p>}
-      {inFlight.data !== undefined && inFlight.data.attempts.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">In flight</h2>
-          <ul className="space-y-1.5">{rows(inFlight.data.attempts)}</ul>
-        </section>
-      )}
-      {recent.data !== undefined && recent.data.attempts.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Recent</h2>
-          <ul className="space-y-1.5">{rows(recent.data.attempts)}</ul>
-        </section>
+      {running.length + ended.length > 0 && (
+        <details open={wide || unfolded} onToggle={(event) => !wide && setUnfolded(event.currentTarget.open)}>
+          <summary className="text-sm font-medium min-[60rem]:hidden">
+            In flight {running.length} · Recent {ended.length}
+          </summary>
+          <div className="space-y-4 pt-2 min-[60rem]:pt-0">
+            {list('In flight', running)}
+            {list('Recent', ended)}
+          </div>
+        </details>
       )}
     </div>
   );
@@ -218,6 +229,8 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     if (linked !== null) {
       onMessage(null);
       setPanel(linked);
+      const folded = item.current?.closest('details');
+      if (folded) folded.open = true;
       item.current?.scrollIntoView?.({ block: 'center' });
       void navigate({ to: '.', search: true, hash: '', replace: true });
     }
@@ -286,15 +299,6 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
   );
 }
 
-function useInvalidateAttempts() {
-  const queryClient = useQueryClient();
-  return () => {
-    void queryClient.invalidateQueries({ queryKey: ['in-flight'] });
-    void queryClient.invalidateQueries({ queryKey: ['recent'] });
-    void queryClient.invalidateQueries({ queryKey: ['report'] });
-  };
-}
-
 const BLAMES: Blame[] = ['route', 'spec', 'environment'];
 const END_REASONS: EndReason[] = ['done', 'escalated', 'abandoned'];
 
@@ -323,7 +327,7 @@ function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (valu
 
 /** Done or abandon, with the optional "route again?" and Blame the end menu asks. */
 function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: PageEndReason; onCancel: () => void; onEnded: () => void }) {
-  const invalidate = useInvalidateAttempts();
+  const invalidate = useInvalidateAfterAction();
   const [routeAgain, setRouteAgain] = useState<boolean | null>(null);
   const [blame, setBlame] = useState<Blame | null>(null);
   const end = useMutation({
@@ -356,7 +360,7 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
 
 /** Escalate to the next rung or a chosen higher Tier, with an optional note; the refusal if there is none. */
 function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow; onCancel: () => void; onEscalated: (toTier: string) => void }) {
-  const invalidate = useInvalidateAttempts();
+  const invalidate = useInvalidateAfterAction();
   const tiers = attempt.escalation?.tiers ?? [];
   const [to, setTo] = useState(tiers[0] ?? '');
   const [note, setNote] = useState('');
@@ -407,7 +411,7 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
 
 /** Corrects an Attempt's end. Starts from what is recorded and sends only the fields changed. */
 function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCancel: () => void; onMarked: () => void }) {
-  const invalidate = useInvalidateAttempts();
+  const invalidate = useInvalidateAfterAction();
   const [endReason, setEndReason] = useState<EndReason | null>(attempt.endReason);
   const [routeAgain, setRouteAgain] = useState<boolean | null>(attempt.routeAgain);
   const [blame, setBlame] = useState<Blame | null>(attempt.blame);
@@ -465,13 +469,13 @@ function ReviewView({
   onCancel: () => void;
   onLaunched: (result: PageReviewResult) => void;
 }) {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateAfterAction();
   const [overrideTier, setOverrideTier] = useState<string | null>(null);
   const { data, error } = useQuery(reviewPickQuery(attempt.id));
   const start = useMutation({
     mutationFn: launchReview,
     onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: ['recent'] });
+      invalidate();
       onLaunched(result);
     },
   });
@@ -511,353 +515,3 @@ function ReviewView({
   );
 }
 
-function ProjectIssues() {
-  const { owner, repo } = projectRoute.useParams();
-  const slug = `${owner}/${repo}`;
-  const { data, error, isPending } = useQuery(issuesQuery(slug));
-  const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
-  const [launched, setLaunched] = useState<PageLaunchResult | null>(null);
-  const [planned, setPlanned] = useState<PagePlanningResult | null>(null);
-  const planning = useMutation({
-    mutationFn: launchPlanning,
-    onMutate: () => {
-      setLaunched(null);
-      setPlanned(null);
-    },
-    onSuccess: setPlanned,
-  });
-  const plan = (request: Omit<PagePlanningRequest, 'repo'>) => planning.mutate({ ...request, repo: slug });
-
-  if (error) return <p className="danger">{error.message}</p>;
-  if (isPending) return <p className="muted">Loading issues…</p>;
-  return (
-    <div className="space-y-6">
-      <p className="flex flex-wrap items-center gap-2">
-        <Button type="button" aria-label="New idea" onClick={() => plan({ button: 'new-idea' })}>
-          New idea
-        </Button>{' '}
-        <Button type="button" variant="outline" aria-label="Triage queue" onClick={() => plan({ button: 'triage' })}>
-          Triage queue
-        </Button>
-        {planning.error && <span className="danger text-sm"> {planning.error.message}</span>}
-      </p>
-      {launched !== null && (
-        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
-          {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…
-        </p>
-      )}
-      {planned !== null && (
-        <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">
-          {planned.prompt} on the Planning Route. Opening in Orca…
-        </p>
-      )}
-      <section className="space-y-2">
-        <h2>Ready to build</h2>
-        {data.ready.length === 0 ? (
-          <p className="muted">Nothing ready.</p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Issue</TableHead>
-                <TableHead>Score</TableHead>
-                <TableHead>Starting Tier</TableHead>
-                <TableHead>Blockers</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.ready.map((issue) => (
-                <ReadyRow
-                  key={issue.number}
-                  issue={issue}
-                  onStart={(kind) => {
-                    setLaunched(null);
-                    setLaunchView({ issue: issue.number, kind });
-                  }}
-                >
-                  {launchView?.issue === issue.number && (
-                    <LaunchView
-                      key={launchView.kind}
-                      repo={slug}
-                      issue={issue.number}
-                      kind={launchView.kind}
-                      onCancel={() => setLaunchView(null)}
-                      onLaunched={(result) => {
-                        setLaunchView(null);
-                        setLaunched(result);
-                      }}
-                    />
-                  )}
-                </ReadyRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </section>
-      <IssueSection
-        title="Needs triage"
-        issues={data.triage}
-        action={(issue) => (
-          <Button type="button" variant="outline" size="sm" aria-label={`Triage #${issue.number}`} onClick={() => plan({ button: 'triage', issue: issue.number })}>
-            Triage
-          </Button>
-        )}
-      />
-      <MapsSection maps={data.maps} onGrill={(map, ticket) => plan({ button: 'grill', map, issue: ticket })} />
-    </div>
-  );
-}
-
-function ReadyRow({
-  issue,
-  onStart,
-  children,
-}: {
-  issue: ReadyTicket;
-  onStart: (kind: BuildKind) => void;
-  children: ReactNode;
-}) {
-  const { score, startingTier, blockers } = issue;
-  return (
-    <>
-      <TableRow data-issue={issue.number}>
-        <TableCell>
-          <IssueLink issue={issue} />
-        </TableCell>
-        <TableCell>
-          {score.unscored ? (
-            <span className="muted">unscored</span>
-          ) : (
-            `${score.size} · ${score.verifiable ? 'verifiable' : 'not verifiable'}`
-          )}
-        </TableCell>
-        <TableCell>{startingTier.name}</TableCell>
-        <TableCell>
-          {blockers.allClosed ? (
-            <span className="muted">clear</span>
-          ) : (
-            <span className="danger">
-              blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
-            </span>
-          )}
-        </TableCell>
-        <TableCell className="actions">
-          {issue.kinds.map((kind) => (
-            <Button key={kind} type="button" variant="outline" size="sm" onClick={() => onStart(kind)}>
-              {KIND_LABELS[kind]}
-            </Button>
-          ))}
-        </TableCell>
-      </TableRow>
-      {children && (
-        <TableRow>
-          <TableCell colSpan={5} className="bg-muted/30">
-            {children}
-          </TableCell>
-        </TableRow>
-      )}
-    </>
-  );
-}
-
-/**
- * Before a Build launch: asks for any missing score, shows the Router's pick and takes an
- * Override, either another Tier or an Off-Ladder Route.
- */
-function LaunchView({
-  repo,
-  issue,
-  kind,
-  onCancel,
-  onLaunched,
-}: {
-  repo: string;
-  issue: number;
-  kind: BuildKind;
-  onCancel: () => void;
-  onLaunched: (result: PageLaunchResult) => void;
-}) {
-  const queryClient = useQueryClient();
-  const [size, setSize] = useState<Size | null>(null);
-  const [verifiable, setVerifiable] = useState<boolean | null>(null);
-  /** null follows the Router's pick as it changes. */
-  const [overrideTier, setOverrideTier] = useState<string | null>(null);
-  const [offLadderRoute, setOffLadderRoute] = useState<RouteChoice | null>(null);
-  const { data, error } = useQuery({ ...pickQuery(repo, issue, size, verifiable), placeholderData: keepPreviousData });
-  const start = useMutation({
-    mutationFn: launch,
-    onSuccess: (result) => {
-      void queryClient.invalidateQueries({ queryKey: ['issues', repo] });
-      void queryClient.invalidateQueries({ queryKey: ['in-flight'] });
-      onLaunched(result);
-    },
-  });
-
-  if (error) return <p className="danger">{error.message}</p>;
-  if (data === undefined) return <p className="muted">Asking the Router…</p>;
-
-  const selected = overrideTier ?? data.defaultTier.name;
-  const route = offLadderRoute ?? data.defaultTier.route;
-  return (
-    <form
-      className="panel"
-      onSubmit={(event) => {
-        event.preventDefault();
-        start.mutate({
-          repo,
-          issue,
-          kind,
-          size,
-          verifiable,
-          tier: selected === OFF_LADDER || selected === data.defaultTier.name ? null : selected,
-          route: selected === OFF_LADDER ? route : null,
-        });
-      }}
-    >
-      <strong>
-        {KIND_LABELS[kind]} #{issue}
-      </strong>
-      {data.missing.size && (
-        <NativeSelect aria-label="Size" value={size ?? ''} onChange={(event) => setSize((event.target.value.toUpperCase() || null) as Size | null)}>
-          <option value="">Size?</option>
-          <option value="s">S</option>
-          <option value="m">M</option>
-          <option value="l">L</option>
-        </NativeSelect>
-      )}
-      {data.missing.verifiable && (
-        <NativeSelect
-          aria-label="Verifiable"
-          value={verifiable === null ? '' : verifiable ? 'yes' : 'no'}
-          onChange={(event) => setVerifiable(event.target.value === '' ? null : event.target.value === 'yes')}
-        >
-          <option value="">Verifiable?</option>
-          <option value="yes">verifiable</option>
-          <option value="no">not verifiable</option>
-        </NativeSelect>
-      )}
-      <span>
-        Starts on {data.defaultTier.name}
-        {data.score.unscored && <span className="muted"> (unscored)</span>}
-      </span>
-      {data.headroom && (
-        <span className={data.headroom.hint ? undefined : 'muted'}>
-          {data.headroom.hint ? <strong>{data.headroom.summary}</strong> : data.headroom.summary}
-        </span>
-      )}
-      <NativeSelect
-        aria-label="Route"
-        value={selected}
-        onChange={(event) => {
-          const value = event.target.value;
-          setOverrideTier(value === data.defaultTier.name ? null : value);
-          if (value === OFF_LADDER && offLadderRoute === null) setOffLadderRoute(data.defaultTier.route);
-        }}
-      >
-        {data.ladder.map((tier) => (
-          <option key={tier.name} value={tier.name}>
-            {tier.name}
-          </option>
-        ))}
-        <option value={OFF_LADDER}>Off-Ladder…</option>
-      </NativeSelect>
-      {selected === OFF_LADDER && (
-        <>
-          <NativeSelect
-            aria-label="Harness"
-            value={route.harness}
-            onChange={(event) => {
-              const harness = event.target.value as Harness;
-              const efforts = data.efforts[harness];
-              const effort = efforts.includes(route.effort) ? route.effort : (efforts[0] ?? route.effort);
-              setOffLadderRoute({ ...route, harness, effort });
-            }}
-          >
-            {Object.keys(data.efforts).map((harness) => (
-              <option key={harness} value={harness}>
-                {harness}
-              </option>
-            ))}
-          </NativeSelect>
-          <Input aria-label="Model" value={route.model} onChange={(event) => setOffLadderRoute({ ...route, model: event.target.value })} />
-          <NativeSelect
-            aria-label="Effort"
-            value={route.effort}
-            onChange={(event) => setOffLadderRoute({ ...route, effort: event.target.value as RouteChoice['effort'] })}
-          >
-            {data.efforts[route.harness].map((effort) => (
-              <option key={effort} value={effort}>
-                {effort}
-              </option>
-            ))}
-          </NativeSelect>
-        </>
-      )}
-      <Button type="submit" size="sm" aria-label="Launch" disabled={start.isPending}>
-        {start.isPending ? 'Launching…' : 'Launch'}
-      </Button>
-      <Button type="button" variant="link" size="sm" onClick={onCancel}>
-        Cancel
-      </Button>
-      {start.error && <span className="danger text-xs">{start.error.message}</span>}
-    </form>
-  );
-}
-
-function routeName(route: RouteChoice): string {
-  return `${route.harness}:${route.model}:${route.effort}`;
-}
-
-function IssueSection({ title, issues, action }: { title: string; issues: IssueSummary[]; action: (issue: IssueSummary) => ReactNode }) {
-  if (issues.length === 0) return null;
-  return (
-    <section className="space-y-2">
-      <h2>{title}</h2>
-      <ul className="space-y-1.5">
-        {issues.map((issue) => (
-          <li key={issue.number} className="flex flex-wrap items-center gap-2 card-row text-sm">
-            <IssueLink issue={issue} /> {action(issue)}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Each wayfinder map with its open tickets, which a Grill works one at a time. */
-function MapsSection({ maps, onGrill }: { maps: WayfinderMap[]; onGrill: (map: number, ticket: number) => void }) {
-  if (maps.length === 0) return null;
-  return (
-    <section className="space-y-2">
-      <h2>Wayfinder maps</h2>
-      <ul className="space-y-1.5">
-        {maps.map((map) => (
-          <li key={map.number} className="card-row text-sm">
-            <IssueLink issue={map} />
-            {map.tickets.length > 0 && (
-              <ul className="space-y-1.5">
-                {map.tickets.map((ticket) => (
-                  <li key={ticket.number} className="flex flex-wrap items-center gap-2">
-                    <IssueLink issue={ticket} />{' '}
-                    <Button type="button" variant="outline" size="sm" aria-label={`Grill #${ticket.number}`} onClick={() => onGrill(map.number, ticket.number)}>
-                      Grill
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function IssueLink({ issue }: { issue: IssueSummary }) {
-  return (
-    <a href={issue.url} target="_blank" rel="noreferrer" className="min-w-0 break-words">
-      #{issue.number} {issue.title}
-    </a>
-  );
-}

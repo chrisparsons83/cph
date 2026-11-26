@@ -442,6 +442,26 @@ function effectiveBlame(attempt: ProjectedAttempt): EffectiveBlame {
   return graded === undefined || graded === 'none' ? { blame: null, inferred: false } : { blame: graded, inferred: true };
 }
 
+/** The name an Attempt's results go under: its Tier, or its Route when it ran Off-Ladder. */
+export function rowName(attempt: ProjectedAttempt): string {
+  return attempt.tier === null || attempt.offLadder ? routeName(attempt.route) : attempt.tier;
+}
+
+export function routeName({ harness, model, effort }: Route): string {
+  return `${harness} ${model} ${effort}`;
+}
+
+/** The Attempt's Grade and its current Grader verdict, when it has both and they differ. */
+export function gradeDispute(attempt: ProjectedAttempt): { grade: Grade; verdict: GraderVerdict } | null {
+  const { grade, verdict } = attempt;
+  return grade !== null && verdict !== null && verdict.grade !== grade ? { grade, verdict } : null;
+}
+
+/** Environment Blame, mine or inferred, makes an Attempt worth a retro. */
+export function isRetroCandidate(attempt: ProjectedAttempt): boolean {
+  return attempt.effectiveBlame.blame === 'environment';
+}
+
 /** Gradable, and with no verdict at the current prompt version. */
 export function needsGrading(attempt: ProjectedAttempt): boolean {
   return attempt.gradable && attempt.verdict === null;

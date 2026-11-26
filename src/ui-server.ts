@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { configFromEnv } from './config.js';
 import { messageOf } from './errors.js';
 import { listInFlight, listRecent } from './in-flight.js';
-import { readIssueGroups } from './issues.js';
-import { isRepoSlug, listProjects } from './orca.js';
+import { listProjects } from './orca.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
+import { boardForPage, refreshFromPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
@@ -49,13 +49,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/projects': () => ({ projects: listProjects(env, cwd) }),
     '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env)) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
-    '/api/issues': (url) => {
-      const repo = url.searchParams.get('repo') ?? '';
-      if (!isRepoSlug(repo)) {
-        throw new BadRequest('?repo= must be a GitHub owner/repo');
-      }
-      return readIssueGroups(repo, configFromEnv(env), env, cwd);
-    },
+    '/api/board': (url) => boardForPage(url, { env, cwd }),
     '/api/report': (url) => {
       const days = parseWindowDays(url.searchParams.get('days'));
       if (days === null) {
@@ -67,6 +61,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/review-pick': (url) => readReviewPick(url, { env, cwd }),
   };
   const actions: Record<string, ActionHandler> = {
+    '/api/board/refresh': (body) => refreshFromPage(body, { env, cwd }),
     '/api/launch': (body) => launchFromPage(body, { env, cwd }),
     '/api/review': (body) => launchReviewFromPage(body, { env, cwd }),
     '/api/planning': (body) => launchPlanningFromPage(body, { env, cwd }),

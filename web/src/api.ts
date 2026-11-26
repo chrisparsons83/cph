@@ -1,8 +1,9 @@
+import type { Board } from '../../src/board.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
-import type { IssueGroups } from '../../src/issues.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
 import type { Size } from '../../src/router.ts';
+import type { PageRefreshRequest } from '../../src/ui-board.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
   LaunchPick,
@@ -17,7 +18,7 @@ import type {
 
 export type {
   AttemptRow,
-  IssueGroups,
+  Board,
   LaunchPick,
   PageEndReason,
   PageEndRequest,
@@ -36,7 +37,8 @@ export type {
   ReviewPick,
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
-export type { IssueSummary, ReadyTicket, WayfinderMap } from '../../src/issues.ts';
+export type { BoardContainer, BoardTicket, LastOutcome } from '../../src/board.ts';
+export type { PlanningKind } from '../../src/pending.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
 export type { NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';
@@ -101,11 +103,17 @@ export function launchReview(request: PageReviewRequest): Promise<PageReviewResu
   return postJson<PageReviewResult>('/api/review', request);
 }
 
-export function issuesQuery(repo: string) {
+/** The Project board as it is now: nothing is collected. */
+export function boardQuery(repo: string) {
   return {
-    queryKey: ['issues', repo],
-    queryFn: () => getJson<IssueGroups>(`/api/issues?repo=${encodeURIComponent(repo)}`),
+    queryKey: ['board', repo],
+    queryFn: () => getJson<Board>(`/api/board?repo=${encodeURIComponent(repo)}`),
   };
+}
+
+/** Collects the Project's work, then answers with its board. */
+export function refreshBoard(request: PageRefreshRequest): Promise<Board> {
+  return postJson<Board>('/api/board/refresh', request);
 }
 
 /** The Router's pick for an issue, given any scores entered on the page for missing labels. */
