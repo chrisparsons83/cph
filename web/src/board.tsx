@@ -7,6 +7,7 @@ import {
   launchPlanning,
   pickQuery,
   refreshBoard,
+  type AttemptRow,
   type BoardContainer,
   type BoardTicket,
   type BuildKind,
@@ -14,11 +15,11 @@ import {
   type LastOutcome,
   type PageLaunchResult,
   type PagePlanningRequest,
-  type PagePlanningResult,
   type PlanningKind,
   type RouteChoice,
   type Size,
 } from './api.ts';
+import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
@@ -40,17 +41,14 @@ export function ProjectBoard({ repo }: { repo: string }) {
   const { data, error } = useQuery(boardQuery(repo));
   const invalidate = useInvalidateAfterAction();
   const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
-  const [launched, setLaunched] = useState<PageLaunchResult | null>(null);
-  const [planned, setPlanned] = useState<PagePlanningResult | null>(null);
+  /** What the last action started, until the next one. */
+  const [notice, setNotice] = useState<string | null>(null);
   const planning = useMutation({
     mutationFn: launchPlanning,
-    onMutate: () => {
-      setLaunched(null);
-      setPlanned(null);
-    },
+    onMutate: () => setNotice(null),
     onSuccess: (result) => {
       invalidate();
-      setPlanned(result);
+      setNotice(`${result.prompt} on the Planning Route. Opening in Orca…`);
     },
   });
   const plan: Plan = (request) => planning.mutate({ ...request, repo });
@@ -62,12 +60,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
       <RefreshBar repo={repo} asOf={data.asOf} />
       {error && <p className="danger text-sm">{error.message}</p>}
       {planning.error && <p className="danger text-sm">{planning.error.message}</p>}
-      {launched !== null && (
-        <Notice>
-          {KIND_LABELS[launched.kind]} {launched.key} on {launched.tier ?? routeName(launched.route)}. Opening in Orca…
-        </Notice>
-      )}
-      {planned !== null && <Notice>{planned.prompt} on the Planning Route. Opening in Orca…</Notice>}
+      {notice !== null && <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{notice}</p>}
       <div className="space-y-6">
         <PlanningStage tickets={inStage('planning')} containers={data.containers} onPlan={plan} />
         <Stage stage="ready" title="Ready" count={inStage('ready').length}>
@@ -77,7 +70,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
                 key={ticket.issue}
                 ticket={ticket}
                 onStart={(kind) => {
-                  setLaunched(null);
+                  setNotice(null);
                   setLaunchView({ issue: ticket.issue, kind });
                 }}
               >
@@ -90,7 +83,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
                     onCancel={() => setLaunchView(null)}
                     onLaunched={(result) => {
                       setLaunchView(null);
-                      setLaunched(result);
+                      setNotice(`${KIND_LABELS[result.kind]} ${result.key} on ${result.tier ?? routeName(result.route)}. Opening in Orca…`);
                     }}
                   />
                 )}
@@ -98,13 +91,23 @@ export function ProjectBoard({ repo }: { repo: string }) {
             ))}
           </Cards>
         </Stage>
+        <Stage stage="implementing" title="Implementing" count={inStage('implementing').length}>
+          <Cards empty="Nothing in flight.">
+            {inStage('implementing').map((ticket) => (
+              <ImplementingCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+            ))}
+          </Cards>
+        </Stage>
+        <Stage stage="in-review" title="In review" count={inStage('in-review').length}>
+          <Cards empty="Nothing in review.">
+            {inStage('in-review').map((ticket) => (
+              <InReviewCard key={`${ticket.issue}-${ticket.attempt?.id}`} ticket={ticket} onMessage={setNotice} />
+            ))}
+          </Cards>
+        </Stage>
       </div>
     </div>
   );
-}
-
-function Notice({ children }: { children: ReactNode }) {
-  return <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{children}</p>;
 }
 
 /** Sweeps the Project on request, and says when its work was last observed. */
@@ -273,6 +276,99 @@ function ReadyCard({ ticket, onStart, children }: { ticket: BoardTicket; onStart
         ))}
       </div>
       {children}
+    </li>
+  );
+}
+
+interface AttemptCardProps {
+  ticket: BoardTicket;
+  onMessage: (message: string | null) => void;
+}
+
+/** The Attempt in flight, on its Tier and Route, with the actions that end or correct it. */
+function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
+  // Only an Attempt puts a Ticket in this stage.
+  const attempt = ticket.attempt!;
+  const { panel, open, close } = useAttemptPanel(onMessage);
+  const refused = attempt.escalation?.refused ?? null;
+  return (
+    <li data-issue={ticket.issue} className="card-row space-y-1.5 py-2 text-sm">
+      <IssueLink number={ticket.issue} title={ticket.title} url={ticket.url} />
+      <AttemptLine attempt={attempt} elapsedMs={ticket.elapsedMs} />
+      <Chips>
+        <TicketChips ticket={ticket} />
+      </Chips>
+      <div className="actions">
+        <Button type="button" size="sm" onClick={() => open('done')}>
+          Done
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={refused !== null} title={refused ?? undefined} onClick={() => open('escalate')}>
+          Escalate
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => open('abandon')}>
+          Abandon
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => open('mark')}>
+          Mark
+        </Button>
+      </div>
+      {refused !== null && <p className="muted text-xs">{refused}</p>}
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
+    </li>
+  );
+}
+
+function AttemptLine({ attempt, elapsedMs }: { attempt: AttemptRow; elapsedMs: number | null }) {
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      <span>{attempt.tier ?? 'Off-Ladder'}</span>
+      <span className="muted break-all">{routeName(attempt.route)}</span>
+      {elapsedMs !== null && <span>running {duration(elapsedMs)}</span>}
+    </p>
+  );
+}
+
+/**
+ * What comes next for an ended Attempt: its Review, the Review in flight, or first a mark when it
+ * ended with no end reason.
+ */
+function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
+  // Only an Attempt puts a Ticket in this stage.
+  const attempt = ticket.attempt!;
+  const { review, pr, elapsedMs } = ticket;
+  const { panel, open, close } = useAttemptPanel(onMessage);
+  const reviewing = review?.open === true ? review : null;
+  const unmarked = attempt.endReason === null;
+  const prUnknown = reviewing === null && attempt.endReason === 'done' && (pr?.state ?? null) === null;
+  const { available, reason } = attempt.review;
+  return (
+    <li data-issue={ticket.issue} className="card-row space-y-1.5 py-2 text-sm">
+      <IssueLink number={ticket.issue} title={ticket.title} url={ticket.url} />
+      {reviewing !== null && (
+        <p className="text-xs">
+          Review in flight on {reviewing.tier}
+          {elapsedMs !== null && ` for ${duration(elapsedMs)}`}
+        </p>
+      )}
+      <Chips>
+        <TicketChips ticket={ticket} />
+        {unmarked && <Badge className="border-warning">Mark first</Badge>}
+        {prUnknown && <Badge>PR unknown</Badge>}
+      </Chips>
+      <div className="actions empty:hidden">
+        {reviewing === null && (
+          <Button type="button" variant={available ? 'default' : 'outline'} size="sm" disabled={!available} title={reason ?? undefined} onClick={() => open('review')}>
+            Review
+          </Button>
+        )}
+        {unmarked && (
+          <Button type="button" size="sm" onClick={() => open('mark')}>
+            Mark
+          </Button>
+        )}
+      </div>
+      {reviewing === null && reason !== null && <p className="muted text-xs">{reason}</p>}
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>
   );
 }
@@ -455,6 +551,15 @@ function LaunchView({
 
 function routeName(route: RouteChoice): string {
   return `${route.harness}:${route.model}:${route.effort}`;
+}
+
+/** How long something has run, to its two largest units: "45m", "2h 5m", "3d 4h". */
+function duration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'under 1m';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 function IssueLink({ number, title, url }: { number: number; title: string; url: string }) {

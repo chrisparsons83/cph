@@ -4,7 +4,7 @@ import type { BuildKind } from './pending.js';
 import { project, reviewBlocker, type ProjectedAttempt } from './projection.js';
 import type { EventStore, StoredEvent } from './store.js';
 
-/** An Attempt as the page's in-flight and recent lists show it. */
+/** An Attempt as the page's in-flight and recent lists, and the board's cards, show it. */
 export interface AttemptRow {
   id: string;
   ticket: string;
@@ -60,7 +60,7 @@ export function listRecent(store: EventStore, config: Config, now = Date.now()):
     .map((attempt) => attemptRow(attempt, events, config));
 }
 
-function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEvent[], config: Config): AttemptRow {
+export function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEvent[], config: Config): AttemptRow {
   const blocker = reviewBlocker(attempt);
   return {
     id: attempt.id,
