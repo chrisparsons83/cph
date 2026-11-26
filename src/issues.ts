@@ -150,6 +150,73 @@ export function readIssueByNumber(repo: string, number: number, env: NodeJS.Proc
   return toIssue(record(parseJsonOutput(result.stdout, `gh issue view ${number}`)));
 }
 
+/**
+ * Several issues whatever their state, in one `gh api graphql` call. Numbers `gh` can't give are
+ * left out of the map, so the caller can fall back to what its event log recorded.
+ */
+export function readIssuesByNumber(
+  repo: string,
+  numbers: readonly number[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Map<number, Issue> {
+  const found = new Map<number, Issue>();
+  if (numbers.length === 0) {
+    return found;
+  }
+  const result = tryRunCommand('gh', ['api', 'graphql', '-f', `query=${issuesQuery(repo, numbers)}`], {
+    cwd,
+    env,
+    timeoutMs: 60_000,
+  });
+  if (result === null) {
+    return found;
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
+  } catch {
+    return found;
+  }
+  const repository = record(record(record(parsed)['data'])['repository']);
+  for (const number of numbers) {
+    const issue = fromGraphqlIssue(repository[graphqlAlias(number)]);
+    if (issue !== null) {
+      found.set(number, issue);
+    }
+  }
+  return found;
+}
+
+/** One query asking for every number at once, each aliased so its answer can be told apart. */
+function issuesQuery(repo: string, numbers: readonly number[]): string {
+  const [owner = '', name = ''] = repo.split('/');
+  const fields = [
+    'number',
+    'title',
+    'url',
+    'labels(first: 100) { nodes { name } }',
+    'parent { number }',
+    'blockedBy(first: 100) { nodes { number title state } totalCount }',
+  ].join(' ');
+  const selections = numbers.map((number) => `${graphqlAlias(number)}: issue(number: ${number}) { ${fields} }`);
+  return `query { repository(owner: "${owner}", name: "${name}") { ${selections.join(' ')} } }`;
+}
+
+function graphqlAlias(number: number): string {
+  return `issue${number}`;
+}
+
+/** One issue as GraphQL gives it, rewritten as `gh issue view --json` does, labels and all. */
+function fromGraphqlIssue(value: unknown): Issue | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const issue = record(value);
+  const labels = record(issue['labels'])['nodes'];
+  return toIssue({ ...issue, labels: Array.isArray(labels) ? labels : [] });
+}
+
 function toIssue(issue: Record<string, unknown>): Issue | null {
   const number = issue['number'];
   if (typeof number !== 'number') {

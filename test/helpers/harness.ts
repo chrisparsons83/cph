@@ -73,6 +73,8 @@ export interface TestEnv {
   setRepos(repos: Array<Record<string, unknown>>): void;
   /** What the stub \`gh issue list\` returns. */
   setIssues(issues: Array<Record<string, unknown>>): void;
+  /** What the stub \`gh api graphql\` returns for the closed issues a board read asks about. */
+  setClosedIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
   /** What the stub \`claude -p\` answers: the first response whose \`match\` is in the prompt (or has none). */
@@ -220,6 +222,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'repo.json'), JSON.stringify({ nameWithOwner: 'acme/widgets' }));
   writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos: [] } }));
   writeFileSync(join(fixtures, 'issues.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'closed-issues.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify([]));
 
@@ -414,6 +417,9 @@ export function createTestEnv(): TestEnv {
     },
     setIssues(issues: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'issues.json'), JSON.stringify(issues));
+    },
+    setClosedIssues(issues: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'closed-issues.json'), JSON.stringify(issues));
     },
     setPrs(prs: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
@@ -718,6 +724,34 @@ if (name === 'claude') {
     const pr = prs.find((entry) => entry.number === number);
     if (!pr) fail('no pull requests found for branch');
     process.stdout.write(JSON.stringify(pr));
+    process.exit(0);
+  }
+  if (args[0] === 'api' && args[1] === 'graphql') {
+    if (process.env.STUB_GH_GRAPHQL_FAIL) fail('graphql lookup failed');
+    const flag = args.find((arg) => arg.startsWith('query='));
+    const query = flag === undefined ? '' : flag.slice('query='.length);
+    const closed = JSON.parse(read('closed-issues.json'));
+    const asked = (field) => query.includes(field);
+    const repository = {};
+    for (const match of query.matchAll(/(\\w+): issue\\(number: (\\d+)\\)/g)) {
+      const issue = closed.find((entry) => entry !== null && entry.number === Number(match[2]));
+      repository[match[1]] =
+        issue === undefined
+          ? null
+          : {
+              number: issue.number,
+              title: issue.title,
+              url: issue.url,
+              ...(asked('labels')
+                ? { labels: { nodes: (issue.labels || []).map((label) => ({ name: typeof label === 'string' ? label : label.name })) } }
+                : {}),
+              ...(asked('parent') ? { parent: issue.parent === undefined ? null : issue.parent } : {}),
+              ...(asked('blockedBy')
+                ? { blockedBy: issue.blockedBy === undefined ? { nodes: [], totalCount: 0 } : issue.blockedBy }
+                : {}),
+            };
+    }
+    process.stdout.write(JSON.stringify({ data: { repository } }));
     process.exit(0);
   }
   if (args[0] === 'issue' && args[1] === 'view') {
