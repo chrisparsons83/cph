@@ -237,7 +237,7 @@ function collectAttempt(
   const lookup = findPr({ repo: attempt.repo, branch, files, cwd: path ?? process.cwd(), env });
   const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
   const handoff = handoffOf(attempt.started);
-  const takeover = takeoverOf(projection, attempt);
+  const takeover = commitsEndOf(projection, attempt);
   let commits: ObservedCommits;
   if (takeover === null) {
     commits = classifyCommits(listed, readGitCommitOutputs(files), handoff);
@@ -323,11 +323,11 @@ function collectReview(
     const lookup = findPr({ repo, branch, files: activity.files, cwd: worktree, env });
     const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
     // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
-    const nextHead = baseShaOf(nextReuse(projection, review.started));
-    const upTo = nextHead === null ? null : splitAtHead(listed, { cwd: worktree, env, head: nextHead });
+    const nextHead = baseShaOf(nextReusedAttempt(projection, review.started));
+    const beforeNext = nextHead === null ? null : splitAtHead(listed, { cwd: worktree, env, head: nextHead });
     // Only what came after the Review started is the Review's, however the list was found.
-    const own = classifyWithin(upTo?.before ?? listed, activity.files, { cwd: worktree, env, head }, 'after');
-    commits = { ...own, uncertain: own.uncertain || upTo?.unknown === true };
+    const reviewCommits = classifyWithin(beforeNext?.before ?? listed, activity.files, { cwd: worktree, env, head }, 'after');
+    commits = { ...reviewCommits, uncertain: reviewCommits.uncertain || beforeNext?.unknown === true };
   }
 
   const snapshot: ReviewObservedEvent = {
@@ -371,14 +371,11 @@ function classifyWithin(
 }
 
 /** The next Attempt to start in the same worktree by reusing it, or null. */
-function nextReuse(projection: Projection, started: StoredEvent): StoredEvent | null {
-  const later = projection.attempts
-    .map((attempt) => attempt.started)
-    .filter(
-      (other) => Array.isArray(other['handoff']) && other['worktree'] === started['worktree'] && other.ts > started.ts,
-    )
-    .sort((left, right) => left.ts.localeCompare(right.ts));
-  return later[0] ?? null;
+function nextReusedAttempt(projection: Projection, started: StoredEvent): StoredEvent | null {
+  const later = laterStartsOnPath(projection, started, started['worktree']).filter(
+    (other) => other.started.type === 'attempt.started' && Array.isArray(other.started['handoff']),
+  );
+  return later[0]?.started ?? null;
 }
 
 /**
@@ -386,9 +383,9 @@ function nextReuse(projection: Projection, started: StoredEvent): StoredEvent | 
  * started on, whichever came first. Null when neither has started; a null `head` when the
  * Review's wasn't recorded.
  */
-function takeoverOf(projection: Projection, attempt: ProjectedAttempt): { head: string | null } | null {
+function commitsEndOf(projection: Projection, attempt: ProjectedAttempt): { head: string | null } | null {
   const { review } = attempt;
-  const next = nextReuse(projection, attempt.started);
+  const next = nextReusedAttempt(projection, attempt.started);
   if (review !== null && (next === null || review.started.ts <= next.ts)) {
     return { head: reviewHeadOf(review) };
   }
@@ -458,17 +455,23 @@ function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): strin
  * one's window. An Attempt's own Review counts, so the Attempt's window stops where its Review begins.
  */
 function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: string, worktree: string): Date | null {
-  const later = [
+  const later = laterStartsOnPath(projection, started, worktree).filter((other) => other.id !== selfId);
+  return later[0] === undefined ? null : new Date(later[0].started.ts);
+}
+
+/** Every Attempt, Review and Planning session to start in `worktree` after `started`, oldest first. */
+function laterStartsOnPath(
+  projection: Projection,
+  started: StoredEvent,
+  worktree: unknown,
+): Array<{ id: string; started: StoredEvent }> {
+  return [
     ...projection.attempts.map((other) => ({ id: other.id, started: other.started })),
     ...projection.reviews.map((other) => ({ id: other.id, started: other.started })),
     ...projection.sessions.map((other) => ({ id: other.id, started: other.started })),
   ]
-    .filter(
-      (other) => other.id !== selfId && other.started['worktree'] === worktree && other.started.ts > started.ts,
-    )
-    .map((other) => other.started.ts)
-    .sort();
-  return later[0] === undefined ? null : new Date(later[0]);
+    .filter((other) => other.started['worktree'] === worktree && other.started.ts > started.ts)
+    .sort((left, right) => left.started.ts.localeCompare(right.started.ts));
 }
 
 function lastActivity(attempt: ProjectedAttempt): string {
