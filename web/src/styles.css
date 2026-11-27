@@ -169,8 +169,4 @@
   td.path {
     @apply whitespace-normal;
   }
-
-  .needs-you code {
-    @apply break-all;
-  }
 }

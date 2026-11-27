@@ -3,6 +3,7 @@ import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
 import { BUILD_KINDS, isPlanningKind, type BuildKind, type PlanningKind } from './pending.js';
 import type { StoredEvent } from './store.js';
+import { plural } from './text.js';
 import type { ReviewResult } from './transcripts.js';
 import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
 
@@ -61,6 +62,12 @@ export interface ProjectedAttempt {
    * stale: the Attempt counts as ungraded until `cph grade` runs again.
    */
   verdict: GraderVerdict | null;
+  /** The grader runs whose verdict on this Attempt I have given a Grade ruling on. */
+  ruledRuns: string[];
+  /** The first Retro session started for this Attempt, if any. */
+  retro: ProjectedRetro | null;
+  /** I skipped the retro this Attempt was a candidate for. */
+  retroSkipped: boolean;
   /** Mine when I gave one, else the Grader verdict's, marked inferred. */
   effectiveBlame: EffectiveBlame;
   /**
@@ -108,14 +115,9 @@ export interface ProjectedReview {
   cost: Cost;
 }
 
-/**
- * A Planning session, as `session.*` events record it. It is kept apart from Attempts: it is
- * never graded and never counts toward a Tier, but a session keyed to a Ticket is part of that
- * Ticket's Planning cost.
- */
-export interface ProjectedSession {
+/** A conversation recorded for its usage only: a Planning session or a Retro session. */
+export interface RecordedSession {
   id: string;
-  kind: PlanningKind | null;
   repo: string | null;
   issue: number | null;
   worktree: string | null;
@@ -123,12 +125,30 @@ export interface ProjectedSession {
   ended: StoredEvent | null;
   open: boolean;
   route: Route;
-  /** The newest `session.observed` snapshot, by its own timestamp. */
+  /** The newest `*.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
   /** Ended, and collected since it ended: nothing more is collected about it. */
   settled: boolean;
   /** What the session cost, priced from its newest snapshot. */
   cost: Cost;
+}
+
+/**
+ * A Planning session, as `session.*` events record it. It is kept apart from Attempts: it is
+ * never graded and never counts toward a Tier, but a session keyed to a Ticket is part of that
+ * Ticket's Planning cost.
+ */
+export interface ProjectedSession extends RecordedSession {
+  kind: PlanningKind | null;
+}
+
+/**
+ * A Retro session, as `retro.*` events record it. It is not a Planning session, is never graded
+ * and is never part of a Ticket cost.
+ */
+export interface ProjectedRetro extends RecordedSession {
+  /** The Retro candidate it reviews. */
+  attempt: string;
 }
 
 export interface EffectiveBlame {
@@ -184,6 +204,8 @@ export interface Projection {
   reviews: ProjectedReview[];
   /** Planning sessions, in the order they started. */
   sessions: ProjectedSession[];
+  /** Retro sessions, in the order they started. */
+  retros: ProjectedRetro[];
   graderRuns: StoredEvent[];
 }
 
@@ -195,41 +217,34 @@ export function project(events: readonly StoredEvent[]): Projection {
   const graderRuns = new Map<string, StoredEvent>();
   const reviews = new Map<string, ProjectedReview>();
   const sessions = new Map<string, ProjectedSession>();
+  const retros = new Map<string, ProjectedRetro>();
 
   for (const event of events) {
     if (event.type === 'session.started') {
       const id = String(event['session']);
-      const project = (event['project'] ?? {}) as { repo?: unknown };
       const kind = event['kind'];
-      sessions.set(id, {
-        id,
-        kind: isPlanningKind(kind) ? kind : null,
-        repo: typeof project.repo === 'string' ? project.repo : null,
-        issue: typeof event['issue'] === 'number' ? event['issue'] : null,
-        worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
-        started: event,
-        ended: null,
-        open: true,
-        route: event['route'] as Route,
-        observed: null,
-        settled: false,
-        cost: emptyCost(),
-      });
+      sessions.set(id, { ...recordedSession(id, event), kind: isPlanningKind(kind) ? kind : null });
       continue;
     }
     if (event.type === 'session.observed') {
-      const session = sessions.get(String(event['session']));
-      if (session !== undefined && (session.observed === null || event.ts >= session.observed.ts)) {
-        session.observed = event;
-      }
+      observeSession(sessions.get(String(event['session'])), event);
       continue;
     }
     if (event.type === 'session.ended') {
-      const session = sessions.get(String(event['session']));
-      if (session !== undefined) {
-        session.ended ??= event;
-        session.open = false;
-      }
+      endSession(sessions.get(String(event['session'])), event);
+      continue;
+    }
+    if (event.type === 'retro.started') {
+      const id = String(event['retro']);
+      retros.set(id, { ...recordedSession(id, event), attempt: String(event['attempt']) });
+      continue;
+    }
+    if (event.type === 'retro.observed') {
+      observeSession(retros.get(String(event['retro'])), event);
+      continue;
+    }
+    if (event.type === 'retro.ended') {
+      endSession(retros.get(String(event['retro'])), event);
       continue;
     }
     if (event.type === 'review.started') {
@@ -301,6 +316,9 @@ export function project(events: readonly StoredEvent[]): Projection {
         annotations: {},
         verdicts: [],
         verdict: null,
+        ruledRuns: [],
+        retro: null,
+        retroSkipped: false,
         effectiveBlame: { blame: null, inferred: false },
         gradable: false,
         endReason: null,
@@ -348,6 +366,12 @@ export function project(events: readonly StoredEvent[]): Projection {
           }
         }
         break;
+      case 'grade.ruled':
+        attempt.ruledRuns.push(String(event['run']));
+        break;
+      case 'retro.skipped':
+        attempt.retroSkipped = true;
+        break;
       case 'grader.verdict': {
         const verdict = verdictOf(event);
         if (verdict === null) break;
@@ -380,10 +404,20 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 
-  for (const session of sessions.values()) {
+  for (const session of [...sessions.values(), ...retros.values()]) {
     const { ended, observed } = session;
     session.settled = ended !== null && observed !== null && observed.ts >= ended.ts;
     session.cost = costOf(session.observed);
+  }
+
+  for (const retro of retros.values()) {
+    const attempt = attempts.get(retro.attempt);
+    if (attempt !== undefined) {
+      attempt.retro ??= retro;
+    }
+  }
+
+  for (const session of sessions.values()) {
     // A wayfinder session is never Ticket cost, even when its issue later gets Attempts.
     if (session.kind === 'wayfinder' || session.repo === null || session.issue === null) continue;
     const key = `${session.repo}#${session.issue}`;
@@ -438,8 +472,40 @@ export function project(events: readonly StoredEvent[]): Projection {
     tickets: [...tickets.values()],
     reviews: [...reviews.values()],
     sessions: [...sessions.values()],
+    retros: [...retros.values()],
     graderRuns: [...graderRuns.values()],
   };
+}
+
+/** What a `session.started` or `retro.started` event says of the conversation it opens. */
+function recordedSession(id: string, event: StoredEvent): RecordedSession {
+  const project = (event['project'] ?? {}) as { repo?: unknown };
+  return {
+    id,
+    repo: typeof project.repo === 'string' ? project.repo : null,
+    issue: typeof event['issue'] === 'number' ? event['issue'] : null,
+    worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
+    started: event,
+    ended: null,
+    open: true,
+    route: event['route'] as Route,
+    observed: null,
+    settled: false,
+    cost: emptyCost(),
+  };
+}
+
+function observeSession(session: RecordedSession | undefined, event: StoredEvent): void {
+  if (session !== undefined && (session.observed === null || event.ts >= session.observed.ts)) {
+    session.observed = event;
+  }
+}
+
+function endSession(session: RecordedSession | undefined, event: StoredEvent): void {
+  if (session !== undefined) {
+    session.ended ??= event;
+    session.open = false;
+  }
 }
 
 /**
@@ -498,15 +564,56 @@ export function routeName({ harness, model, effort }: Route): string {
   return `${harness} ${model} ${effort}`;
 }
 
-/** The Attempt's Grade and its current Grader verdict, when it has both and they differ. */
-export function gradeDispute(attempt: ProjectedAttempt): { grade: Grade; verdict: GraderVerdict } | null {
-  const { grade, verdict } = attempt;
-  return grade !== null && verdict !== null && verdict.grade !== grade ? { grade, verdict } : null;
+/** A Grader disagreement still waiting for my Grade ruling, with both sides of it. */
+export interface OpenDispute {
+  /** The grader run whose verdict is in dispute, which a ruling names. */
+  run: string;
+  /** Grade v1, and the signals it was worked out from. */
+  grade: Grade;
+  gradeReason: string;
+  graderGrade: Grade;
+  graderReason: string;
 }
 
-/** Environment Blame, mine or inferred, makes an Attempt worth a retro. */
-export function isRetroCandidate(attempt: ProjectedAttempt): boolean {
-  return attempt.effectiveBlame.blame === 'environment';
+/**
+ * The Attempt's Grade v1 against its current Grader verdict, when it has both, they differ and I
+ * haven't ruled on that verdict.
+ */
+export function openDispute(attempt: ProjectedAttempt): OpenDispute | null {
+  const { grade, verdict } = attempt;
+  if (grade === null || verdict === null || verdict.grade === grade || attempt.ruledRuns.includes(verdict.run)) {
+    return null;
+  }
+  return { run: verdict.run, grade, gradeReason: gradeReason(attempt), graderGrade: verdict.grade, graderReason: verdict.reason };
+}
+
+/** What a Grade v1 was computed from, in words; only meaningful for an Attempt that has one. */
+function gradeReason(attempt: ProjectedAttempt): string {
+  if (endedInFailure(attempt)) {
+    return String(attempt.endReason);
+  }
+  const hand = attempt.observed === null ? 0 : handCommitCount(attempt.observed);
+  const followUps = Number(attempt.observed?.['followUpTurns'] ?? 0);
+  const limit = followUps > MAX_CLEAN_FOLLOW_UPS ? ` (clean allows ${MAX_CLEAN_FOLLOW_UPS})` : '';
+  return `${hand === 0 ? 'no hand commits' : plural(hand, 'hand commit')}, ${plural(followUps, 'follow-up turn')}${limit}`;
+}
+
+/** A Retro candidate still waiting for a Retro session or a Skip, with why it is one. */
+export interface OpenRetro {
+  /** The Blame is the grader's, because I gave none. */
+  inferred: boolean;
+  graderReason: string | null;
+}
+
+/**
+ * Environment Blame, mine or inferred, makes an Attempt worth a retro. It stays one until a Retro
+ * session starts for it or I skip it.
+ */
+export function openRetro(attempt: ProjectedAttempt): OpenRetro | null {
+  if (attempt.effectiveBlame.blame !== 'environment' || attempt.retro !== null || attempt.retroSkipped) {
+    return null;
+  }
+  return { inferred: attempt.effectiveBlame.inferred, graderReason: attempt.verdict?.reason ?? null };
 }
 
 /** Gradable, and with no verdict at the current prompt version. */
@@ -520,9 +627,14 @@ export interface SnapshotTranscript {
   subagent: boolean;
 }
 
-/** The transcripts the Attempt's last snapshot lists. */
-export function transcriptsOf(attempt: ProjectedAttempt): SnapshotTranscript[] {
-  const transcripts = attempt.observed?.['transcripts'];
+/** Needing a grade, with a transcript to give one from: what `cph grade` would grade. */
+export function awaitsGrading(attempt: ProjectedAttempt): boolean {
+  return needsGrading(attempt) && transcriptsOf(attempt).length > 0;
+}
+
+/** The transcripts the last snapshot of an Attempt or a Review lists. */
+export function transcriptsOf(subject: { observed: StoredEvent | null }): SnapshotTranscript[] {
+  const transcripts = subject.observed?.['transcripts'];
   if (!Array.isArray(transcripts)) return [];
   return transcripts.flatMap((entry) => {
     const { path, sha256, subagent } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;

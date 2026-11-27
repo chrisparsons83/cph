@@ -36,12 +36,15 @@ A card's overflow menu opens the same forms as the In flight list and the **Rece
 Escalate or Review is refused, the action is disabled and the card says why. The board header
 counts the Tickets with a **Needs-you** flag: an unmarked Attempt, a grader disagreement, or a
 retro candidate. A card carries those chips too. The flags are read over all of the Ticket's
-Attempts, not a Report window, and never move a Ticket between stages.
+Attempts, not a Report window, and never move a Ticket between stages. A disagreement or retro
+candidate chip goes once its line is cleared (see **Report** below).
 
 A card's title opens its **Ticket detail page** (`/projects/<owner>/<repo>/tickets/<number>`),
 which holds the Ticket's whole history: every Attempt with its Tier and Route, Grade, end reason,
 Blame, elapsed time and cost; each Review with its own Grade, Review result and cost; its PRs; and
 the action forms for Triage, Grill, Implement or Diagnose, Done, Escalate, Abandon, Mark and Review.
+Under each Attempt are the same **Start retro** / **Skip** and Grade ruling lines Needs you shows,
+and an ungraded Attempt has its own **Grade** button.
 A **Cost** section totals the Ticket over Planning, Attempts and Reviews, listing each Planning
 session that is part of it. A sub-issue under a map or spec links to its detail page too. A Ticket
 the board no longer shows (a merge more than seven days old) still has its detail, marked **off the
@@ -93,18 +96,29 @@ and still without an end reason is highlighted, with its mark form already open.
 
 **Report** (`/report`) shows the same report model as `cph report`, read from `GET
 /api/report?days=N` (7 days by default; the window dropdown changes it): Needs you, the Tier table
-with Off-Ladder rows below a divider, the Grader and Planning lines, and a Tickets list. Each
+with Off-Ladder rows below a divider, the Grader, Planning and Retros lines, and a Tickets list. Each
 Ticket shows its score, the Tiers its Attempts went through with each Grade, its cost as one total
 and broken down into Planning, Attempts and Reviews, and the winning Attempt's Attempt-only cost;
 clicking a Tier filters the list to the Tickets that went through it. A **Map cost** table below the
 Tickets lists each Wayfinder map with a Planning session in the window, over all its Planning
-sessions. Needs you items carry their
-action: an unmarked Attempt links to its mark form on **Recent**, a done one opens its Review form
-in place with the Router's pick and an Override Tier, and every item links to its Ticket detail. A
-grader disagreement opens to the grader's reason. A retro candidate lists its transcript paths,
-each with a Copy button, plus a **Copy /retro command** that names every path so the retro skill
-reads the past session. The **7d quota** heading explains that a dash means no status-line sample
+sessions. The **7d quota** heading explains that a dash means no status-line sample
 covered the Attempt, and the report says so outright when no sample covered the window.
+
+**Needs you** shows one card per Attempt, with a link to its Ticket detail and one line for each
+thing it needs:
+
+- **Unmarked**: **Mark** opens its mark form on **Recent**.
+- **No Review**: **Review** opens the Review form in place, with the Router's pick and an Override
+  Tier.
+- **Grader disagreement**: Grade v1 with the signals it was worked out from, beside the grader's
+  Grade and reason. **Grade v1 right** or **Grader right** records a Grade ruling
+  (`grade.ruled`, naming the verdict's grader run) and clears the line. A ruling never changes a
+  Grade; a new verdict that still disagrees brings the line back.
+- **Retro candidate**: **Start retro** starts a Retro session; **Skip** (`retro.skipped`) clears it
+  with no reason asked. The line is cleared for good by a Skip, or once a Retro session has started.
+
+A last row counts the ungraded Attempts: **Grade all** runs `cph grade` as its own process, shows
+**Grading N…**, and reads the page again when it ends. One grading run goes at a time.
 
 Each Attempt on **Recent** has a **Review** button, enabled only when the Attempt ended as done,
 isn't Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a
@@ -164,8 +178,12 @@ sits under; a map or spec answers 404),
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
 `POST /api/planning` (`{ button: new-idea|grill|grill-issue|triage|wayfinder, repo, issue?, map? }`),
 `POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
-`POST /api/escalate` (`{ attempt, to?, note? }`) and
-`POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`). The in-flight list
+`POST /api/escalate` (`{ attempt, to?, note? }`),
+`POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`),
+`POST /api/retro` and `POST /api/retro/skip` (`{ attempt }`),
+`POST /api/ruling` (`{ attempt, run, right: v1|grader }`),
+`POST /api/grade` (`{ attempt? }`: starts the run and answers at once) and
+`GET /api/grading` (`{ running, failed }`). The in-flight list
 carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry `needsMark`. Requests
 whose `Host` isn't loopback or the address named with `--host` are refused, and a POST must be
 `application/json` with no foreign `Origin`.
@@ -209,6 +227,24 @@ project, issue or null, worktree, launch, Route, prompt hash and Headroom at sta
 Planning Route, and appends `session.ended` with `via: exit` when the Harness exits (then collects
 the session) or `via: sighup` when the tab closes. There is no end menu, and a Planning session is
 never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
+
+**Start retro** first collects the Attempt's Project, then creates a fresh worktree from its default
+branch (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
+retro-N-<time> --json`, linked to no issue), writes a pending launch of kind `retro` keyed
+`worktree:<path>`, and starts this prompt in it on the Planning Route:
+
+```
+/retro <owner/repo#N>, Attempt <id>
+Why: environment Blame (mine|inferred). Grader: "<reason>". My Blame note: "<note>"
+Attempt transcripts: <paths>
+Review transcripts: <paths>
+```
+
+The Grader and note parts appear only when there is one, and the Review line only when the Attempt
+had a Review. The wrapper appends `retro.started` (the Attempt, project, issue, worktree, launch,
+Route, prompt hash and Headroom at start) and `retro.ended`, as for a Planning session, and
+collects it into `retro.observed`. A Retro session is not a Planning session, is never graded and is
+never part of a Ticket or Map cost.
 
 For Claude Code that means `--model <pinned id> --effort <level> --session-id <uuid>` plus
 Orca's arguments. For a dsh Route the wrapper writes `~/.dsh-tui/model.json` and
@@ -323,8 +359,9 @@ window, over all its Planning sessions, those keyed to the map or to one of its 
 `wayfinder` session counts as Map cost only when its issue is a map or sits under one; otherwise it
 stays in the Planning line. Map cost is never split across Tickets and never part of a Ticket cost.
 
-`cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
-abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
+`cph grade [<id>]` collects first, then gives a Grader verdict to every Attempt (or just the one
+named) that was escalated or abandoned, or done with its PR merged, and has no verdict at the
+current prompt version. It runs
 `claude -p --json-schema` once per Attempt on the grader Route (Sonnet, an Off-Ladder Route in the
 config), from the store directory with no tools and no saved session, feeding it the Ticket's spec,
 the facts a transcript can't show (end reason, PR state, Hand commits) and the Attempt's
@@ -338,15 +375,17 @@ command exit 1; the verdicts already written stay.
 
 The report uses the verdicts beside Grade v1, never over it. Effective Blame is mine, else the
 grader's (marked inferred; its `none` is no Blame). Needs you adds, for Attempts started in the
-window, grader disagreements (both Grades and the grader's reason) and retro candidates
+window, grader disagreements with no Grade ruling (both Grades, what Grade v1 was worked out from
+and the grader's reason) and retro candidates with no Retro session or Skip
 (environment Blame, with their transcript paths), plus the count of Attempts `cph grade` could
 still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
 rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, 7d quota and notional spend, which
 never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
-sessions started in the window, by kind, with their tokens, 7d quota and notional cost.
+sessions started in the window, by kind, with their tokens, 7d quota and notional cost, and a Retros
+line gives the same for the Retro sessions.
 
-Still to come: the page's Report view. Planning a Route that needs `dsh-tui`
+Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the
 wrapper runs it with the planned Route.
 

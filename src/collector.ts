@@ -15,7 +15,7 @@ import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
-import { project, type ProjectedAttempt, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
+import { project, type ProjectedAttempt, type ProjectedRetro, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
 
@@ -75,12 +75,15 @@ export interface ReviewObservedEvent {
 }
 
 /**
- * What the collector saw of one Planning session: an Attempt's snapshot without the commits,
- * PR and Route drift, which mean nothing for a session on the fixed Planning Route.
+ * What the collector saw of one Planning or Retro session: an Attempt's snapshot without the
+ * commits, PR and Route drift, which mean nothing for a session on the fixed Planning Route.
  */
-export interface SessionObservedEvent {
-  type: 'session.observed';
-  session: string;
+export type SessionObservedEvent = { type: 'session.observed'; session: string } & SessionSnapshot;
+
+/** The same snapshot of a Retro session. */
+export type RetroObservedEvent = { type: 'retro.observed'; retro: string } & SessionSnapshot;
+
+interface SessionSnapshot {
   collector: ObservedEvent['collector'];
   transcripts: ObservedEvent['transcripts'];
   startedAt: string | null;
@@ -94,14 +97,14 @@ export interface SessionObservedEvent {
 }
 
 export interface SweepResult {
-  /** Attempts, Reviews and Planning sessions that got a new snapshot; an unchanged one is not written again. */
+  /** Attempts, Reviews, Planning and Retro sessions that got a new snapshot; an unchanged one is not written again. */
   collected: string[];
   /** Not ended, and no activity for three days. */
   stale: Array<{ attempt: string; ticket: string; lastActivityAt: string }>;
 }
 
 /**
- * Collects every Attempt and Planning session that isn't Settled (or every one with `all`), then
+ * Collects every Attempt, Planning session and Retro session that isn't Settled (or every one with `all`), then
  * lists the open Attempts that have gone quiet. With `repo`, only that Project's are looked at.
  * Claude Code and dsh-tui both have a collector.
  */
@@ -134,7 +137,7 @@ export function sweep(
       result.stale.push({ attempt: attempt.id, ticket: attempt.ticket, lastActivityAt });
     }
   }
-  for (const session of projection.sessions.filter(inScope)) {
+  for (const session of [...projection.sessions, ...projection.retros].filter(inScope)) {
     if ((options.all === true || !session.settled) && collectSession(store, projection, session, env)?.written === true) {
       result.collected.push(session.id);
     }
@@ -143,26 +146,26 @@ export function sweep(
 }
 
 /**
- * Collects one Attempt or Planning session by id, as the wrapper does right after the end menu,
- * or once a session's Harness exits.
+ * Collects one Attempt, Planning session or Retro session by id, as the wrapper does right after
+ * the end menu, or once a session's Harness exits.
  */
 export function collectOne(
   store: EventStore,
   env: NodeJS.ProcessEnv,
   id: string,
-): ObservedEvent | SessionObservedEvent | null {
+): ObservedEvent | SessionObservedEvent | RetroObservedEvent | null {
   const projection = project(store.readEvents());
   const attempt = projection.attempts.find((candidate) => candidate.id === id);
   if (attempt !== undefined) {
     return collectAttempt(store, projection, attempt, env)?.snapshot ?? null;
   }
-  const session = projection.sessions.find((candidate) => candidate.id === id);
+  const session = [...projection.sessions, ...projection.retros].find((candidate) => candidate.id === id);
   return session === undefined ? null : (collectSession(store, projection, session, env)?.snapshot ?? null);
 }
 
 /**
- * Writes a whole `session.observed` snapshot by the Attempt transcript rules (from its start
- * until the next Attempt, Review or session in that worktree), narrowed to the Claude session the
+ * Writes a whole `session.observed` (or `retro.observed`) snapshot by the Attempt transcript rules
+ * (from its start until the next Attempt, Review or session in that worktree), narrowed to the Claude session the
  * wrapper pinned: Triage shares the main worktree with sessions started there by hand. A session
  * started over with `/clear` gets a new ID, so what follows it is not counted. Nothing is written
  * when the snapshot matches the newest one.
@@ -170,9 +173,9 @@ export function collectOne(
 function collectSession(
   store: EventStore,
   projection: Projection,
-  session: ProjectedSession,
+  session: ProjectedSession | ProjectedRetro,
   env: NodeJS.ProcessEnv,
-): { snapshot: SessionObservedEvent; written: boolean } | null {
+): { snapshot: SessionObservedEvent | RetroObservedEvent; written: boolean } | null {
   const harness = session.route?.harness;
   const worktree = session.worktree;
   if ((harness !== 'claude-code' && harness !== 'dsh-tui') || worktree === null) {
@@ -187,9 +190,12 @@ function collectSession(
     sessionId: pinnedSessionId(session.started),
   }, env);
 
-  const snapshot: SessionObservedEvent = {
-    type: 'session.observed',
-    session: session.id,
+  const subject =
+    'attempt' in session
+      ? { type: 'retro.observed' as const, retro: session.id }
+      : { type: 'session.observed' as const, session: session.id };
+  const snapshot: SessionObservedEvent | RetroObservedEvent = {
+    ...subject,
     collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
     transcripts: copyTranscripts(store, activity.files),
     startedAt: activity.startedAt,
@@ -455,7 +461,7 @@ function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): strin
 }
 
 /**
- * The next Attempt, Review or Planning session that started in the same worktree path ends this
+ * The next Attempt, Review, Planning or Retro session that started in the same worktree path ends this
  * one's window. An Attempt's own Review counts, so the Attempt's window stops where its Review begins.
  */
 function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: string, worktree: string): Date | null {
@@ -463,7 +469,7 @@ function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: s
   return later[0] === undefined ? null : new Date(later[0].started.ts);
 }
 
-/** Every Attempt, Review and Planning session to start in `worktree` after `started`, oldest first. */
+/** Every Attempt, Review, Planning and Retro session to start in `worktree` after `started`, oldest first. */
 function laterStartsOnPath(
   projection: Projection,
   started: StoredEvent,
@@ -473,6 +479,7 @@ function laterStartsOnPath(
     ...projection.attempts.map((other) => ({ id: other.id, started: other.started })),
     ...projection.reviews.map((other) => ({ id: other.id, started: other.started })),
     ...projection.sessions.map((other) => ({ id: other.id, started: other.started })),
+    ...projection.retros.map((other) => ({ id: other.id, started: other.started })),
   ]
     .filter((other) => other.started['worktree'] === worktree && other.started.ts > started.ts)
     .sort((left, right) => left.started.ts.localeCompare(right.started.ts));

@@ -124,17 +124,26 @@ function launchInIssueWorktree(
  * the session is keyed by its path before the agent is started in it.
  */
 function launchNewIdea(project: Project, options: PlanningOptions): { launch: PendingSession } {
+  const path = createBareWorktree(project, 'new-idea', '/grill-with-docs', options);
+  return launchInWorktree({ kind: 'grill', issue: null, prompt: '/grill-with-docs' }, project, path, options);
+}
+
+/**
+ * A fresh worktree with no issue and no agent, named `<prefix>-<timestamp>`, for a session keyed by
+ * its path. Answers with that path; `command` is what to start by hand if Orca doesn't say it.
+ */
+export function createBareWorktree(project: Project, prefix: string, command: string, options: PlanningOptions): string {
   const created = runCommand(
     orcaCommand(options.env),
-    [...worktreeCreateArgs(project, `new-idea-${timestamp(new Date())}`), '--json'],
+    [...worktreeCreateArgs(project, `${prefix}-${timestamp(new Date())}`), '--json'],
     { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
   );
   const root = record(parseJsonOutput(created.stdout, 'orca worktree create'));
   const path = stringOrNull(record(record(root['result'])['worktree'])['path']);
   if (path === null) {
-    throw new CphError('Orca created the worktree but did not say where; start /grill-with-docs in it by hand');
+    throw new CphError(`Orca created the worktree but did not say where; start ${command} in it by hand`);
   }
-  return launchInWorktree({ kind: 'grill', issue: null, prompt: '/grill-with-docs' }, project, path, options);
+  return path;
 }
 
 /** A fresh, active worktree in the project, cut from its default branch rather than this one. */
@@ -237,7 +246,7 @@ function refuseSecondPlan(store: EventStore, repo: string, issue: number): void 
   }
 }
 
-function projectFor(repo: string, options: PlanningOptions): Project {
+export function projectFor(repo: string, options: PlanningOptions): Project {
   const project = listProjects(options.env, options.cwd).find((candidate) => candidate.repo === repo);
   if (project === undefined) {
     throw new NotPlannable(`${repo} is not one of Orca's repos`);

@@ -1,4 +1,4 @@
-import type { GraderLine, PlanningLine, ReportModel } from './report.js';
+import type { GraderLine, PlanningLine, ReportModel, UsageLine } from './report.js';
 import { plural } from './text.js';
 
 /**
@@ -41,5 +41,14 @@ export function planningText(planning: PlanningLine): string {
       .filter(([, count]) => count > 0)
       .map(([kind, count]) => `${count} ${kind}`)
       .join(', ') || 'none';
-  return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${planning.tokens.toLocaleString('en-US')} tokens · 7d quota ${quotaCell(planning.sevenDayPct)} · ${notional(planning.notionalCostUSD)} notional`;
+  return `Planning: ${plural(planning.sessions, 'session')} (${kinds}) · ${usageText(planning)}`;
+}
+
+/** The Retros line: what Retro sessions cost, kept apart from Planning and from every Ticket. */
+export function retrosText(retros: UsageLine): string {
+  return `Retros: ${plural(retros.sessions, 'session')} · ${usageText(retros)}`;
+}
+
+function usageText(line: UsageLine): string {
+  return `${line.tokens.toLocaleString('en-US')} tokens · 7d quota ${quotaCell(line.sevenDayPct)} · ${notional(line.notionalCostUSD)} notional`;
 }

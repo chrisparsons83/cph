@@ -2,6 +2,8 @@ import type { Board, TicketDetail } from '../../src/board.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
+import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
+import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
 import type { PageRefreshRequest } from '../../src/ui-board.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
@@ -38,7 +40,7 @@ export type {
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
-export type { Grade } from '../../src/projection.ts';
+export type { Grade, OpenDispute, OpenRetro } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
@@ -159,4 +161,30 @@ export function escalateAttempt(request: PageEscalateRequest): Promise<PageEscal
 /** Records a correction to an Attempt's end. */
 export function markAttempt(request: PageMarkRequest): Promise<PageMarkResult> {
   return postJson<PageMarkResult>('/api/mark', request);
+}
+
+/** The grading run the page started, if one is going, and why the last one failed. */
+export const gradingQuery = {
+  queryKey: ['grading'],
+  queryFn: () => getJson<GradingStatus>('/api/grading'),
+};
+
+/** Starts `cph grade`, over one Attempt or every one that needs it. */
+export function grade(request: PageGradeRequest): Promise<GradingStatus> {
+  return postJson<GradingStatus>('/api/grade', request);
+}
+
+/** Starts a Retro session for a Retro candidate. */
+export function startRetro(request: PageRetroRequest): Promise<PageRetroResult> {
+  return postJson<PageRetroResult>('/api/retro', request);
+}
+
+/** Clears a Retro candidate for good, with no Retro session. */
+export function skipRetro(request: PageSkipRequest): Promise<PageSkipRequest> {
+  return postJson<PageSkipRequest>('/api/retro/skip', request);
+}
+
+/** Records a Grade ruling on a Grader disagreement. */
+export function ruleGrade(request: PageRulingRequest): Promise<PageRulingResult> {
+  return postJson<PageRulingResult>('/api/ruling', request);
 }

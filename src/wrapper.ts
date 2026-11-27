@@ -19,6 +19,7 @@ import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harnes
 import { localPath, readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
 import {
   deletePendingLaunch,
+  isBuildRecord,
   isPlanningRecord,
   pendingAttemptKey,
   pendingLaunchKey,
@@ -27,6 +28,7 @@ import {
   readPendingLaunch,
   type BuildKind,
   type PendingLaunch,
+  type PendingRetro,
   type PendingReview,
   type PendingSession,
   type PlanningKind,
@@ -124,10 +126,13 @@ interface ReviewEndedEvent {
  * A Planning session starting: a grilling, a triage or a wayfinder session on the fixed
  * Planning Route. It is recorded for its usage only; it is never graded and is not an Attempt.
  */
-interface SessionStartedEvent {
-  type: 'session.started';
-  session: string;
-  kind: PlanningKind;
+type SessionStartedEvent = { type: 'session.started'; session: string; kind: PlanningKind } & SessionStart;
+
+/** A Retro session starting, over one Retro candidate. It is recorded as a Planning session is. */
+type RetroStartedEvent = { type: 'retro.started'; retro: string; attempt: string } & SessionStart;
+
+/** What every session recorded for its usage alone says as it starts. */
+interface SessionStart {
   project: { repo: string };
   issue: number | null;
   worktree: string;
@@ -137,13 +142,11 @@ interface SessionStartedEvent {
   headroomAtStart: QuotaAtStart | null;
 }
 
-/** A Planning session ends when its Harness exits or its tab closes; there is no end menu. */
-interface SessionEndedEvent {
-  type: 'session.ended';
-  session: string;
+/** A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu. */
+type SessionEndedEvent = ({ type: 'session.ended'; session: string } | { type: 'retro.ended'; retro: string }) & {
   via: MenulessEnd;
   exitCode: number | null;
-}
+};
 
 /** The binary Orca asks for when it launches each agent. */
 const HARNESS_BINARY: Record<Harness, string> = {
@@ -199,12 +202,15 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     return runReviewLaunch({ ...launchContext, review });
   }
   const reused = readPendingLaunch(store, pendingAttemptKey(here));
-  if (reused !== null && reused.kind !== 'review' && !isPlanningRecord(reused)) {
+  if (reused !== null && isBuildRecord(reused)) {
     return runAttemptLaunch({ ...launchContext, planned: reused });
   }
   const atPath = readPendingLaunch(store, pendingWorktreeKey(here));
   if (atPath !== null && isPlanningRecord(atPath)) {
     return runSessionLaunch({ ...launchContext, planned: atPath });
+  }
+  if (atPath !== null && atPath.kind === 'retro') {
+    return runRetroLaunch({ ...launchContext, planned: atPath });
   }
 
   if (worktree.linkedIssue === null) {
@@ -215,11 +221,11 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   if (launch === null) {
     return passThrough();
   }
-  if (launch.kind === 'review') {
-    throw new CphError(`pending launch ${launch.key} is a Review but is keyed as an Attempt; delete it`);
-  }
   if (isPlanningRecord(launch)) {
     return runSessionLaunch({ ...launchContext, planned: launch });
+  }
+  if (!isBuildRecord(launch)) {
+    throw new CphError(`pending launch ${launch.key} is a ${launch.kind} but is keyed as an Attempt; delete it`);
   }
 
   return runAttemptLaunch({ ...launchContext, planned: launch });
@@ -420,43 +426,67 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
   );
 }
 
+/** Records a Planning session's start and end around the fixed Planning Route it was planned on. */
+function runSessionLaunch(context: LaunchContext & { planned: PendingSession }): Promise<number> {
+  const id = `ses_${randomUUID()}`;
+  const { kind } = context.planned;
+  return runRecordedSession(context, id, {
+    started: (start): SessionStartedEvent => ({ type: 'session.started', session: id, kind, ...start }),
+    ended: (via, exitCode) => ({ type: 'session.ended', session: id, via, exitCode }),
+  });
+}
+
+/** Records a Retro session's start, which clears its Retro candidate, and its end. */
+function runRetroLaunch(context: LaunchContext & { planned: PendingRetro }): Promise<number> {
+  const id = `ret_${randomUUID()}`;
+  const { attempt } = context.planned;
+  return runRecordedSession(context, id, {
+    started: (start): RetroStartedEvent => ({ type: 'retro.started', retro: id, attempt, ...start }),
+    ended: (via, exitCode) => ({ type: 'retro.ended', retro: id, via, exitCode }),
+  });
+}
+
 /**
- * Records a Planning session's start, runs the fixed Planning Route it was planned on, and
- * records its end when the Harness exits or the tab closes, then collects it. There is no end menu.
+ * Runs a session recorded for its usage alone: appends its start, runs the planned Route, appends
+ * its end when the Harness exits or the tab closes, then collects it. There is no end menu.
  */
-async function runSessionLaunch(context: LaunchContext & { planned: PendingSession }): Promise<number> {
+async function runRecordedSession(
+  context: LaunchContext & { planned: PendingSession | PendingRetro },
+  id: string,
+  events: {
+    started: (start: SessionStart) => SessionStartedEvent | RetroStartedEvent;
+    ended: (via: MenulessEnd, exitCode: number | null) => SessionEndedEvent;
+  },
+): Promise<number> {
   const { store, planned, env, cwd, argv, invokedHarness } = context;
   const harness = planned.route.harness;
   const prepared = prepareHarness(planned.route, planned.prompt, context);
 
-  const event: SessionStartedEvent = {
-    type: 'session.started',
-    session: `ses_${randomUUID()}`,
-    kind: planned.kind,
-    project: planned.project,
-    issue: planned.issue,
-    worktree: resolve(cwd),
-    launch: prepared.launch,
-    route: withVersion(planned.route, harness, prepared.harnessVersion),
-    prompt: { sha256: store.putBlob(prepared.prompt) },
-    headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
-  };
-  store.append(event);
+  store.append(
+    events.started({
+      project: planned.project,
+      issue: planned.issue,
+      worktree: resolve(cwd),
+      launch: prepared.launch,
+      route: withVersion(planned.route, harness, prepared.harnessVersion),
+      prompt: { sha256: store.putBlob(prepared.prompt) },
+      headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
+    }),
+  );
   deletePendingLaunch(store, planned.key);
 
   const code = await runWithoutMenu(
     (onSpawn) => spawnHarness({ ...prepared, route: planned.route, argv, invokedHarness, cwd, onSpawn }),
     (via, exitCode) => {
-      const end: SessionEndedEvent = { type: 'session.ended', session: event.session, via, exitCode };
-      store.append(end);
+      store.append(events.ended(via, exitCode));
     },
   );
-  collectAfterEnd(store, event.session, env);
+  collectAfterEnd(store, id, env);
   return code;
 }
 
 /**
- * Runs a Harness that has no end menu (a Review or a Planning session), recording its end once:
+ * Runs a Harness that has no end menu (a Review, a Planning session or a Retro session), recording its end once:
  * on exit, or on SIGHUP when the tab closes.
  */
 async function runWithoutMenu(

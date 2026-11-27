@@ -7,18 +7,21 @@ import { addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import {
+  awaitsGrading,
   breakdownTotal,
-  gradeDispute,
-  isRetroCandidate,
-  needsGrading,
+  openDispute,
+  openRetro,
   project,
   routeName,
   rowName,
   transcriptsOf,
   type CostBreakdown,
   type Grade,
+  type OpenDispute,
+  type OpenRetro,
   type ProjectedAttempt,
   type Projection,
+  type RecordedSession,
   type WinningAttempt,
 } from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
@@ -34,6 +37,7 @@ import {
   parseWindowDays,
   planningText,
   quotaCell,
+  retrosText,
   usd,
 } from './report-format.js';
 import { isSize, isUnscored, type Size } from './router.js';
@@ -148,24 +152,21 @@ export interface ReviewGradeRow extends Cost {
   overrides: number;
 }
 
-/** An Attempt whose Grade v1 and Grader verdict differ: evidence for revising Grade v1. */
-export interface Disagreement {
+/** An Attempt whose Grade v1 and Grader verdict differ, and I haven't ruled on it yet. */
+export interface Disagreement extends OpenDispute {
   attempt: string;
   ticket: string;
   tier: string | null;
-  grade: Grade;
-  graderGrade: Grade;
-  graderReason: string;
 }
 
-/** An Attempt with environment Blame, mine or inferred: a session worth a `/retro`. */
-export interface RetroCandidate {
+/**
+ * An Attempt with environment Blame, mine or inferred: a session worth a `/retro`, with no Retro
+ * session or Skip yet.
+ */
+export interface RetroCandidate extends OpenRetro {
   attempt: string;
   ticket: string;
   tier: string | null;
-  /** The Blame is the grader's, because I gave none. */
-  inferred: boolean;
-  graderReason: string | null;
   /** Where the Attempt's transcripts were, as last collected. */
   transcripts: string[];
 }
@@ -184,9 +185,13 @@ export interface GraderLine {
 }
 
 /** What Planning cost: Planning sessions started in the window. They are never graded. */
-export interface PlanningLine {
-  sessions: number;
+export interface PlanningLine extends UsageLine {
   byKind: Record<PlanningKind, number>;
+}
+
+/** What one sort of session recorded for its usage cost, over those started in the window. */
+export interface UsageLine {
+  sessions: number;
   /** Every token the sessions' snapshots counted: input (missed and cached), cache writes and output. */
   tokens: number;
   notionalCostUSD: number;
@@ -212,6 +217,8 @@ export interface ReportModel {
   ungraded: number;
   grader: GraderLine;
   planning: PlanningLine;
+  /** Retro sessions started in the window, never part of Planning or of a Ticket's cost. */
+  retros: UsageLine;
   /**
    * Ladder order, then any Tier seen in the window that the current Ladder no longer has. A Tier
    * has a row per resolved model ID, or one empty row when it had no Attempts.
@@ -288,25 +295,20 @@ export function buildReport(
     priceTable: { version: DEEPSEEK_PRICES.version, checkedOn: DEEPSEEK_PRICES.checkedOn },
     needsYou,
     disagreements: inWindow.flatMap((attempt) => {
-      const dispute = gradeDispute(attempt);
-      return dispute === null
-        ? []
-        : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, grade: dispute.grade, graderGrade: dispute.verdict.grade, graderReason: dispute.verdict.reason }];
+      const dispute = openDispute(attempt);
+      return dispute === null ? [] : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...dispute }];
     }),
-    retroCandidates: inWindow
-      .filter(isRetroCandidate)
-      .map((attempt) => ({
-        attempt: attempt.id,
-        ticket: attempt.ticket,
-        tier: attempt.tier,
-        inferred: attempt.effectiveBlame.inferred,
-        graderReason: attempt.verdict?.reason ?? null,
-        transcripts: transcriptsOf(attempt).map((file) => file.path),
-      })),
+    retroCandidates: inWindow.flatMap((attempt) => {
+      const retro = openRetro(attempt);
+      return retro === null
+        ? []
+        : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...retro, transcripts: transcriptsOf(attempt).map((file) => file.path) }];
+    }),
     // Only what `cph grade` can grade: an Attempt with no transcript would never clear.
-    ungraded: projection.attempts.filter((attempt) => needsGrading(attempt) && transcriptsOf(attempt).length > 0).length,
+    ungraded: projection.attempts.filter(awaitsGrading).length,
     grader: graderLine(projection, inWindow, from, now),
     planning: planningLine(projection, from, now),
+    retros: usageLine(startedWithin(projection.retros, from, now)),
     tiers: flattenRows(tierRows),
     offLadder: flattenRows(offLadderRows),
     tickets: ticketCostRows(projection, inWindow, maps),
@@ -432,18 +434,28 @@ function mapCostRows(
 }
 
 function planningLine(projection: Projection, from: Date, now: Date): PlanningLine {
-  const sessions = projection.sessions.filter((session) => {
-    const started = Date.parse(session.started.ts);
-    return started >= from.getTime() && started <= now.getTime();
-  });
+  const sessions = startedWithin(projection.sessions, from, now);
   const byKind = Object.fromEntries(PLANNING_KINDS.map((kind) => [kind, 0])) as Record<PlanningKind, number>;
-  let tokens = 0;
-  let notionalCostUSD = 0;
-  const used: number[] = [];
   for (const session of sessions) {
     if (session.kind !== null) {
       byKind[session.kind] += 1;
     }
+  }
+  return { ...usageLine(sessions), byKind };
+}
+
+function startedWithin<T extends RecordedSession>(sessions: readonly T[], from: Date, now: Date): T[] {
+  return sessions.filter((session) => {
+    const started = Date.parse(session.started.ts);
+    return started >= from.getTime() && started <= now.getTime();
+  });
+}
+
+function usageLine(sessions: readonly RecordedSession[]): UsageLine {
+  let tokens = 0;
+  let notionalCostUSD = 0;
+  const used: number[] = [];
+  for (const session of sessions) {
     const observed = session.observed;
     for (const bucket of bucketsOf(session.observed)) {
       tokens += bucket.inputMiss + bucket.inputHit + bucket.cacheWrite + bucket.output;
@@ -459,7 +471,6 @@ function planningLine(projection: Projection, from: Date, now: Date): PlanningLi
   }
   return {
     sessions: sessions.length,
-    byKind,
     tokens,
     notionalCostUSD,
     sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
@@ -688,7 +699,7 @@ export function renderReport(report: ReportModel): string {
       ),
     );
   }
-  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning));
+  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning), retrosText(report.retros));
 
   if (report.reviewResults.length > 0) {
     lines.push(
