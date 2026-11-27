@@ -9,7 +9,13 @@ import { Button, buttonVariants } from './components/ui/button.tsx';
 import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
+import { GRADE_TEXT, GradeText } from './ticket-parts.tsx';
 import { reportQuery, type Cost, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
+
+/** A Grade column's header, in the Grade's own colour; the other columns keep theirs. */
+function gradeHeader(key: keyof TierRow): string | undefined {
+  return key === 'clean' || key === 'assisted' || key === 'failed' ? GRADE_TEXT[key] : undefined;
+}
 
 /** The windows offered, in days; any other `?days=` is offered too while it is current. */
 const WINDOWS = [7, 14, 30, 90];
@@ -128,7 +134,7 @@ function NeedsYou({ report }: { report: ReportModel }) {
           <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="card-row space-y-1">
             <details>
               <summary>
-                {where(item)} · Grade v1 {item.grade}, grader {item.graderGrade}
+                {where(item)} · Grade v1 <GradeText grade={item.grade} />, grader <GradeText grade={item.graderGrade} />
               </summary>
               <p className="muted mt-1 text-xs">{item.graderReason}</p>
             </details>
@@ -268,7 +274,9 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
           <TableHead>Tier</TableHead>
           <TableHead>Model</TableHead>
           {COUNT_COLUMNS.map(([key, label]) => (
-            <TableHead key={key}>{label}</TableHead>
+            <TableHead key={key} className={gradeHeader(key)}>
+              {label}
+            </TableHead>
           ))}
           {COST_COLUMNS.map((label) => (
             <TableHead key={label}>
@@ -366,7 +374,12 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                       <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => onTier(step.rowName)}>
                         {step.rowName}
                       </Button>
-                      {step.grade !== null && <span className="muted"> {step.grade}</span>}
+                      {step.grade !== null && (
+                        <>
+                          {' '}
+                          <GradeText grade={step.grade} />
+                        </>
+                      )}
                     </span>
                   ))}
                 </TableCell>

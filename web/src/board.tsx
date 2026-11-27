@@ -19,6 +19,7 @@ import { Button } from './components/ui/button.tsx';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
+import { cn } from './lib/utils.ts';
 import {
   CardActions,
   NEEDS_YOU_FLAGS,
@@ -27,6 +28,8 @@ import {
   ScoreLine,
   SessionChip,
   StageMeter,
+  STAGE_BG,
+  STAGE_EDGE,
   STAGE_LABELS,
   TICKET_STAGES,
   TicketChips,
@@ -276,6 +279,7 @@ function StageRail({
         <RailButton
           key={stage}
           label={STAGE_LABELS[stage]}
+          stage={stage}
           count={count(stage)}
           selected={selected === stage}
           onClick={() => onSelect(selected === stage ? null : stage)}
@@ -285,7 +289,19 @@ function StageRail({
   );
 }
 
-function RailButton({ label, count, selected, onClick }: { label: string; count: number; selected: boolean; onClick: () => void }) {
+function RailButton({
+  label,
+  stage,
+  count,
+  selected,
+  onClick,
+}: {
+  label: string;
+  stage?: BoardTicket['stage'];
+  count: number;
+  selected: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -293,6 +309,7 @@ function RailButton({ label, count, selected, onClick }: { label: string; count:
       onClick={onClick}
       className="inline-flex items-center gap-1.5 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
     >
+      {stage !== undefined && <span aria-hidden="true" className={cn('size-2 rounded-full', STAGE_BG[stage])} />}
       {label}
       <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums">{count}</span>
     </button>
@@ -394,7 +411,7 @@ function CardFrame({
   footer?: ReactNode;
 }) {
   return (
-    <li data-issue={ticket.issue} data-ticket-stage={ticket.stage} className="card-row space-y-1.5 py-2 text-sm">
+    <li data-issue={ticket.issue} data-ticket-stage={ticket.stage} className={cn('card-row space-y-1.5 border-l-2 py-2 text-sm', STAGE_EDGE[ticket.stage])}>
       <div className="flex items-start gap-1">
         <TicketLink repo={ticket.repo} issue={ticket.issue} title={ticket.title} />
         {actions}
