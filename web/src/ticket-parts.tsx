@@ -198,15 +198,6 @@ export const STAGE_EDGE: Record<BoardTicket['stage'], string> = {
   merged: 'border-l-stage-merged',
 };
 
-const STAGE_TEXT: Record<BoardTicket['stage'], string> = {
-  planning: 'text-stage-planning',
-  ready: 'text-stage-ready',
-  implementing: 'text-stage-implementing',
-  'in-review': 'text-stage-in-review',
-  'pr-open': 'text-stage-pr-open',
-  merged: 'text-stage-merged',
-};
-
 const GRADE_TEXT: Record<string, string> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
 
 /** A Grade in its own colour: clean green, assisted amber, failed red. */
@@ -244,7 +235,7 @@ export function StageMeter({ stage, className }: { stage: BoardTicket['stage']; 
           />
         ))}
       </span>
-      <span className={cn('whitespace-nowrap text-xs font-medium', STAGE_TEXT[stage])}>{STAGE_LABELS[stage]}</span>
+      <span className="whitespace-nowrap text-xs font-medium">{STAGE_LABELS[stage]}</span>
     </div>
   );
 }
