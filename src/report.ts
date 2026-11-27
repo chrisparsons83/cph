@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type Config } from './config.js';
-import { addCostInto, emptyCost, type Cost } from './cost.js';
+import { addCost, addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import {
@@ -316,7 +316,7 @@ export function buildReport(
     planning: planningLine(projection, from, now),
     tiers: flattenRows(tierRows),
     offLadder: flattenRows(offLadderRows),
-    tickets: ticketCostRows(projection, inWindow),
+    tickets: ticketCostRows(projection, inWindow, maps),
     maps: mapCostRows(projection, maps, from, now),
     reviewResults: reviewResultRows(inWindow, config),
     reviewGrades: reviewGradeRows(projection, config, from, now),
@@ -335,8 +335,15 @@ function flattenRows(groups: RowGroups): TierRow[] {
   );
 }
 
-/** Tickets with an Attempt started in the window, each costing every one of its Attempts. */
-function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAttempt[]): TicketCostRow[] {
+/**
+ * Tickets with an Attempt started in the window, each costing all its parts. An issue that is a
+ * Wayfinder map or sits under one has its Planning sessions in Map cost, so never here too.
+ */
+function ticketCostRows(
+  projection: Projection,
+  inWindow: readonly ProjectedAttempt[],
+  maps: ReadonlyMap<string, MapRef>,
+): TicketCostRow[] {
   const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
   const inWindowTickets = new Set(inWindow.map((attempt) => attempt.ticket));
   return projection.tickets
@@ -348,6 +355,7 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
         title = ticketTitle(attempts.get(ticket.attemptIds[index]!)!);
         if (title !== null) break;
       }
+      const parts = maps.has(ticket.key) ? { ...ticket.parts, planning: emptyCost() } : ticket.parts;
       return {
         ticket: ticket.key,
         title,
@@ -357,8 +365,8 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
           return { attempt: id, rowName: rowName(attempt), grade: attempt.grade };
         }),
         attempts: ticket.attemptIds.length,
-        cost: ticket.cost,
-        parts: ticket.parts,
+        cost: parts === ticket.parts ? ticket.cost : addCost(parts.attempts, parts.reviews),
+        parts,
         winning:
           ticket.winning === null
             ? null

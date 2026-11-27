@@ -796,6 +796,10 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   start(env, 'att_7', 7, ago(2));
   end(env, 'att_7', ago(1.9));
   spent(env, 'att_7', ago(1.9), { model: 'claude-sonnet-5-5', notional: 1 });
+  // An Attempt on the map's ticket: its Grill stays Map cost, never this Ticket's Planning too.
+  start(env, 'att_501', 501, ago(1.5));
+  end(env, 'att_501', ago(1.4));
+  spent(env, 'att_501', ago(1.4), { model: 'claude-sonnet-5-5', notional: 3 });
 
   const planning = (session: string, kind: string, issue: number, notional: number, quota?: [number, number]): void => {
     append(env, 'session.started', ago(2), {
@@ -834,9 +838,12 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
     [2, 7],
     'the map takes its ticket sessions and its own, and never the wayfinder session on a Ticket',
   );
-  const seven = report.tickets[0]!;
+  const seven = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#7')!;
   assert.equal(seven.parts.planning.notionalCostUSD, 0.5, 'the wayfinder session is not Ticket Planning');
   assert.equal(seven.cost.notionalCostUSD, 1.5);
+  const mapTicket = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#501')!;
+  assert.equal(mapTicket.parts.planning.notionalCostUSD, 0, 'Map cost is never part of a Ticket cost');
+  assert.equal(mapTicket.cost.notionalCostUSD, 3);
 
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /^Map cost/m);
