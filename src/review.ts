@@ -6,6 +6,7 @@ import { agentLaunchArgs } from './launch.js';
 import { orcaCommand, readIssue } from './orca.js';
 import {
   deletePendingLaunch,
+  pendingAttemptKey,
   pendingReviewKey,
   readPendingLaunch,
   writePendingLaunch,
@@ -83,6 +84,11 @@ export function planAndLaunchReview(request: ReviewRequest, options: ReviewOptio
   const waiting = readPendingLaunch(store, key);
   if (waiting !== null && waiting.kind === 'review') {
     throw new NotReviewable(`cannot review ${attempt.id}: a Review is already waiting for its tab in ${attempt.worktree}`);
+  }
+  // The wrapper reads a Review's record before an Attempt's, so a tab that found both would
+  // consume the Review's and leave the Attempt's stranded.
+  if (readPendingLaunch(store, pendingAttemptKey(canonical(attempt.worktree))) !== null) {
+    throw new NotReviewable(`cannot review ${attempt.id}: a launch is already waiting for its tab in ${attempt.worktree}`);
   }
   const prompt = `/review ${attempt.issue}`;
   const launch = writePendingLaunch<PendingReview>(store, {

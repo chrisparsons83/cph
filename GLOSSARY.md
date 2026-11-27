@@ -67,6 +67,10 @@ _Avoid_: Testable, checked
 One run of one Route against a Ticket, in the Ticket's worktree: the one its grill left, when there was one. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
 
+**Handoff commit**:
+A commit already on the branch when an Attempt starts in a reused worktree, such as the grill's decision docs. It is handed to the Attempt rather than made by it, so it is neither a Harness commit nor a Hand commit.
+_Avoid_: Base commit, carried commit
+
 **Review**:
 One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session.
 _Avoid_: Code review step, review attempt

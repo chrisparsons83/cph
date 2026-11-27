@@ -1,3 +1,4 @@
+import { CphError } from './errors.js';
 import { tryRunCommand } from './exec.js';
 import { record, stringOrNull } from './json.js';
 import { parseJsonLines, type TranscriptFile } from './transcripts.js';
@@ -89,7 +90,8 @@ export function localCommits(options: {
 
 /**
  * The commits a reused worktree's branch already holds that none of the base refs has: what an
- * Attempt starting there is handed. Refs git can't resolve are left out; none at all gives none.
+ * Attempt starting there is handed. Refs git can't resolve are left out; none at all is a
+ * refusal, because an empty handoff would let those commits count as the Attempt's Hand commits.
  */
 export function readHandoff(options: {
   cwd: string;
@@ -100,7 +102,9 @@ export function readHandoff(options: {
     (ref) => tryRunCommand('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], options) !== null,
   );
   if (known.length === 0) {
-    return [];
+    throw new CphError(
+      `cannot work out what ${options.cwd} already holds: no base ref (${options.baseRefs.join(', ') || 'none given'}) resolves`,
+    );
   }
   return logCommits(['HEAD', '--not', ...known], options).map((commit) => ({
     sha: commit.sha,

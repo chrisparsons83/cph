@@ -10,8 +10,8 @@ A grill writes its decision docs (ADR and glossary drafts) in its own worktree, 
 ## Consequences
 
 - The Review scopes from the Attempt's base, so the grill's docs ride the PR and are reviewed by the Planning conversation, not the Review.
-- The handoff is always a commit: uncommitted tracked changes refuse the launch. The grill leaves prototypes on throwaway `prototype/*` branches, never on the working branch.
-- `attempt.started` lists the commits the branch already held (`handoff`), so they never count as Hand commits, even after the worktree is gone.
+- The grill's handoff is always a commit: uncommitted tracked changes refuse the first Implement. The grill leaves prototypes on throwaway `prototype/*` branches, never on the working branch. A later Attempt, such as one after an Escalation, starts on whatever the previous Attempt left, committed or not.
+- `attempt.started` lists the commits the branch already held (`handoff`), so they never count as Hand commits, even after the worktree is gone. If git cannot say which commits those are, the Attempt refuses to start rather than record an empty handoff.
 - A later Implement Attempt on the same Ticket, such as after an Escalation, reuses the worktree too and starts from the earlier Attempt's commits. The earlier Attempt's commits, and its Review's, stop where the later one starts.
 - One branch serves one Ticket: a grill that produces a spec with child Tickets gives those children their own worktrees.
 - The grill's branch name becomes the PR head. It must not be renamed after `attempt.started`, which the Review looks the Attempt up by.

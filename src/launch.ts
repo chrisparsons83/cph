@@ -8,6 +8,7 @@ import {
   writePendingLaunch,
   pendingAttemptKey,
   pendingLaunchKey,
+  pendingReviewKey,
   readPendingLaunch,
   deletePendingLaunch,
   type BuildKind,
@@ -90,10 +91,14 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   options.onPreview?.(preview);
   const { issue, score, pick, chosen } = preview;
   const worktree = handoffWorktree(request, store, options.env);
-  const key =
-    worktree === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(canonical(worktree));
+  const worktreeKey = worktree === null ? null : canonical(worktree);
+  const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
   // A second tab in the same worktree would find no record of its own and run unrouted.
-  if (worktree !== null && readPendingLaunch(store, key) !== null) {
+  if (
+    worktreeKey !== null &&
+    (readPendingLaunch(store, pendingAttemptKey(worktreeKey)) !== null ||
+      readPendingLaunch(store, pendingReviewKey(worktreeKey)) !== null)
+  ) {
     throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab in ${worktree}`);
   }
 
@@ -152,14 +157,15 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
 /**
  * The worktree an Implement Attempt starts in instead of a new one: that of the Ticket's latest
  * ended grill session, while it still exists. Null for any other launch. Throws `NotLaunchable`
- * over uncommitted tracked changes, so the handoff is always a commit.
+ * over uncommitted tracked changes at the grill's handoff, so that handoff is always a commit.
  */
 function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.ProcessEnv): string | null {
   if (request.kind !== 'implement') {
     return null;
   }
-  const grill = project(store.readEvents())
-    .sessions.filter(
+  const projection = project(store.readEvents());
+  const grill = projection.sessions
+    .filter(
       (session) =>
         session.kind === 'grill' && session.repo === request.repo && session.issue === request.issue && !session.open,
     )
@@ -168,7 +174,13 @@ function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.
   if (worktree === null || !isWorktreeRoot(worktree, env)) {
     return null;
   }
-  const changes = trackedChanges(worktree, env);
+  // Only the grill's handoff must be a commit. A later Attempt starts on whatever the one
+  // before it left, so the same check would refuse an Escalation that means to carry that work on.
+  const reusedPath = canonical(worktree);
+  const first = !projection.attempts.some(
+    (attempt) => attempt.worktree !== null && canonical(attempt.worktree) === reusedPath,
+  );
+  const changes = first ? trackedChanges(worktree, env) : [];
   if (changes.length > 0) {
     throw new NotLaunchable(
       `cannot implement #${request.issue} in ${worktree}: it has uncommitted changes to tracked files ` +

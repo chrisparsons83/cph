@@ -237,7 +237,7 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
   const prepared = prepareHarness(launch.route, launch.prompt, context);
   const git = readGitContext(cwd, worktree, env);
   // Pending records from before an Attempt could reuse a worktree name none.
-  const handedOver = launch.worktree == null ? null : readHandoffContext(cwd, worktree, git, env);
+  const handedOver = launch.worktree == null ? null : readHandoffForLaunch(store, launch, cwd, worktree, git, env);
 
   const event: StartedEvent = {
     type: 'attempt.started',
@@ -296,6 +296,23 @@ function readHandoffContext(
   }
   const baseRefs = [worktree.baseRef, 'refs/remotes/origin/HEAD'].filter((ref) => ref !== null);
   return { base: { branch: git.base.branch, sha: head }, handoff: readHandoff({ cwd, env, baseRefs }) };
+}
+
+/** Reads the handoff, dropping the pending record if it can't be known, so a retry can start. */
+function readHandoffForLaunch(
+  store: EventStore,
+  launch: PendingLaunch,
+  cwd: string,
+  worktree: WorktreeInfo,
+  git: GitContext,
+  env: NodeJS.ProcessEnv,
+): Pick<StartedEvent, 'base' | 'handoff'> {
+  try {
+    return readHandoffContext(cwd, worktree, git, env);
+  } catch (error) {
+    deletePendingLaunch(store, launch.key);
+    throw error;
+  }
 }
 
 interface LaunchContext {

@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { readHandoff } from '../src/commits.js';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
 
@@ -385,4 +386,74 @@ test("a Review's commits stop where a later Attempt in the same worktree starts"
 
   // No transcript here shows the Review committing, so its one commit counts as made by hand.
   assert.deepEqual(review?.['commits'], { harness: [], hand: [reviewSha], uncertain: false });
+});
+
+test("an Escalation reuses the grill worktree over the previous Attempt's uncommitted work", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addSession(env);
+  append(env, 'attempt.started', nextTs(), {
+    attempt: 'att_one',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    phase: 'build',
+    kind: 'implement',
+    worktree: env.worktree,
+    branch: 'issue-42',
+    route: { ...HAIKU, harnessVersion: null },
+    tier: 'haiku-high',
+    tags: [],
+  });
+  writeFileSync(join(env.worktree, 'README.md'), 'work in progress\n');
+
+  const result = await env.runCli(['escalate', '--to', 'sonnet-high']);
+
+  assert.equal(result.code, 0, result.output);
+  const [launch] = env.readPendingLaunches();
+  assert.equal(launch?.['key'], `attempt:${env.worktree}`);
+  assert.equal(orcaCalls(env, 'agent', 'launch').length, 1);
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create'), []);
+});
+
+test('an Implement is refused while a Review waits for a tab in the same worktree', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addSession(env);
+  append(env, 'attempt.started', nextTs(), {
+    attempt: 'att_done',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    phase: 'build',
+    kind: 'implement',
+    worktree: env.worktree,
+    branch: 'issue-42',
+    route: { ...HAIKU, harnessVersion: '2.1.328' },
+    tier: 'haiku-high',
+    tags: [],
+  });
+  append(env, 'attempt.ended', nextTs(), {
+    attempt: 'att_done',
+    via: 'menu',
+    reason: 'done',
+    routeAgain: null,
+    blame: null,
+  });
+
+  const ui = await env.startUi();
+  const review = await ui.postJson('api/review', { attempt: 'att_done' });
+  assert.equal(review.status, 200, JSON.stringify(review.body));
+
+  const result = await env.runCli(['start', '42']);
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /already waiting for its tab/);
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create'), []);
+});
+
+test('a handoff git cannot read is refused rather than recorded empty', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  assert.throws(
+    () => readHandoff({ cwd: env.worktree, env: env.env(), baseRefs: ['refs/heads/does-not-exist'] }),
+    /no base ref .* resolves/,
+  );
 });

@@ -178,12 +178,14 @@ Implement on a Ticket whose latest ended `grill` session still has its worktree 
 `docs/adr/0003-a-ticket-owns-one-worktree.md`). It writes the pending launch keyed
 `attempt:<path>` and calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree>
 --surface terminal --prompt "/implement N" --focus`, so the Attempt starts on the grill's branch.
-Uncommitted tracked changes there refuse the launch (untracked files don't), as does a launch
-already waiting for its tab. `attempt.started` then records `base.sha` as the worktree's HEAD at
-launch, plus `handoff`: the SHA and subject of each commit the branch already held. Those are never
-the Attempt's Hand commits (one found only by its subject, such as after a rebase, marks the split
-uncertain). A later Implement for the Ticket reuses the worktree too, and the earlier Attempt's
-commits, and its Review's, stop at that later `base.sha`.
+Uncommitted tracked changes there refuse the first Implement (untracked files don't), as does a
+launch already waiting for its tab; a later Attempt, such as an Escalation, starts on whatever the
+previous one left. `attempt.started` then records `base.sha` as the worktree's HEAD at launch,
+plus `handoff`: the SHA and subject of each commit the branch already held. Those are never the
+Attempt's Hand commits (one found only by its subject, such as after a rebase, marks the split
+uncertain). If git cannot say which commits the branch already held, the Attempt refuses to start
+rather than record an empty handoff. A later Implement for the Ticket reuses the worktree too, and
+the earlier Attempt's commits, and its Review's, stop at that later `base.sha`.
 
 The wrapper comes in two entry points, `cph-claude` and `cph-dsh`; each stands in for the Orca
 agent of the same name and routes **only** launches cph set up. It finds the pending-launch
