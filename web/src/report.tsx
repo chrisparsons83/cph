@@ -9,7 +9,7 @@ import { Button, buttonVariants } from './components/ui/button.tsx';
 import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
-import { DisputeLine, GradeLine, NeedLine, RetroLine, useGrading } from './needs-lines.tsx';
+import { DisagreementLine, GradeLine, NeedLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { GRADE_TEXT, GradeText } from './ticket-parts.tsx';
 import { reportQuery, type Cost, type MapCostRow, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
 
@@ -132,7 +132,7 @@ function needsCards({ needsYou, disagreements, retroCandidates }: ReportModel): 
     );
   }
   for (const item of disagreements) {
-    add(item, <DisputeLine key={`disagreement-${item.run}`} attempt={item.attempt} dispute={item} />);
+    add(item, <DisagreementLine key={`disagreement-${item.run}`} attempt={item.attempt} disagreement={item} />);
   }
   for (const item of retroCandidates) {
     add(item, <RetroLine key="retro" attempt={item.attempt} retro={item} />);

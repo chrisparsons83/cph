@@ -1,6 +1,6 @@
 import type { RouteChoice } from './config.js';
 import { NotPlannable } from './planning.js';
-import { openDispute, openRetro, project, type ProjectedAttempt } from './projection.js';
+import { openDisagreement, openRetro, project, type ProjectedAttempt } from './projection.js';
 import { NotRetroable, planAndLaunchRetro } from './retro.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, type Context } from './ui-launch.js';
@@ -42,18 +42,18 @@ export function ruleFromPage(body: unknown, context: Context): PageRulingResult 
   }
   const store = new EventStore({ env: context.env });
   const attempt = findAttempt(store, value['attempt']);
-  const dispute = openDispute(attempt);
-  if (dispute === null || dispute.run !== value['run']) {
+  const disagreement = openDisagreement(attempt);
+  if (disagreement === null || disagreement.run !== value['run']) {
     throw new BadRequest(`Attempt ${attempt.id} has no open disagreement on that verdict; reload the page`);
   }
   const event: GradeRuledEvent = {
     type: 'grade.ruled',
     attempt: attempt.id,
     right,
-    run: dispute.run,
+    run: disagreement.run,
     promptVersion: attempt.verdict!.promptVersion,
-    grade: dispute.grade,
-    graderGrade: dispute.graderGrade,
+    grade: disagreement.grade,
+    graderGrade: disagreement.graderGrade,
   };
   store.append(event);
   return { attempt: attempt.id, right };

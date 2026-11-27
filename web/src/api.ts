@@ -40,7 +40,7 @@ export type {
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
-export type { Grade, OpenDispute, OpenRetro } from '../../src/projection.ts';
+export type { Grade, OpenDisagreement, OpenRetro } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, type ReactNode } from 'react';
 
-import { grade, gradingQuery, ruleGrade, skipRetro, startRetro, type OpenDispute, type OpenRetro } from './api.ts';
+import { grade, gradingQuery, ruleGrade, skipRetro, startRetro, type OpenDisagreement, type OpenRetro } from './api.ts';
 import { Button } from './components/ui/button.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { GradeText } from './ticket-parts.tsx';
@@ -23,7 +23,7 @@ export function NeedLine({ reason, text, children, error }: { reason: string; te
 }
 
 /** Both sides of a Grader disagreement, with a button for whichever I call right. */
-export function DisputeLine({ attempt, dispute }: { attempt: string; dispute: OpenDispute }) {
+export function DisagreementLine({ attempt, disagreement }: { attempt: string; disagreement: OpenDisagreement }) {
   const invalidate = useInvalidateAfterAction();
   const rule = useMutation({ mutationFn: ruleGrade, onSettled: invalidate });
   const button = (right: 'v1' | 'grader', label: string) => (
@@ -32,7 +32,7 @@ export function DisputeLine({ attempt, dispute }: { attempt: string; dispute: Op
       variant="outline"
       size="sm"
       disabled={rule.isPending || rule.isSuccess}
-      onClick={() => rule.mutate({ attempt, run: dispute.run, right })}
+      onClick={() => rule.mutate({ attempt, run: disagreement.run, right })}
     >
       {label}
     </Button>
@@ -44,10 +44,10 @@ export function DisputeLine({ attempt, dispute }: { attempt: string; dispute: Op
       text={
         <>
           <p>
-            Grade v1 <GradeText grade={dispute.grade} />: {dispute.gradeReason}
+            Grade v1 <GradeText grade={disagreement.grade} />: {disagreement.gradeReason}
           </p>
           <p>
-            Grader <GradeText grade={dispute.graderGrade} />: {dispute.graderReason}
+            Grader <GradeText grade={disagreement.graderGrade} />: {disagreement.graderReason}
           </p>
         </>
       }
@@ -141,9 +141,9 @@ export function GradeLine({
   text: ReactNode;
 }) {
   const { running, failed, start } = grading;
-  // Grade all speaks for any run; one Attempt's line only for a run that takes it in.
-  const mine = running !== null && (attempt === undefined || running.attempt === null || running.attempt === attempt);
-  const complaint = failed !== null && (attempt === undefined || failed.attempt === attempt) ? failed.message : null;
+  // Grade all speaks only for its own run; one Attempt's line also for a run that takes it in.
+  const mine = running !== null && (attempt === undefined ? running.attempt === null : running.attempt === null || running.attempt === attempt);
+  const complaint = failed !== null && (attempt === undefined ? failed.attempt === null : failed.attempt === attempt) ? failed.message : null;
   return (
     <NeedLine reason="ungraded" text={text} error={start.error?.message ?? complaint}>
       <Button

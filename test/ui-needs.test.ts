@@ -159,7 +159,7 @@ test('a ruling belongs to the verdict it judged: a new verdict that still disagr
   assert.deepEqual((await report(server)).disagreements.map((item) => [item.attempt, item.run]), [['att_a', 'run_2']]);
 });
 
-test('a ruling is refused for a verdict that is gone, already ruled or not in dispute', async (t) => {
+test('a ruling is refused for a verdict that is gone, already ruled or not a disagreement', async (t) => {
   const env = setup(t);
   attempt(env, 'att_a', 1);
   verdict(env, 'att_a', 'run_2');

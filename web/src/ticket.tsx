@@ -20,7 +20,7 @@ import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { DisputeLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
+import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, quotaCell, usd } from '../../src/report-format.ts';
 import {
   CardActions,
@@ -331,7 +331,7 @@ function AttemptNeeds({ attempt }: { attempt: TicketAttempt }) {
   }
   return (
     <div className="space-y-2 border-t border-border pt-2">
-      {disagreement !== null && <DisputeLine key={disagreement.run} attempt={attempt.id} dispute={disagreement} />}
+      {disagreement !== null && <DisagreementLine key={disagreement.run} attempt={attempt.id} disagreement={disagreement} />}
       {retroCandidate !== null && <RetroLine attempt={attempt.id} retro={retroCandidate} />}
       {awaitsGrading && <UngradedLine attempt={attempt.id} />}
     </div>

@@ -21,7 +21,7 @@ import type { PlanningKind } from './pending.js';
 import {
   awaitsGrading,
   breakdownTotal,
-  openDispute,
+  openDisagreement,
   openRetro,
   prState,
   project,
@@ -29,7 +29,7 @@ import {
   rowName,
   type CostBreakdown,
   type Grade,
-  type OpenDispute,
+  type OpenDisagreement,
   type OpenRetro,
   type ProjectedAttempt,
   type ProjectedReview,
@@ -183,7 +183,7 @@ export interface TicketAttempt extends AttemptRow {
   /** The Review over this Attempt, when one has started. */
   reviewRun: TicketReview | null;
   /** The Grader disagreement still waiting for my Grade ruling, or null. */
-  disagreement: OpenDispute | null;
+  disagreement: OpenDisagreement | null;
   /** Why it is a Retro candidate still waiting for a Retro session or a Skip, or null. */
   retroCandidate: OpenRetro | null;
   /** `cph grade` would give it a Grader verdict now. */
@@ -427,7 +427,7 @@ function ticketFields(
     pr: boardPr(history.at(-1)),
     needsYou: {
       unmarked: history.some((attempt) => attempt.unmarked),
-      graderDisagreement: history.some((attempt) => openDispute(attempt) !== null),
+      graderDisagreement: history.some((attempt) => openDisagreement(attempt) !== null),
       retroCandidate: history.some((attempt) => openRetro(attempt) !== null),
     },
     session: context.session,
@@ -454,7 +454,7 @@ function ticketAttempts(
       pr: boardPr(attempt),
       cost: attempt.cost,
       reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
-      disagreement: openDispute(attempt),
+      disagreement: openDisagreement(attempt),
       retroCandidate: openRetro(attempt),
       awaitsGrading: awaitsGrading(attempt),
     };

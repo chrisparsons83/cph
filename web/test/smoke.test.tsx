@@ -1586,10 +1586,10 @@ test('Needs you has one card per Attempt, a line with its own button for each th
 
   // Both sides of a disagreement are in view, with nothing to open.
   assert.equal(card('att_3').querySelector('details'), null);
-  const dispute = found(card('att_3'), '[data-line="disagreement"]');
-  assert.match(dispute.textContent ?? '', /Grade v1 failed: escalated/);
-  assert.match(dispute.textContent ?? '', /Grader assisted: the escalation was premature/);
-  assert.deepEqual(buttons(dispute), ['Grade v1 right', 'Grader right']);
+  const disagreement = found(card('att_3'), '[data-line="disagreement"]');
+  assert.match(disagreement.textContent ?? '', /Grade v1 failed: escalated/);
+  assert.match(disagreement.textContent ?? '', /Grader assisted: the escalation was premature/);
+  assert.deepEqual(buttons(disagreement), ['Grade v1 right', 'Grader right']);
 
   const retro = found(card('att_9'), '[data-line="retro"]');
   assert.match(retro.textContent ?? '', /environment Blame \(inferred\): tests hung on a port/);
@@ -1643,9 +1643,9 @@ test('Grade all grades from the page, says how many it is grading, and reads Nee
 test('the Ticket detail shows the same lines under each Attempt, and a Grade button on an ungraded one', async () => {
   const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
   const attempt = (id: string) => found(page.container, `[data-attempt="${id}"]`);
-  const dispute = found(attempt('att_50a'), '[data-line="disagreement"]');
-  assert.match(dispute.textContent ?? '', /Grade v1 clean: no hand commits, 1 follow-up turn/);
-  assert.deepEqual(buttons(dispute), ['Grade v1 right', 'Grader right']);
+  const disagreement = found(attempt('att_50a'), '[data-line="disagreement"]');
+  assert.match(disagreement.textContent ?? '', /Grade v1 clean: no hand commits, 1 follow-up turn/);
+  assert.deepEqual(buttons(disagreement), ['Grade v1 right', 'Grader right']);
   assert.deepEqual(buttons(found(attempt('att_50a'), '[data-line="retro"]')), ['Start retro', 'Skip']);
   assert.equal(attempt('att_50a').querySelector('[data-line="ungraded"]'), null);
   assert.equal(attempt('att_50b').querySelector('[data-line="retro"]'), null);

@@ -9,7 +9,7 @@ import { CphError } from './errors.js';
 import {
   awaitsGrading,
   breakdownTotal,
-  openDispute,
+  openDisagreement,
   openRetro,
   project,
   routeName,
@@ -17,7 +17,7 @@ import {
   transcriptsOf,
   type CostBreakdown,
   type Grade,
-  type OpenDispute,
+  type OpenDisagreement,
   type OpenRetro,
   type ProjectedAttempt,
   type Projection,
@@ -153,7 +153,7 @@ export interface ReviewGradeRow extends Cost {
 }
 
 /** An Attempt whose Grade v1 and Grader verdict differ, and I haven't ruled on it yet. */
-export interface Disagreement extends OpenDispute {
+export interface Disagreement extends OpenDisagreement {
   attempt: string;
   ticket: string;
   tier: string | null;
@@ -209,7 +209,7 @@ export interface ReportModel {
    * Attempts with no Review yet, whenever they started.
    */
   needsYou: NeedsYouItem[];
-  /** Part of Needs you: Attempts started in the window whose Grade v1 the grader disputes. */
+  /** Part of Needs you: Attempts started in the window whose Grade v1 and Grader verdict disagree. */
   disagreements: Disagreement[];
   /** Part of Needs you: Attempts started in the window with environment Blame. */
   retroCandidates: RetroCandidate[];
@@ -295,8 +295,8 @@ export function buildReport(
     priceTable: { version: DEEPSEEK_PRICES.version, checkedOn: DEEPSEEK_PRICES.checkedOn },
     needsYou,
     disagreements: inWindow.flatMap((attempt) => {
-      const dispute = openDispute(attempt);
-      return dispute === null ? [] : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...dispute }];
+      const disagreement = openDisagreement(attempt);
+      return disagreement === null ? [] : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...disagreement }];
     }),
     retroCandidates: inWindow.flatMap((attempt) => {
       const retro = openRetro(attempt);

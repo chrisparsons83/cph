@@ -565,8 +565,8 @@ export function routeName({ harness, model, effort }: Route): string {
 }
 
 /** A Grader disagreement still waiting for my Grade ruling, with both sides of it. */
-export interface OpenDispute {
-  /** The grader run whose verdict is in dispute, which a ruling names. */
+export interface OpenDisagreement {
+  /** The grader run whose verdict disagrees, which a ruling names. */
   run: string;
   /** Grade v1, and the signals it was worked out from. */
   grade: Grade;
@@ -579,7 +579,7 @@ export interface OpenDispute {
  * The Attempt's Grade v1 against its current Grader verdict, when it has both, they differ and I
  * haven't ruled on that verdict.
  */
-export function openDispute(attempt: ProjectedAttempt): OpenDispute | null {
+export function openDisagreement(attempt: ProjectedAttempt): OpenDisagreement | null {
   const { grade, verdict } = attempt;
   if (grade === null || verdict === null || verdict.grade === grade || attempt.ruledRuns.includes(verdict.run)) {
     return null;

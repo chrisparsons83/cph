@@ -666,7 +666,7 @@ test('Needs-you flags are looked for in every Attempt of a Ticket and never move
   started(env, 'att_1a', 1, ago(200));
   ended(env, 'att_1a', ago(199), null);
   abandoned('att_1b', 1, 1);
-  // 2: the grader disputes an older Attempt's Grade. 3: it blames the environment.
+  // 2: the grader disagrees with an older Attempt's Grade. 3: it blames the environment.
   abandoned('att_2a', 2, 100);
   verdict('att_2a', 'assisted', 'route');
   abandoned('att_2b', 2, 1);
