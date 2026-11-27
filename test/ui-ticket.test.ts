@@ -70,6 +70,7 @@ function reviewObserved(
   review: string,
   ts: string,
   result: { fixed: number; judgementCalls: number; applied: number | null },
+  patch: Record<string, unknown> = {},
 ): void {
   append(env, 'review.observed', ts, {
     review,
@@ -78,6 +79,7 @@ function reviewObserved(
     commits: { harness: [], hand: [], uncertain: false },
     pr: { number: 70, url: 'https://github.com/acme/widgets/pull/70', state: 'open', mergedAt: null, mergeSha: null },
     reviewResult: result,
+    ...patch,
   });
 }
 
@@ -105,6 +107,7 @@ interface AttemptBody {
   inFlight: boolean;
   elapsedMs: number;
   pr: { state: string | null; number: number | null; url: string | null; mergedAt: string | null } | null;
+  cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
   review: { available: boolean; reason: string | null };
   reviewRun: {
     id: string;
@@ -115,6 +118,7 @@ interface AttemptBody {
     endedAt: string | null;
     elapsedMs: number;
     grade: string | null;
+    cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
     result: { fixed: number; judgementCalls: number; applied: number | null } | null;
   } | null;
 }
@@ -134,6 +138,19 @@ interface TicketBody {
   blockers: { allClosed: boolean; open: Array<{ number: number; title: string }> };
   path: Array<{ attempt: string; rowName: string; grade: string | null; endReason: string | null; open: boolean; needsMark: boolean }>;
   review: { attempt: string; open: boolean; tier: string | null; available: boolean; reason: string | null } | null;
+  cost: {
+    total: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    planning: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    attempts: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    reviews: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+  };
+  planning: Array<{
+    id: string;
+    kind: string | null;
+    startedAt: string;
+    endedAt: string | null;
+    cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+  }>;
   pr: { state: string | null; number: number | null; url: string | null; mergedAt: string | null } | null;
   needsYou: { unmarked: boolean; graderDisagreement: boolean; retroCandidate: boolean };
   session: string | null;
@@ -231,6 +248,54 @@ test('the detail endpoint gives one Ticket its whole Attempt and Review history,
   assert.equal(ticket.review?.available, false);
 });
 
+test('the detail endpoint gives each Planning session, Attempt and Review its cost, and the Ticket total', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(8, ['ready-for-agent', 'size:s', 'verifiable:yes'])]);
+
+  started(env, 'att_8', 8, ago(3));
+  ended(env, 'att_8', ago(2.9), 'done');
+  append(env, 'attempt.observed', ago(2.8), {
+    attempt: 'att_8',
+    transcripts: [{ path: '/transcripts/att_8.jsonl', sha256: 'x', subagent: false }],
+    tokens: [],
+    notionalCostUSD: 1,
+    quota: { fiveHour: null, sevenDay: { startPct: 10, endPct: 12, resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] },
+    pr: { number: 80, url: 'https://github.com/acme/widgets/pull/80', state: 'open', mergedAt: null, mergeSha: null },
+  });
+  reviewStarted(env, 'rev_8', 'att_8', 8, ago(2.7));
+  reviewObserved(env, 'rev_8', ago(2.6), { fixed: 1, judgementCalls: 0, applied: 1 }, {
+    notionalCostUSD: 0.4,
+    quota: { fiveHour: null, sevenDay: { startPct: 30, endPct: 31, resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] },
+  });
+  reviewEnded(env, 'rev_8', ago(2.5));
+  append(env, 'session.started', ago(4), {
+    session: 'ses_8',
+    kind: 'triage',
+    project: { repo: 'acme/widgets' },
+    issue: 8,
+    worktree: '/w/main',
+    route: OPUS,
+  });
+  append(env, 'session.ended', ago(3.9), { session: 'ses_8', via: 'exit', exitCode: 0 });
+  append(env, 'session.observed', ago(3.8), {
+    session: 'ses_8',
+    tokens: [],
+    notionalCostUSD: 0.5,
+    quota: { fiveHour: null, sevenDay: { startPct: 20, endPct: 21, resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] },
+  });
+
+  const ticket = await readTicket(await env.startUi(), 8);
+
+  assert.deepEqual(
+    [ticket.cost.planning.notionalCostUSD, ticket.cost.attempts.notionalCostUSD, ticket.cost.reviews.notionalCostUSD, ticket.cost.total.notionalCostUSD],
+    [0.5, 1, 0.4, 1.9],
+  );
+  assert.equal(ticket.cost.total.sevenDayPct, 4);
+  assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_8', 'triage', 0.5]]);
+  assert.equal(ticket.attempts[0]?.cost.notionalCostUSD, 1);
+  assert.equal(ticket.attempts[0]?.reviewRun?.cost.notionalCostUSD, 0.4);
+});
+
 test('a Ticket merged more than seven days ago is off the board, and still has its whole detail', async (t) => {
   const env = setup(t);
   env.setIssues([]);
@@ -266,6 +331,7 @@ test('a Planning Ticket on the board keeps its session in the detail', async (t)
     worktree: env.worktree,
     route: SONNET,
   });
+  append(env, 'session.observed', ago(0.3), { session: 'ses_3', tokens: [], notionalCostUSD: 0.3 });
 
   const ticket = await readTicket(await env.startUi(), 3);
 
@@ -274,6 +340,9 @@ test('a Planning Ticket on the board keeps its session in the detail', async (t)
   assert.equal(ticket.session, 'triage');
   assert.deepEqual(ticket.attempts, []);
   assert.deepEqual(ticket.path, []);
+  assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_3', 'triage', 0.3]]);
+  assert.equal(ticket.cost.planning.notionalCostUSD, 0.3);
+  assert.equal(ticket.cost.total.notionalCostUSD, 0.3);
 });
 
 test('reading one Ticket collects nothing, and a missing or unknown Ticket is refused', async (t) => {

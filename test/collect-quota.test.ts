@@ -192,3 +192,35 @@ test('a dsh Attempt has no Claude quota to observe', async (t) => {
 
   assert.equal(quota(env), null);
 });
+
+test('a Review holds the Claude quota over its own window', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  append(env, 'attempt.ended', at(10), { attempt: 'att_1', via: 'menu', reason: 'done', routeAgain: null, blame: null });
+  append(env, 'review.started', at(20), {
+    review: 'rev_1',
+    attempt: 'att_1',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: env.worktree,
+    branch: 'issue-42',
+    head: null,
+    launch: { via: 'orca-wrapper', orcaWorktreeId: 'wt-test', sessionId: 'rev-pinned', claudeConfigDir: env.claudeConfig },
+    route: SONNET,
+    tier: 'sonnet-high',
+    ladderVersion: 1,
+    tags: [],
+    override: false,
+  });
+  const session = new SessionFixture(env.claudeConfig, env.worktree, 'review-session');
+  session.human(at(21), '/review 42').assistant(at(28), 'claude-sonnet-5-5', 'high', { output: 1 }).write();
+  sample(env, 15, 'sess-x', 10, 30); // before the Review: its starting point
+  sample(env, 28, session.sessionId, 14, 32);
+
+  const result = await env.runCli(['collect']);
+  assert.equal(result.code, 0, result.output);
+
+  const review = env.events().filter((event) => event['type'] === 'review.observed' && event['review'] === 'rev_1').at(-1);
+  assert.ok(review, 'no review.observed for rev_1');
+  assert.deepEqual((review['quota'] as Record<string, any>).sevenDay, { startPct: 30, endPct: 32, resetsAt: RESET_7D, rolledOver: false });
+});

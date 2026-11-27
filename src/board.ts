@@ -1,5 +1,6 @@
 import { sweep } from './collector.js';
 import { configFromEnv, routeChoice, type Config, type RouteChoice } from './config.js';
+import { addCost, emptyCost, type Cost } from './cost.js';
 import { NotFound } from './errors.js';
 import {
   classifyIssues,
@@ -18,12 +19,14 @@ import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
 import {
+  breakdownTotal,
   gradeDispute,
   isRetroCandidate,
   prState,
   project,
   reviewBlocker,
   rowName,
+  type CostBreakdown,
   type Grade,
   type ProjectedAttempt,
   type ProjectedReview,
@@ -143,8 +146,25 @@ export interface TicketReview {
   elapsedMs: number;
   /** The Review's own Grade, never blended into the Attempt's. */
   grade: Grade | null;
+  /** What the Review cost. */
+  cost: Cost;
   /** What the Review found, or null when its transcript gave no result. */
   result: ReviewResult | null;
+}
+
+/** What one Ticket took, over every Planning session, Attempt and Review about it. */
+export interface TicketCost extends CostBreakdown {
+  /** The sum of the three parts. The grader is never one. */
+  total: Cost;
+}
+
+/** One Planning session about a Ticket, with what it cost. */
+export interface TicketPlanningSession {
+  id: string;
+  kind: PlanningKind | null;
+  startedAt: string;
+  endedAt: string | null;
+  cost: Cost;
 }
 
 /** One Attempt in a Ticket's history: its row, plus the Grade and Review it got. */
@@ -155,6 +175,8 @@ export interface TicketAttempt extends AttemptRow {
   elapsedMs: number;
   /** The PR this Attempt's newest snapshot saw, or null when it saw none. */
   pr: BoardPr | null;
+  /** What the Attempt cost. */
+  cost: Cost;
   /** The Review over this Attempt, when one has started. */
   reviewRun: TicketReview | null;
 }
@@ -170,6 +192,10 @@ export interface TicketDetail extends Omit<BoardTicket, 'stage'> {
   onBoard: boolean;
   /** The Wayfinder map the board lists this issue under, which a Grill on it names; else null. */
   map: number | null;
+  /** What the Ticket took, part by part, and in total. */
+  cost: TicketCost;
+  /** Every Planning session about the Ticket, with what it cost. */
+  planning: TicketPlanningSession[];
   /** Every Attempt, in the order they started, with its Grade and Review. */
   attempts: TicketAttempt[];
 }
@@ -233,6 +259,27 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
   const onCard = state.tickets.some((ticket) => ticket.issue === issue);
   const parent = state.containers.find((shown) => shown.children.some((child) => child.number === issue)) ?? null;
   const placement = placementOf(entry, history, now);
+  // A Planning-only Ticket has no Attempt yet, so its sessions are found by issue, not by the
+  // projection's Ticket. A Wayfinder ticket's Grill is Map cost, not Ticket cost.
+  const planning = entry.wayfinder
+    ? []
+    : state.projection.sessions
+        .filter((session) => session.repo === repo && session.issue === issue && session.kind !== 'wayfinder')
+        .map((session) => ({
+          id: session.id,
+          kind: session.kind,
+          startedAt: session.started.ts,
+          endedAt: session.ended?.ts ?? null,
+          cost: session.cost,
+        }));
+  const parts: CostBreakdown = {
+    planning: planning.reduce((sum, session) => addCost(sum, session.cost), emptyCost()),
+    attempts: history.reduce((sum, attempt) => addCost(sum, attempt.cost), emptyCost()),
+    reviews: history.reduce(
+      (sum, attempt) => (attempt.review === null ? sum : addCost(sum, attempt.review.cost)),
+      emptyCost(),
+    ),
+  };
   return {
     ...ticketFields(repo, entry.issue, history, placement?.stage ?? null, placement, {
       config: state.config,
@@ -242,6 +289,8 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
     }),
     onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
+    cost: { ...parts, total: breakdownTotal(parts) },
+    planning,
     attempts: ticketAttempts(history, state.events, state.config, now),
   };
 }
@@ -344,7 +393,7 @@ function ticketFields(
   stage: TicketStage | null,
   placement: Pick<Placement, 'lastOutcome' | 'enteredAt'> | null,
   context: TicketContext,
-): Omit<TicketDetail, 'onBoard' | 'map' | 'attempts'> {
+): Omit<TicketDetail, 'onBoard' | 'map' | 'cost' | 'planning' | 'attempts'> {
   const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
@@ -394,6 +443,7 @@ function ticketAttempts(
       grade: attempt.grade,
       elapsedMs: elapsedBetween(attempt.started.ts, attempt.open ? null : endOf(attempt), now),
       pr: boardPr(attempt),
+      cost: attempt.cost,
       reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
     };
   });
@@ -411,6 +461,7 @@ function ticketReview(review: ProjectedReview, now: number): TicketReview {
     endedAt: review.ended?.ts ?? null,
     elapsedMs: elapsedBetween(review.started.ts, review.open ? null : (review.ended?.ts ?? review.started.ts), now),
     grade: review.grade,
+    cost: review.cost,
     result: review.reviewResult,
   };
 }

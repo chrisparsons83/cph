@@ -501,25 +501,66 @@ test('an Attempt is gradable once escalated or abandoned, or done with its PR me
   );
 });
 
-test('a Planning session about an issue joins no Ticket, so it never reaches Ticket costs', () => {
+function session(
+  id: string,
+  kind: 'grill' | 'triage' | 'wayfinder',
+  issue: number | null,
+  ts: string,
+): StoredEvent {
+  return event('session.started', ts, {
+    session: id,
+    kind,
+    project: { repo: 'acme/widgets' },
+    issue,
+    worktree: '/w/main',
+    route: SONNET,
+  });
+}
+
+function sessionObserved(id: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
+  return event('session.observed', ts, { session: id, tokens: [], ...patch });
+}
+
+test('a Review\'s own cost is a Ticket part, never the Attempt\'s cost', () => {
   const projection = project([
     started('att_1', '2026-11-20T09:00:00Z'),
-    event('session.started', '2026-11-20T09:30:00Z', {
-      session: 'ses_1',
-      kind: 'triage',
-      project: { repo: 'acme/widgets' },
-      issue: 42,
-      worktree: '/w/main',
-      route: SONNET,
-    }),
-    event('session.ended', '2026-11-20T10:00:00Z', { session: 'ses_1', via: 'exit', exitCode: 0 }),
-    event('session.observed', '2026-11-20T10:01:00Z', { session: 'ses_1', tokens: [], notionalCostUSD: 4 }),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T10:01:00Z', { notionalCostUSD: 1 }),
+    reviewStarted('rev_1', 'att_1', '2026-11-20T10:05:00Z'),
+    reviewObserved('rev_1', '2026-11-20T10:30:00Z', { notionalCostUSD: 2.5 }),
+    event('review.ended', '2026-11-20T10:31:00Z', { review: 'rev_1', via: 'exit', exitCode: 0 }),
+  ]);
+
+  assert.equal(projection.attempts[0]?.cost.notionalCostUSD, 1);
+  assert.equal(projection.reviews[0]?.cost.notionalCostUSD, 2.5);
+  const ticket = projection.tickets[0]!;
+  assert.equal(ticket.parts.reviews.notionalCostUSD, 2.5);
+  assert.equal(ticket.cost.notionalCostUSD, 3.5);
+});
+
+test('a Planning session keyed to a Ticket is part of its cost, but a wayfinder session never is', () => {
+  const projection = project([
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z'),
+    observedEvent('att_1', '2026-11-20T10:01:00Z', { notionalCostUSD: 1 }),
+    session('ses_triage', 'triage', 42, '2026-11-20T09:30:00Z'),
+    event('session.ended', '2026-11-20T10:00:00Z', { session: 'ses_triage', via: 'exit', exitCode: 0 }),
+    sessionObserved('ses_triage', '2026-11-20T10:01:00Z', { notionalCostUSD: 4 }),
+    session('ses_wayfinder', 'wayfinder', 42, '2026-11-20T11:00:00Z'),
+    sessionObserved('ses_wayfinder', '2026-11-20T12:00:00Z', { notionalCostUSD: 8 }),
+    session('ses_other', 'triage', 43, '2026-11-20T13:00:00Z'),
+    sessionObserved('ses_other', '2026-11-20T14:00:00Z', { notionalCostUSD: 16 }),
   ]);
 
   assert.deepEqual(projection.tickets.map((ticket) => [ticket.key, ticket.attemptIds]), [['acme/widgets#42', ['att_1']]]);
-  assert.equal(projection.tickets[0]?.cost.notionalCostUSD, 0, 'the 4 dollars of Planning are no Ticket cost');
+  const ticket = projection.tickets[0]!;
+  assert.deepEqual(
+    [ticket.parts.planning.notionalCostUSD, ticket.parts.attempts.notionalCostUSD, ticket.parts.reviews.notionalCostUSD],
+    [4, 1, 0],
+  );
+  assert.equal(ticket.cost.notionalCostUSD, 5, 'the total is its parts, with the wayfinder session left out');
+  assert.equal(projection.sessions.find((entry) => entry.id === 'ses_wayfinder')?.cost.notionalCostUSD, 8);
   assert.deepEqual(projection.attempts.map((attempt) => attempt.id), ['att_1']);
-  assert.deepEqual(projection.sessions.map((session) => [session.id, session.settled]), [['ses_1', true]]);
 });
 
 const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };

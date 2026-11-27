@@ -355,9 +355,36 @@ test('cph report groups Review results by the Attempt\'s Tier and Review Grades 
     { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null, avgApplied: null },
   ]);
   assert.deepEqual(report.reviewGrades, [
-    { name: 'flash-high', reviews: 1, clean: 1, assisted: 0, failed: 0, ungraded: 0, overrides: 1 },
-    { name: 'opus-high', reviews: 3, clean: 1, assisted: 1, failed: 0, ungraded: 1, overrides: 0 },
+    { name: 'flash-high', reviews: 1, clean: 1, assisted: 0, failed: 0, ungraded: 0, overrides: 1, sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 },
+    { name: 'opus-high', reviews: 3, clean: 1, assisted: 1, failed: 0, ungraded: 1, overrides: 0, sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 },
   ]);
+});
+
+test('cph report gives Review Grades the same cost columns as the Attempt Tier table', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', 1, ago(3));
+  end(env, 'att_1', ago(2.9));
+  // Settled by its merged PR, so the sweep leaves the Review snapshot below alone.
+  spent(env, 'att_1', ago(2.8), { model: 'claude-sonnet-5-5', notional: 1 });
+
+  append(env, 'review.started', ago(2), { review: 'rev_1', attempt: 'att_1', route: OPUS, tier: 'opus-high', override: false });
+  append(env, 'review.observed', ago(1.9), {
+    review: 'rev_1',
+    tokens: [{ hour: '2026-11-20T08:00:00Z', model: 'deepseek-flash', inputMiss: 0, inputHit: 0, cacheWrite: 0, output: M }],
+    notionalCostUSD: 0.4,
+    quota: { fiveHour: null, sevenDay: { startPct: 30, endPct: 32, resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] },
+  });
+  append(env, 'review.ended', ago(1.8), { review: 'rev_1', via: 'exit', exitCode: 0 });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as {
+    reviewGrades: Array<{ name: string; reviews: number; sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number }>;
+  };
+  const row = report.reviewGrades.find((entry) => entry.name === 'opus-high')!;
+  assert.deepEqual([row.reviews, row.sevenDayPct, row.deepseekUSD, row.notionalCostUSD], [1, 2, 1.2, 0.4]);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /Review Grades by the Review's Tier\nTier +Reviews +clean +assisted +failed +ungraded +Override +7d quota +DeepSeek \$ +~notional \$\nopus-high +1 +1 +0 +0 +0 +0 +2\.0% +\$1\.20 +~\$0\.40/m);
 });
 
 test('cph report lists done Attempts with no Review in Needs you, after the unmarked ones', async (t) => {
@@ -630,10 +657,16 @@ function spent(env: TestEnv, attempt: string, ts: string, spend: { model: string
 interface CostReport {
   priceTable: { version: number; checkedOn: string };
   tiers: TierRow[];
+  maps: Array<{ map: string; title: string | null; sessions: number; cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number } }>;
   tickets: Array<{
     ticket: string;
     attempts: number;
     cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    parts: {
+      planning: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+      attempts: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+      reviews: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
+    };
     winning: { attempt: string; rowName: string; cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number } } | null;
   }>;
 }
@@ -691,7 +724,7 @@ test('cph report prints DeepSeek $ and ~notional $ as separate Tier columns and 
   assert.match(text, /^sonnet-high +claude-sonnet-5-5 .* 4\.5%  +\$0\.00 +~\$3\.25$/m);
 });
 
-test('cph report gives each Ticket the cost of all its Attempts, with the winning Attempt beside it', async (t) => {
+test('cph report gives each Ticket the cost of all its parts, with the winning Attempt beside it', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
@@ -702,6 +735,21 @@ test('cph report gives each Ticket the cost of all its Attempts, with the winnin
   start(env, 'att_sonnet', 7, ago(2.8), { prevAttempt: 'att_flash' });
   end(env, 'att_sonnet', ago(2.5));
   spent(env, 'att_sonnet', ago(2.5), { model: 'claude-sonnet-5-5', notional: 2, quota: [20, 23] });
+  // The Review of the winning Attempt: its cost joins the Ticket, never the Attempt's.
+  append(env, 'review.started', ago(2.4), { review: 'rev_sonnet', attempt: 'att_sonnet', route: OPUS, tier: 'opus-high', override: false });
+  append(env, 'review.observed', ago(2.3), { review: 'rev_sonnet', tokens: [], notionalCostUSD: 0.75 });
+  append(env, 'review.ended', ago(2.2), { review: 'rev_sonnet', via: 'exit', exitCode: 0 });
+  // Planning about the Ticket, keyed to it even though it started long before the window.
+  append(env, 'session.started', ago(30), {
+    session: 'ses_7',
+    kind: 'triage',
+    project: { repo: 'acme/widgets' },
+    issue: 7,
+    worktree: '/w/main',
+    route: OPUS,
+  });
+  append(env, 'session.observed', ago(30), { session: 'ses_7', tokens: [], notionalCostUSD: 0.5 });
+  append(env, 'session.ended', ago(30), { session: 'ses_7', via: 'exit', exitCode: 0 });
   start(env, 'att_other', 8, ago(1));
   end(env, 'att_other', ago(0.9), { reason: 'abandoned' });
   spent(env, 'att_other', ago(0.9), { model: 'claude-sonnet-5-5', notional: 9 });
@@ -714,7 +762,14 @@ test('cph report gives each Ticket the cost of all its Attempts, with the winnin
   assert.equal(report.priceTable.version, 1);
   assert.deepEqual(report.tickets.map((ticket) => ticket.ticket), ['acme/widgets#7', 'acme/widgets#8']);
   const [seven, eight] = report.tickets;
-  assert.deepEqual([seven?.attempts, seven?.cost.deepseekUSD, seven?.cost.notionalCostUSD, seven?.cost.sevenDayPct], [2, 1.2, 2, 3]);
+  assert.deepEqual(
+    [seven?.parts.planning.notionalCostUSD, seven?.parts.attempts.notionalCostUSD, seven?.parts.reviews.notionalCostUSD],
+    [0.5, 2, 0.75],
+  );
+  assert.deepEqual(
+    [seven?.attempts, seven?.cost.deepseekUSD, seven?.cost.notionalCostUSD, seven?.cost.sevenDayPct],
+    [2, 1.2, 3.25, 3],
+  );
   assert.deepEqual(seven?.winning, {
     attempt: 'att_sonnet',
     rowName: 'sonnet-high',
@@ -724,9 +779,75 @@ test('cph report gives each Ticket the cost of all its Attempts, with the winnin
 
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /^Ticket cost/m);
-  assert.match(text, /^acme\/widgets#7 +2 .*\$1\.20 +~\$2\.00 +sonnet-high .*\$0\.00 +~\$2\.00$/m);
+  assert.match(text, /^acme\/widgets#7 +2 .*\$1\.20 +~\$3\.25 .*sonnet-high .*\$0\.00 +~\$2\.00$/m);
   assert.match(text, /^acme\/widgets#8 +1 .*~\$9\.00 +- /m);
   assert.doesNotMatch(text, /acme\/widgets#9/);
+});
+
+test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cost', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setClosedIssues([
+    { number: 500, title: 'Big map', url: 'https://github.com/acme/widgets/issues/500', labels: ['wayfinder:map'], parent: null },
+    { number: 501, title: 'Chart the route', url: 'https://github.com/acme/widgets/issues/501', labels: ['wayfinder'], parent: { number: 500 } },
+    { number: 7, title: 'Ticket 7', url: 'https://github.com/acme/widgets/issues/7', labels: ['ready-for-agent'], parent: null },
+  ]);
+
+  start(env, 'att_7', 7, ago(2));
+  end(env, 'att_7', ago(1.9));
+  spent(env, 'att_7', ago(1.9), { model: 'claude-sonnet-5-5', notional: 1 });
+  // An Attempt on the map's ticket: its Grill stays Map cost, never this Ticket's Planning too.
+  start(env, 'att_501', 501, ago(1.5));
+  end(env, 'att_501', ago(1.4));
+  spent(env, 'att_501', ago(1.4), { model: 'claude-sonnet-5-5', notional: 3 });
+
+  const planning = (session: string, kind: string, issue: number, notional: number, quota?: [number, number]): void => {
+    append(env, 'session.started', ago(2), {
+      session,
+      kind,
+      project: { repo: 'acme/widgets' },
+      issue,
+      worktree: '/w/main',
+      route: SONNET,
+    });
+    append(env, 'session.ended', ago(1.9), { session, via: 'exit', exitCode: 0 });
+    append(env, 'session.observed', ago(1.8), {
+      session,
+      tokens: [],
+      notionalCostUSD: notional,
+      quota: quota
+        ? { fiveHour: null, sevenDay: { startPct: quota[0], endPct: quota[1], resetsAt: ago(-3), rolledOver: false }, overlappingSessions: [], rateLimitHits: [] }
+        : null,
+    });
+  };
+  // A Grill on the map's ticket and a Triage on the map itself are both Map cost.
+  planning('ses_grill', 'grill', 501, 4, [10, 12]);
+  planning('ses_map_triage', 'triage', 500, 2);
+  // A wayfinder session keyed to the map itself is Map cost too.
+  planning('ses_map_wayfinder', 'wayfinder', 500, 1);
+  // A wayfinder session keyed to a Ticket is never Ticket cost, and not Map cost either.
+  planning('ses_wayfinder', 'wayfinder', 7, 8);
+  // A Triage on the Ticket is Ticket Planning cost.
+  planning('ses_ticket_triage', 'triage', 7, 0.5);
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as CostReport;
+
+  assert.deepEqual(report.maps.map((row) => [row.map, row.title, row.sessions]), [['acme/widgets#500', 'Big map', 3]]);
+  assert.deepEqual(
+    [report.maps[0]?.cost.sevenDayPct, report.maps[0]?.cost.notionalCostUSD],
+    [2, 7],
+    'the map takes its ticket sessions and its own, and never the wayfinder session on a Ticket',
+  );
+  const seven = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#7')!;
+  assert.equal(seven.parts.planning.notionalCostUSD, 0.5, 'the wayfinder session is not Ticket Planning');
+  assert.equal(seven.cost.notionalCostUSD, 1.5);
+  const mapTicket = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#501')!;
+  assert.equal(mapTicket.parts.planning.notionalCostUSD, 0, 'Map cost is never part of a Ticket cost');
+  assert.equal(mapTicket.cost.notionalCostUSD, 3);
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /^Map cost/m);
+  assert.match(text, /^acme\/widgets#500 +Big map +3 +2\.0% +.+\$0\.00 +~\$7\.00$/m);
 });
 
 test('cph report ends by pointing at the Report view in cph ui', async (t) => {

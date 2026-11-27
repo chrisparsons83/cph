@@ -106,6 +106,75 @@ export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
   });
 }
 
+/** Whether the issue is labelled as a Wayfinder map. */
+export function isWayfinderMap(issue: Issue): boolean {
+  return lowered(issue.labels).includes(LABELS.map);
+}
+
+/** Where one session's issue sits: a Wayfinder map, or a Wayfinder ticket under one. */
+export interface MapRef {
+  /** `owner/repo#N` of the map. */
+  map: string;
+  title: string | null;
+}
+
+/**
+ * The map each session's issue is or sits under, by `owner/repo#N`. Read through `gh`; an issue
+ * `gh` can't give is simply absent, so its sessions stay in the Planning line alone.
+ */
+export function readSessionMaps(
+  sessions: ReadonlyArray<{ repo: string | null; issue: number | null }>,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Map<string, MapRef> {
+  const byRepo = new Map<string, Set<number>>();
+  for (const session of sessions) {
+    if (session.repo === null || session.issue === null) continue;
+    const numbers = byRepo.get(session.repo) ?? new Set<number>();
+    numbers.add(session.issue);
+    byRepo.set(session.repo, numbers);
+  }
+
+  const refs = new Map<string, MapRef>();
+  for (const [repo, numbers] of byRepo) {
+    const issues = readIssuesByNumber(repo, [...numbers], env, cwd);
+    const parentNumbers = new Set<number>();
+    for (const issue of issues.values()) {
+      if (issue.parent !== null && !issues.has(issue.parent)) {
+        parentNumbers.add(issue.parent);
+      }
+    }
+    const parents = readIssuesByNumber(repo, [...parentNumbers], env, cwd);
+    for (const [number, issue] of issues) {
+      const ref = mapRefOf(repo, issue, issues, parents);
+      if (ref !== null) {
+        refs.set(`${repo}#${number}`, ref);
+      }
+    }
+  }
+  return refs;
+}
+
+/** The map an issue is, or the map it sits directly under; null for anything else. */
+function mapRefOf(
+  repo: string,
+  issue: Issue,
+  issues: ReadonlyMap<number, Issue>,
+  parents: ReadonlyMap<number, Issue>,
+): MapRef | null {
+  if (isWayfinderMap(issue)) {
+    return { map: `${repo}#${issue.number}`, title: issue.title };
+  }
+  if (issue.parent === null) {
+    return null;
+  }
+  const parent = issues.get(issue.parent) ?? parents.get(issue.parent);
+  return parent !== undefined && isWayfinderMap(parent)
+    ? { map: `${repo}#${parent.number}`, title: parent.title }
+    : null;
+}
+
+
 /** Whether the labels ask for Build: `ready-for-agent`, with no triage label saying otherwise. */
 export function isReadyForBuild(labels: readonly string[]): boolean {
   const names = lowered(labels);

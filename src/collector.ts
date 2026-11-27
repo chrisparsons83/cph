@@ -70,6 +70,8 @@ export interface ReviewObservedEvent {
   routeDrift: RouteDrift[];
   /** From the earliest assistant text with a `Review result: fixed N, judgement calls M` line; null when there is none. */
   reviewResult: ReviewResult | null;
+  /** The Claude quota across the Review; null for a Harness with no subscription quota. */
+  quota: ObservedQuota | null;
 }
 
 /**
@@ -274,7 +276,7 @@ function collectAttempt(
   return { snapshot, written: !unchanged };
 }
 
-/** The Claude quota over an Attempt's or a session's window, read from the status line's samples. */
+/** The Claude quota over an Attempt's, a Review's or a session's window, read from the status line's samples. */
 function quotaFor(
   store: EventStore,
   started: StoredEvent,
@@ -306,10 +308,11 @@ function collectReview(
   if ((harness !== 'claude-code' && harness !== 'dsh-tui') || typeof worktree !== 'string') {
     return null;
   }
+  const until = nextStartOnPath(projection, review.started, review.id, worktree);
   const activity = readActivity(harness, claudeConfigDirFor(review.started, env), {
     worktree,
     from: new Date(review.started.ts),
-    until: nextStartOnPath(projection, review.started, review.id, worktree),
+    until,
     route: review.route,
   }, env);
   const head = reviewHeadOf(review);
@@ -345,6 +348,7 @@ function collectReview(
     notionalCostUSD: activity.notionalCostUSD,
     routeDrift: activity.routeDrift,
     reviewResult: activity.reviewResult,
+    quota: spendsClaudeQuota(harness) ? quotaFor(store, review.started, activity, until) : null,
   };
   const unchanged = review.observed !== null && isDeepStrictEqual(withoutEnvelope(review.observed), snapshot);
   if (!unchanged) {

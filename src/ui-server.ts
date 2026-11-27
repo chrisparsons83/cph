@@ -58,7 +58,7 @@ export function createUiServer(options: UiServerOptions): Server {
       if (days === null) {
         throw new BadRequest('?days= must be a positive number');
       }
-      return readReport(env, days);
+      return readReport(env, days, new Date(), cwd);
     },
     '/api/pick': (url) => readPick(url, { env, cwd }),
     '/api/review-pick': (url) => readReviewPick(url, { env, cwd }),

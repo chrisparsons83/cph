@@ -40,10 +40,11 @@ Attempts, not a Report window, and never move a Ticket between stages.
 
 A card's title opens its **Ticket detail page** (`/projects/<owner>/<repo>/tickets/<number>`),
 which holds the Ticket's whole history: every Attempt with its Tier and Route, Grade, end reason,
-Blame and elapsed time; each Review with its own Grade and Review result; its PRs; and the action
-forms for Triage, Grill, Implement or Diagnose, Done, Escalate, Abandon, Mark and Review. A
-sub-issue under a map or spec links to its detail page too. A Ticket the
-board no longer shows (a merge more than seven days old) still has its detail, marked **off the
+Blame, elapsed time and cost; each Review with its own Grade, Review result and cost; its PRs; and
+the action forms for Triage, Grill, Implement or Diagnose, Done, Escalate, Abandon, Mark and Review.
+A **Cost** section totals the Ticket over Planning, Attempts and Reviews, listing each Planning
+session that is part of it. A sub-issue under a map or spec links to its detail page too. A Ticket
+the board no longer shows (a merge more than seven days old) still has its detail, marked **off the
 board**.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
@@ -93,9 +94,11 @@ and still without an end reason is highlighted, with its mark form already open.
 **Report** (`/report`) shows the same report model as `cph report`, read from `GET
 /api/report?days=N` (7 days by default; the window dropdown changes it): Needs you, the Tier table
 with Off-Ladder rows below a divider, the Grader and Planning lines, and a Tickets list. Each
-Ticket shows its score, the Tiers its Attempts went through with each Grade, and each cost part as
-the total with the winning Attempt's cost in brackets when the Ticket has more than one Attempt;
-clicking a Tier filters the list to the Tickets that went through it. Needs you items carry their
+Ticket shows its score, the Tiers its Attempts went through with each Grade, its cost as one total
+and broken down into Planning, Attempts and Reviews, and the winning Attempt's Attempt-only cost;
+clicking a Tier filters the list to the Tickets that went through it. A **Map cost** table below the
+Tickets lists each Wayfinder map with a Planning session in the window, over all its Planning
+sessions. Needs you items carry their
 action: an unmarked Attempt links to its mark form on **Recent**, a done one opens its Review form
 in place with the Router's pick and an Override Tier, and every item links to its Ticket detail. A
 grader disagreement opens to the grader's reason. A retro candidate lists its transcript paths,
@@ -293,8 +296,9 @@ days, with Grade v1 (failed when escalated or abandoned; assisted after a Hand c
 than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. Once Reviews
 exist, two more tables follow: Review results by the Attempt's Tier (Attempts with a Review, how
 many gave a Review result, and the average findings fixed and judgement calls over those), and
-Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides). Like the Tier
-table, the first counts Attempts started in the window; the second counts Reviews started in it. `--json`
+Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides, then the same
+7d quota, DeepSeek $ and ~notional $ columns as the Attempt Tier table). Like the Tier table, the
+first counts Attempts started in the window; the second counts Reviews started in it. `--json`
 prints the same report model, and the text ends by pointing at the Report view in `cph ui`. The Tier table's **7d quota** column gives the percentage
 points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed over the Attempts
 measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
@@ -310,9 +314,14 @@ Chinese public holidays are priced as peak, which can overstate. Cache writes co
 input; a DeepSeek model the table lacks is listed as unpriced tokens rather than guessed at.
 Notional dollars (Claude Code's own estimate, explained by the info icon beside the column
 heading) are never added to dollars. A Ticket cost table follows: each Ticket with an Attempt in
-the window, named by the title its newest Attempt recorded, summed over all its Attempts, with the
-winning (newest done, preferring a merged PR) Attempt's cost beside it. Reviews, Planning sessions
-and grader runs are not in a Ticket's cost.
+the window, named by the title its newest Attempt recorded. Its cost is counted over all its parts,
+whenever each ran: Planning (the Planning sessions keyed to that Ticket, grill or triage), Attempts
+and Reviews. One total is shown beside those three parts and the winning (newest done, preferring a
+merged PR) Attempt's Attempt-only cost. A `wayfinder`-kind session is never Ticket cost, and neither
+is the grader. A Map cost table follows: one row per Wayfinder map with a Planning session in the
+window, over all its Planning sessions, those keyed to the map or to one of its Wayfinder tickets. A
+`wayfinder` session counts as Map cost only when its issue is a map or sits under one; otherwise it
+stays in the Planning line. Map cost is never split across Tickets and never part of a Ticket cost.
 
 `cph grade` collects first, then gives a Grader verdict to every Attempt that was escalated or
 abandoned, or done with its PR merged, and has no verdict at the current prompt version. It runs
