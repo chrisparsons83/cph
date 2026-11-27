@@ -153,6 +153,16 @@ export interface CostBreakdown {
   reviews: Cost;
 }
 
+/** A breakdown with nothing spent in any part. */
+export function emptyBreakdown(): CostBreakdown {
+  return { planning: emptyCost(), attempts: emptyCost(), reviews: emptyCost() };
+}
+
+/** The sum of a breakdown's three parts. */
+export function breakdownTotal(parts: CostBreakdown): Cost {
+  return addCost(addCost(parts.planning, parts.attempts), parts.reviews);
+}
+
 export interface ProjectedTicket {
   key: string;
   attemptIds: string[];
@@ -308,7 +318,7 @@ export function project(events: readonly StoredEvent[]): Projection {
           key,
           attemptIds: [],
           cost: emptyCost(),
-          parts: { planning: emptyCost(), attempts: emptyCost(), reviews: emptyCost() },
+          parts: emptyBreakdown(),
           winning: null,
         };
         tickets.set(key, ticket);
@@ -416,7 +426,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         newestMerged = attempt;
       }
     }
-    ticket.cost = addCost(addCost(ticket.parts.planning, ticket.parts.attempts), ticket.parts.reviews);
+    ticket.cost = breakdownTotal(ticket.parts);
     const winner = newestMerged ?? newestDone;
     if (winner !== null) {
       ticket.winning = { attempt: winner.id, cost: winner.cost };

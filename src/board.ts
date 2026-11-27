@@ -19,12 +19,14 @@ import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
 import {
+  breakdownTotal,
   gradeDispute,
   isRetroCandidate,
   prState,
   project,
   reviewBlocker,
   rowName,
+  type CostBreakdown,
   type Grade,
   type ProjectedAttempt,
   type ProjectedReview,
@@ -151,12 +153,9 @@ export interface TicketReview {
 }
 
 /** What one Ticket took, over every Planning session, Attempt and Review about it. */
-export interface TicketCost {
+export interface TicketCost extends CostBreakdown {
   /** The sum of the three parts. The grader is never one. */
   total: Cost;
-  planning: Cost;
-  attempts: Cost;
-  reviews: Cost;
 }
 
 /** One Planning session about a Ticket, with what it cost. */
@@ -273,12 +272,14 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
           endedAt: session.ended?.ts ?? null,
           cost: session.cost,
         }));
-  const attemptsCost = history.reduce((sum, attempt) => addCost(sum, attempt.cost), emptyCost());
-  const reviewsCost = history.reduce(
-    (sum, attempt) => (attempt.review === null ? sum : addCost(sum, attempt.review.cost)),
-    emptyCost(),
-  );
-  const planningCost = planning.reduce((sum, session) => addCost(sum, session.cost), emptyCost());
+  const parts: CostBreakdown = {
+    planning: planning.reduce((sum, session) => addCost(sum, session.cost), emptyCost()),
+    attempts: history.reduce((sum, attempt) => addCost(sum, attempt.cost), emptyCost()),
+    reviews: history.reduce(
+      (sum, attempt) => (attempt.review === null ? sum : addCost(sum, attempt.review.cost)),
+      emptyCost(),
+    ),
+  };
   return {
     ...ticketFields(repo, entry.issue, history, placement?.stage ?? null, placement, {
       config: state.config,
@@ -288,12 +289,7 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
     }),
     onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
-    cost: {
-      total: addCost(addCost(planningCost, attemptsCost), reviewsCost),
-      planning: planningCost,
-      attempts: attemptsCost,
-      reviews: reviewsCost,
-    },
+    cost: { ...parts, total: breakdownTotal(parts) },
     planning,
     attempts: ticketAttempts(history, state.events, state.config, now),
   };

@@ -3,10 +3,11 @@ import { parseArgs } from 'node:util';
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type Config } from './config.js';
-import { addCost, addCostInto, emptyCost, type Cost } from './cost.js';
+import { addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import {
+  breakdownTotal,
   gradeDispute,
   isRetroCandidate,
   needsGrading,
@@ -22,7 +23,7 @@ import {
 } from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
-import { isWayfinderMap, readIssuesByNumber, type Issue } from './issues.js';
+import { readSessionMaps, type MapRef } from './issues.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
 import { PLANNING_KINDS, type PlanningKind } from './pending.js';
@@ -98,13 +99,6 @@ export interface TicketCostRow {
   winning: (WinningAttempt & { rowName: string }) | null;
 }
 
-/** Where one session's issue sits: a Wayfinder map, or a Wayfinder ticket under one. */
-export interface MapRef {
-  /** `owner/repo#N` of the map. */
-  map: string;
-  title: string | null;
-}
-
 /** What one Wayfinder map's Planning sessions cost. It is never part of a Ticket's cost. */
 export interface MapCostRow {
   /** `owner/repo#N` of the map. */
@@ -115,7 +109,6 @@ export interface MapCostRow {
   cost: Cost;
 }
 
-/** One item the page must ask me to act on, because the log can't settle it on its own. */
 export interface NeedsYouItem {
   /** `unmarked`: ended with no end reason. `review`: done, not Settled and with no Review. */
   reason: 'unmarked' | 'review';
@@ -241,7 +234,7 @@ export function buildReport(
   config: Config,
   now: Date,
   days: number,
-  maps: ReadonlyMap<string, MapRef> = new Map(),
+  maps: ReadonlyMap<string, MapRef>,
 ): ReportModel {
   const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
   const inWindow = projection.attempts.filter((attempt) => {
@@ -365,7 +358,7 @@ function ticketCostRows(
           return { attempt: id, rowName: rowName(attempt), grade: attempt.grade };
         }),
         attempts: ticket.attemptIds.length,
-        cost: parts === ticket.parts ? ticket.cost : addCost(parts.attempts, parts.reviews),
+        cost: parts === ticket.parts ? ticket.cost : breakdownTotal(parts),
         parts,
         winning:
           ticket.winning === null
@@ -436,62 +429,6 @@ function mapCostRows(
     }
   }
   return [...rows.values()].filter((entry) => entry.inWindow).map((entry) => entry.row);
-}
-
-/**
- * The map each session's issue is or sits under, by `owner/repo#N`. Read through `gh`; an issue
- * `gh` can't give is simply absent, so its sessions stay in the Planning line alone.
- */
-export function readSessionMaps(
-  projection: Projection,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-): Map<string, MapRef> {
-  const byRepo = new Map<string, Set<number>>();
-  for (const session of projection.sessions) {
-    if (session.repo === null || session.issue === null) continue;
-    const numbers = byRepo.get(session.repo) ?? new Set<number>();
-    numbers.add(session.issue);
-    byRepo.set(session.repo, numbers);
-  }
-
-  const refs = new Map<string, MapRef>();
-  for (const [repo, numbers] of byRepo) {
-    const issues = readIssuesByNumber(repo, [...numbers], env, cwd);
-    const parentNumbers = new Set<number>();
-    for (const issue of issues.values()) {
-      if (issue.parent !== null && !issues.has(issue.parent)) {
-        parentNumbers.add(issue.parent);
-      }
-    }
-    const parents = readIssuesByNumber(repo, [...parentNumbers], env, cwd);
-    for (const [number, issue] of issues) {
-      const ref = mapRefOf(repo, issue, issues, parents);
-      if (ref !== null) {
-        refs.set(`${repo}#${number}`, ref);
-      }
-    }
-  }
-  return refs;
-}
-
-/** The map an issue is, or the map it sits directly under; null for anything else. */
-function mapRefOf(
-  repo: string,
-  issue: Issue,
-  issues: ReadonlyMap<number, Issue>,
-  parents: ReadonlyMap<number, Issue>,
-): MapRef | null {
-  if (isWayfinderMap(issue)) {
-    return { map: `${repo}#${issue.number}`, title: issue.title };
-  }
-  if (issue.parent === null) {
-    return null;
-  }
-  const parent = issues.get(issue.parent) ?? parents.get(issue.parent);
-  return parent !== undefined && isWayfinderMap(parent)
-    ? { map: `${repo}#${parent.number}`, title: parent.title }
-    : null;
 }
 
 function planningLine(projection: Projection, from: Date, now: Date): PlanningLine {
@@ -823,7 +760,7 @@ export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date(
   const store = new EventStore({ env });
   sweep(store, env);
   const projection = project(store.readEvents());
-  return buildReport(projection, configFromEnv(env), now, days, readSessionMaps(projection, env, cwd));
+  return buildReport(projection, configFromEnv(env), now, days, readSessionMaps(projection.sessions, env, cwd));
 }
 
 function emptyRow(name: string, model: string | null): TierRow {

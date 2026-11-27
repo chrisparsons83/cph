@@ -234,9 +234,7 @@ function CostRow({ label, part, cost }: { label: string; part: 'planning' | 'att
   return (
     <TableRow data-cost={part}>
       <TableCell>{label}</TableCell>
-      <TableCell>{quotaCell(cost.sevenDayPct)}</TableCell>
-      <TableCell>{usd(cost.deepseekUSD)}</TableCell>
-      <TableCell>{notional(cost.notionalCostUSD)}</TableCell>
+      <CostCells cost={cost} />
     </TableRow>
   );
 }
@@ -248,10 +246,19 @@ function PlanningCostRow({ session }: { session: TicketPlanningSession }) {
       <TableCell>{session.kind ?? '-'}</TableCell>
       <TableCell>{new Date(session.startedAt).toLocaleString()}</TableCell>
       <TableCell>{session.endedAt === null ? '-' : new Date(session.endedAt).toLocaleString()}</TableCell>
-      <TableCell>{quotaCell(session.cost.sevenDayPct)}</TableCell>
-      <TableCell>{usd(session.cost.deepseekUSD)}</TableCell>
-      <TableCell>{notional(session.cost.notionalCostUSD)}</TableCell>
+      <CostCells cost={session.cost} />
     </TableRow>
+  );
+}
+
+/** One cost's 7d quota, DeepSeek $ and ~notional $ cells, in the order the cost tables head them. */
+function CostCells({ cost }: { cost: Cost }) {
+  return (
+    <>
+      <TableCell>{quotaCell(cost.sevenDayPct)}</TableCell>
+      <TableCell>{usd(cost.deepseekUSD)}</TableCell>
+      <TableCell>{notional(cost.notionalCostUSD)}</TableCell>
+    </>
   );
 }
 
