@@ -129,7 +129,7 @@ test('cph collect ends the Attempt at its Review and collects the Review over it
   assert.equal(review['humanTurns'], 5);
   assert.equal(review['followUpTurns'], 4);
   assert.deepEqual(review['commits'], { harness: [reviewSha], hand: [reviewHand], uncertain: false });
-  assert.equal((review['collector'] as { version: number }).version, 5);
+  assert.equal((review['collector'] as { version: number }).version, 6);
 });
 
 test('cph collect ends a Review at the next Attempt started in the same worktree', async (t) => {

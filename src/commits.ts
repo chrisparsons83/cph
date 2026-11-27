@@ -13,6 +13,12 @@ export interface Commit {
   message: string;
 }
 
+/** A commit that was on the branch before the Attempt started, so is never counted as its own. */
+export interface HandoffCommit {
+  sha: string;
+  subject: string;
+}
+
 export interface ObservedCommits {
   /** Full SHAs, oldest first as the list/git log gave them. */
   harness: string[];
@@ -78,13 +84,37 @@ export function localCommits(options: {
   baseSha: string;
   branch: string;
 }): Commit[] {
+  return logCommits([`${options.baseSha}..${options.branch}`], options);
+}
+
+/**
+ * The commits a reused worktree's branch already holds that none of the base refs has: what an
+ * Attempt starting there is handed. Refs git can't resolve are left out; none at all gives none.
+ */
+export function readHandoff(options: {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  baseRefs: readonly string[];
+}): HandoffCommit[] {
+  const known = options.baseRefs.filter(
+    (ref) => tryRunCommand('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], options) !== null,
+  );
+  if (known.length === 0) {
+    return [];
+  }
+  return logCommits(['HEAD', '--not', ...known], options).map((commit) => ({
+    sha: commit.sha,
+    subject: subjectOf(commit.message) ?? '',
+  }));
+}
+
+function logCommits(revisions: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }): Commit[] {
   const field = '\x1f';
   const end = '\x1e';
-  const result = tryRunCommand(
-    'git',
-    ['log', `--format=%H${field}%B${end}`, `${options.baseSha}..${options.branch}`],
-    { cwd: options.cwd, env: options.env },
-  );
+  const result = tryRunCommand('git', ['log', `--format=%H${field}%B${end}`, ...revisions], {
+    cwd: options.cwd,
+    env: options.env,
+  });
   if (result === null) {
     return [];
   }
@@ -129,15 +159,23 @@ export function splitAtHead(
   return { before, after, unknown };
 }
 
-/** Splits a commit list into Harness commits and Hand commits. */
-export function classifyCommits(commits: readonly Commit[], outputs: readonly string[]): ObservedCommits {
+/**
+ * Splits a commit list into Harness commits and Hand commits. `handoff` commits were on the branch
+ * before the Attempt started, so they are neither; one found only by its subject (rewritten since)
+ * makes the split uncertain.
+ */
+export function classifyCommits(
+  commits: readonly Commit[],
+  outputs: readonly string[],
+  handoff: readonly HandoffCommit[] = [],
+): ObservedCommits {
   const harness: string[] = [];
   const hand: string[] = [];
   let uncertain = false;
 
   for (const commit of commits) {
     const sha = commit.sha.trim();
-    if (sha === '') continue;
+    if (sha === '' || handoff.some((given) => given.sha === sha)) continue;
 
     if (outputs.some((output) => namesSha(output, sha))) {
       harness.push(sha);
@@ -148,6 +186,11 @@ export function classifyCommits(commits: readonly Commit[], outputs: readonly st
     const subject = subjectOf(commit.message);
     if (subject !== null && outputs.some((output) => output.includes(subject))) {
       harness.push(sha);
+      uncertain = true;
+      continue;
+    }
+
+    if (subject !== null && handoff.some((given) => given.subject === subject)) {
       uncertain = true;
       continue;
     }

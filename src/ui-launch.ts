@@ -9,7 +9,7 @@ import {
   type RouteChoice,
 } from './config.js';
 import { CphError, messageOf } from './errors.js';
-import { missingScore, planAndLaunch, previewLaunch } from './launch.js';
+import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './launch.js';
 import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
@@ -135,7 +135,9 @@ export function launchFromPage(body: unknown, context: Context): PageLaunchResul
     throw new BadRequest(`${request.repo} is not one of Orca's repos`);
   }
 
-  const { launch } = planAndLaunch(request, { ...context, orcaRepoId: project.id, writeBackLabels: true });
+  const { launch } = refusalsAsBadRequest(() =>
+    planAndLaunch(request, { ...context, orcaRepoId: project.id, writeBackLabels: true }),
+  );
   return {
     key: launch.key,
     kind: launch.kind,
@@ -212,12 +214,12 @@ export function launchPlanningFromPage(body: unknown, context: Context): PagePla
   return { kind: launch.kind, repo: launch.project.repo, issue: launch.issue, route: launch.route, prompt: launch.prompt };
 }
 
-/** A Review refused by the planner is the page's mistake, not a failure of Orca or gh. */
+/** A launch or Review refused by the planner is the page's mistake, not a failure of Orca or gh. */
 function refusalsAsBadRequest<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (error instanceof NotReviewable) {
+    if (error instanceof NotReviewable || error instanceof NotLaunchable) {
       throw new BadRequest(error.message);
     }
     throw error;

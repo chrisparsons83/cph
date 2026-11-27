@@ -64,12 +64,16 @@ Whether existing tests, types or checks would fail if the Ticket's change were w
 _Avoid_: Testable, checked
 
 **Attempt**:
-One run of one Route against a Ticket, in its own worktree. A Ticket has one or more Attempts.
+One run of one Route against a Ticket, in the Ticket's worktree: the one its grill left, when there was one. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
 
 **Review**:
 One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session.
 _Avoid_: Code review step, review attempt
+
+**Prototype branch**:
+A throwaway `prototype/*` branch where a grill leaves a prototype. It is never the Ticket's working branch.
+_Avoid_: Spike branch, scratch branch
 
 **In flight**:
 Said of an Attempt that has started and not yet ended.
@@ -77,14 +81,14 @@ _Avoid_: Running, active
 
 **Launch planner**:
 The one path a routed launch starts through: it works out the Route and the skill-command
-prompt, writes a pending-launch record, and asks Orca to open the worktree. It does not choose
-the Route; the Router does.
+prompt, writes a pending-launch record, and asks Orca for a new worktree, or for a tab in an
+existing one. It does not choose the Route; the Router does.
 _Avoid_: Dispatcher, launcher
 
 **Pending launch**:
-A record the launch planner writes just before Orca creates the worktree, or for a Review, just
-before Orca opens a tab in the Attempt's worktree. Its presence is the only reason the wrapper
-routes a launch; the wrapper deletes it as it starts the Attempt or Review.
+A record the launch planner writes just before Orca creates the worktree, or just before Orca
+opens a tab in an existing one (a Review, or an Attempt after a grill). Its presence is the only
+reason the wrapper routes a launch; the wrapper deletes it as it starts the Attempt or Review.
 _Avoid_: Launch request, queued launch
 
 ### Routing

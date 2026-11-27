@@ -7,6 +7,7 @@ import {
   readGitCommitOutputs,
   splitAtHead,
   type Commit,
+  type HandoffCommit,
   type ObservedCommits,
 } from './commits.js';
 import type { Harness } from './config.js';
@@ -25,7 +26,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 5;
+export const COLLECTOR_VERSION = 6;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -235,16 +236,17 @@ function collectAttempt(
   const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : null;
   const lookup = findPr({ repo: attempt.repo, branch, files, cwd: path ?? process.cwd(), env });
   const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
-  const reviewHead = reviewHeadOf(attempt.review);
+  const handoff = handoffOf(attempt.started);
+  const takeover = takeoverOf(projection, attempt);
   let commits: ObservedCommits;
-  if (attempt.review === null) {
-    commits = classifyCommits(listed, readGitCommitOutputs(files));
-  } else if (path !== null && reviewHead !== null) {
-    // The Attempt's commits stop where its Review started.
-    commits = classifyWithin(listed, files, { cwd: path, env, head: reviewHead }, 'before');
+  if (takeover === null) {
+    commits = classifyCommits(listed, readGitCommitOutputs(files), handoff);
+  } else if (path !== null && takeover.head !== null) {
+    // The Attempt's commits stop where its Review, or a later Attempt in its worktree, started.
+    commits = classifyWithin(listed, files, { cwd: path, env, head: takeover.head }, 'before', handoff);
   } else {
-    // Without the Review's start there is no telling which commits are the Attempt's.
-    commits = { ...classifyCommits(listed, readGitCommitOutputs(files)), uncertain: true };
+    // Without that start there is no telling which commits are the Attempt's.
+    commits = { ...classifyCommits(listed, readGitCommitOutputs(files), handoff), uncertain: true };
   }
 
   const snapshot: ObservedEvent = {
@@ -320,8 +322,12 @@ function collectReview(
   if (head !== null) {
     const lookup = findPr({ repo, branch, files: activity.files, cwd: worktree, env });
     const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
+    // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
+    const nextHead = baseShaOf(nextReuse(projection, review.started));
+    const upTo = nextHead === null ? null : splitAtHead(listed, { cwd: worktree, env, head: nextHead });
     // Only what came after the Review started is the Review's, however the list was found.
-    commits = classifyWithin(listed, activity.files, { cwd: worktree, env, head }, 'after');
+    const own = classifyWithin(upTo?.before ?? listed, activity.files, { cwd: worktree, env, head }, 'after');
+    commits = { ...own, uncertain: own.uncertain || upTo?.unknown === true };
   }
 
   const snapshot: ReviewObservedEvent = {
@@ -348,18 +354,59 @@ function collectReview(
 }
 
 /**
- * Classifies one side of a Review's start: the commits before it for the Attempt, after it for
- * the Review. A commit the worktree doesn't have can't be placed, so it makes the split uncertain.
+ * Classifies one side of the HEAD a later start found: the commits before it for the earlier
+ * Attempt, after it for a Review. A commit the worktree doesn't have can't be placed, so it makes
+ * the split uncertain.
  */
 function classifyWithin(
   listed: readonly Commit[],
   files: readonly TranscriptFile[],
   at: { cwd: string; env: NodeJS.ProcessEnv; head: string },
   side: 'before' | 'after',
+  handoff: readonly HandoffCommit[] = [],
 ): ObservedCommits {
   const split = splitAtHead(listed, at);
-  const classified = classifyCommits(split[side], readGitCommitOutputs(files));
+  const classified = classifyCommits(split[side], readGitCommitOutputs(files), handoff);
   return { ...classified, uncertain: classified.uncertain || split.unknown };
+}
+
+/** The next Attempt to start in the same worktree by reusing it, or null. */
+function nextReuse(projection: Projection, started: StoredEvent): StoredEvent | null {
+  const later = projection.attempts
+    .map((attempt) => attempt.started)
+    .filter(
+      (other) => Array.isArray(other['handoff']) && other['worktree'] === started['worktree'] && other.ts > started.ts,
+    )
+    .sort((left, right) => left.ts.localeCompare(right.ts));
+  return later[0] ?? null;
+}
+
+/**
+ * Where an Attempt's commits stop: the HEAD its Review or the next Attempt in its worktree
+ * started on, whichever came first. Null when neither has started; a null `head` when the
+ * Review's wasn't recorded.
+ */
+function takeoverOf(projection: Projection, attempt: ProjectedAttempt): { head: string | null } | null {
+  const { review } = attempt;
+  const next = nextReuse(projection, attempt.started);
+  if (review !== null && (next === null || review.started.ts <= next.ts)) {
+    return { head: reviewHeadOf(review) };
+  }
+  return next === null ? null : { head: baseShaOf(next) };
+}
+
+/** The base commit an `attempt.started` records, or null. */
+function baseShaOf(started: StoredEvent | null): string | null {
+  const base = started?.['base'];
+  return typeof base === 'object' && base !== null && typeof (base as { sha?: unknown }).sha === 'string'
+    ? (base as { sha: string }).sha
+    : null;
+}
+
+/** What an Attempt in a reused worktree was handed; empty for one that got a new worktree. */
+function handoffOf(started: StoredEvent): HandoffCommit[] {
+  const handoff = started['handoff'];
+  return Array.isArray(handoff) ? (handoff as HandoffCommit[]) : [];
 }
 
 /** The branch's HEAD as the Review started, or null when the wrapper couldn't read it. */
@@ -438,11 +485,7 @@ function localCommitsFor(
   worktree: string | null,
   env: NodeJS.ProcessEnv,
 ): Commit[] {
-  const base = attempt.started['base'];
-  const baseSha =
-    typeof base === 'object' && base !== null && typeof (base as { sha?: unknown }).sha === 'string'
-      ? (base as { sha: string }).sha
-      : null;
+  const baseSha = baseShaOf(attempt.started);
   if (baseSha === null || worktree === null) {
     return [];
   }

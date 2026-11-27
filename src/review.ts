@@ -2,7 +2,7 @@ import { canonical } from './attempt.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type Tier } from './config.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
-import { orcaAgentFor } from './launch.js';
+import { agentLaunchArgs } from './launch.js';
 import { orcaCommand, readIssue } from './orca.js';
 import {
   deletePendingLaunch,
@@ -107,24 +107,11 @@ export function planAndLaunchReview(request: ReviewRequest, options: ReviewOptio
   });
 
   try {
-    runCommand(
-      orcaCommand(options.env),
-      [
-        'agent',
-        'launch',
-        '--agent',
-        orcaAgentFor(launch.route),
-        '--worktree',
-        `path:${attempt.worktree}`,
-        // The wrapper only routes a Harness started in a terminal, so never let it open as a chat.
-        '--surface',
-        'terminal',
-        '--prompt',
-        prompt,
-        '--focus',
-      ],
-      { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
-    );
+    runCommand(orcaCommand(options.env), agentLaunchArgs(launch.route, attempt.worktree, prompt), {
+      cwd: options.cwd,
+      env: options.env,
+      timeoutMs: 120_000,
+    });
   } catch (error) {
     // No tab means nothing will ever pick the record up, so don't strand it.
     deletePendingLaunch(store, key);
