@@ -124,7 +124,7 @@ export function App({ router, queryClient }: { router: ReturnType<typeof createA
 }
 
 const NAV_LINK =
-  'inline-flex h-9 items-center rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground';
+  'inline-flex h-9 items-center rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-highlight data-[status=active]:shadow-[inset_0_-2px_0_var(--color-highlight)]';
 
 /** The Project last opened, so the nav can lead back to it from Recent and Report. */
 const LAST_PROJECT_KEY = 'cph.ui.project';
