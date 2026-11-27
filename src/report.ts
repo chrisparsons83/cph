@@ -10,7 +10,7 @@ import {
   awaitsGrading,
   breakdownTotal,
   openDisagreement,
-  openRetro,
+  openRetroCandidate,
   project,
   routeName,
   rowName,
@@ -18,7 +18,7 @@ import {
   type CostBreakdown,
   type Grade,
   type OpenDisagreement,
-  type OpenRetro,
+  type OpenRetroCandidate,
   type ProjectedAttempt,
   type Projection,
   type RecordedSession,
@@ -163,7 +163,7 @@ export interface Disagreement extends OpenDisagreement {
  * An Attempt with environment Blame, mine or inferred: a session worth a `/retro`, with no Retro
  * session or Skip yet.
  */
-export interface RetroCandidate extends OpenRetro {
+export interface RetroCandidate extends OpenRetroCandidate {
   attempt: string;
   ticket: string;
   tier: string | null;
@@ -299,7 +299,7 @@ export function buildReport(
       return disagreement === null ? [] : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...disagreement }];
     }),
     retroCandidates: inWindow.flatMap((attempt) => {
-      const retro = openRetro(attempt);
+      const retro = openRetroCandidate(attempt);
       return retro === null
         ? []
         : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...retro, transcripts: transcriptsOf(attempt).map((file) => file.path) }];

@@ -252,8 +252,18 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
   );
 }
 
-function isRetroRecord(record: Record<string, unknown>): boolean {
-  return record['kind'] === 'retro' && typeof record['attempt'] === 'string';
+/**
+ * Whether a pending record is a Retro session's. The overload gives holders of a `PendingRecord`
+ * the narrowed type; the record validator asks about a raw object.
+ */
+export function isRetroRecord(record: PendingRecord): record is PendingRetro;
+export function isRetroRecord(record: Record<string, unknown>): boolean;
+export function isRetroRecord(record: unknown): boolean {
+  if (typeof record !== 'object' || record === null) {
+    return false;
+  }
+  const value = record as Record<string, unknown>;
+  return value['kind'] === 'retro' && typeof value['attempt'] === 'string';
 }
 
 /** An Attempt's or a Review's record, which carries the Router's fields. */

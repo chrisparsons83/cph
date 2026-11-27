@@ -7,6 +7,7 @@ import { agentLaunchArgs } from './launch.js';
 import { localPath, orcaCommand } from './orca.js';
 import {
   deletePendingLaunch,
+  isRetroRecord,
   pendingKeys,
   pendingWorktreeKey,
   readPendingLaunch,
@@ -14,7 +15,7 @@ import {
   type PendingRetro,
 } from './pending.js';
 import { createBareWorktree, projectFor, type PlanningOptions } from './planning.js';
-import { openRetro, project, transcriptsOf, type OpenRetro, type ProjectedAttempt, type SnapshotTranscript } from './projection.js';
+import { openRetroCandidate, project, transcriptsOf, type OpenRetroCandidate, type ProjectedAttempt, type SnapshotTranscript } from './projection.js';
 import { EventStore } from './store.js';
 
 /** A Retro session asked for on an Attempt that doesn't exist or isn't waiting for one. */
@@ -37,7 +38,7 @@ export function planAndLaunchRetro(attemptId: string, options: PlanningOptions):
   if (attempt === undefined) {
     throw new NotRetroable(`no Attempt ${attemptId}`);
   }
-  const retro = openRetro(attempt);
+  const retro = openRetroCandidate(attempt);
   if (retro === null) {
     throw new NotRetroable(`Attempt ${attempt.id} is not waiting for a retro; reload the page`);
   }
@@ -48,7 +49,7 @@ export function planAndLaunchRetro(attemptId: string, options: PlanningOptions):
   // Until the wrapper starts it, a launched Retro session is only this record.
   const waiting = pendingKeys(store)
     .map((key) => readPendingLaunch(store, key))
-    .find((record) => record?.kind === 'retro' && record.attempt === attempt.id);
+    .find((record) => record !== null && isRetroRecord(record) && record.attempt === attempt.id);
   if (waiting != null) {
     throw new NotRetroable(`a Retro session for ${attempt.id} is already waiting for its tab (${waiting.key})`);
   }
@@ -80,7 +81,7 @@ export function planAndLaunchRetro(attemptId: string, options: PlanningOptions):
 }
 
 /** The `/retro` command with everything the skill needs to review this Attempt from a fresh session. */
-function retroPrompt(attempt: ProjectedAttempt, retro: OpenRetro): string {
+function retroPrompt(attempt: ProjectedAttempt, retro: OpenRetroCandidate): string {
   const why = [`Why: environment Blame (${retro.inferred ? 'inferred' : 'mine'}).`];
   if (retro.graderReason !== null) why.push(`Grader: "${retro.graderReason}".`);
   if (attempt.note !== null) why.push(`My Blame note: "${attempt.note.replace(/\s+/g, ' ')}"`);

@@ -22,7 +22,7 @@ import {
   awaitsGrading,
   breakdownTotal,
   openDisagreement,
-  openRetro,
+  openRetroCandidate,
   prState,
   project,
   reviewBlocker,
@@ -30,7 +30,7 @@ import {
   type CostBreakdown,
   type Grade,
   type OpenDisagreement,
-  type OpenRetro,
+  type OpenRetroCandidate,
   type ProjectedAttempt,
   type ProjectedReview,
   type Projection,
@@ -185,7 +185,7 @@ export interface TicketAttempt extends AttemptRow {
   /** The Grader disagreement still waiting for my Grade ruling, or null. */
   disagreement: OpenDisagreement | null;
   /** Why it is a Retro candidate still waiting for a Retro session or a Skip, or null. */
-  retroCandidate: OpenRetro | null;
+  retroCandidate: OpenRetroCandidate | null;
   /** `cph grade` would give it a Grader verdict now. */
   awaitsGrading: boolean;
 }
@@ -428,7 +428,7 @@ function ticketFields(
     needsYou: {
       unmarked: history.some((attempt) => attempt.unmarked),
       graderDisagreement: history.some((attempt) => openDisagreement(attempt) !== null),
-      retroCandidate: history.some((attempt) => openRetro(attempt) !== null),
+      retroCandidate: history.some((attempt) => openRetroCandidate(attempt) !== null),
     },
     session: context.session,
     lastOutcome,
@@ -455,7 +455,7 @@ function ticketAttempts(
       cost: attempt.cost,
       reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
       disagreement: openDisagreement(attempt),
-      retroCandidate: openRetro(attempt),
+      retroCandidate: openRetroCandidate(attempt),
       awaitsGrading: awaitsGrading(attempt),
     };
   });
@@ -654,7 +654,7 @@ function newestObservation(repo: string, projection: Projection): string | null 
     ...projection.attempts
       .filter((attempt) => attempt.repo === repo)
       .flatMap((attempt) => [attempt.observed, attempt.review?.observed]),
-    ...[...projection.sessions, ...projection.retros]
+    ...projection.recordedSessions
       .filter((session) => session.repo === repo)
       .map((session) => session.observed),
   ];

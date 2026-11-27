@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, type ReactNode } from 'react';
 
-import { grade, gradingQuery, ruleGrade, skipRetro, startRetro, type OpenDisagreement, type OpenRetro } from './api.ts';
+import { grade, gradingQuery, ruleGrade, skipRetro, startRetro, type OpenDisagreement, type OpenRetroCandidate } from './api.ts';
 import { Button } from './components/ui/button.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { GradeText } from './ticket-parts.tsx';
@@ -59,7 +59,7 @@ export function DisagreementLine({ attempt, disagreement }: { attempt: string; d
 }
 
 /** A Retro candidate: start its Retro session, or skip it for good. */
-export function RetroLine({ attempt, retro }: { attempt: string; retro: OpenRetro }) {
+export function RetroLine({ attempt, retro }: { attempt: string; retro: OpenRetroCandidate }) {
   const invalidate = useInvalidateAfterAction();
   const start = useMutation({ mutationFn: startRetro, onSettled: invalidate });
   const skip = useMutation({ mutationFn: skipRetro, onSettled: invalidate });

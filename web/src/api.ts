@@ -3,7 +3,7 @@ import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
-import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest } from '../../src/ui-needs.ts';
+import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest, PageSkipResult } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
 import type { PageRefreshRequest } from '../../src/ui-board.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
@@ -40,7 +40,7 @@ export type {
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
-export type { Grade, OpenDisagreement, OpenRetro } from '../../src/projection.ts';
+export type { Grade, OpenDisagreement, OpenRetroCandidate } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
@@ -180,8 +180,8 @@ export function startRetro(request: PageRetroRequest): Promise<PageRetroResult> 
 }
 
 /** Clears a Retro candidate for good, with no Retro session. */
-export function skipRetro(request: PageSkipRequest): Promise<PageSkipRequest> {
-  return postJson<PageSkipRequest>('/api/retro/skip', request);
+export function skipRetro(request: PageSkipRequest): Promise<PageSkipResult> {
+  return postJson<PageSkipResult>('/api/retro/skip', request);
 }
 
 /** Records a Grade ruling on a Grader disagreement. */

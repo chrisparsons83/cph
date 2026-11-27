@@ -206,6 +206,8 @@ export interface Projection {
   sessions: ProjectedSession[];
   /** Retro sessions, in the order they started. */
   retros: ProjectedRetro[];
+  /** Every conversation recorded for its usage alone: Planning sessions, then Retro sessions. */
+  recordedSessions: Array<ProjectedSession | ProjectedRetro>;
   graderRuns: StoredEvent[];
 }
 
@@ -467,12 +469,14 @@ export function project(events: readonly StoredEvent[]): Projection {
     }
   }
 
+  const recordedSessions: Array<ProjectedSession | ProjectedRetro> = [...sessions.values(), ...retros.values()];
   return {
     attempts: [...attempts.values()],
     tickets: [...tickets.values()],
     reviews: [...reviews.values()],
     sessions: [...sessions.values()],
     retros: [...retros.values()],
+    recordedSessions,
     graderRuns: [...graderRuns.values()],
   };
 }
@@ -599,7 +603,7 @@ function gradeReason(attempt: ProjectedAttempt): string {
 }
 
 /** A Retro candidate still waiting for a Retro session or a Skip, with why it is one. */
-export interface OpenRetro {
+export interface OpenRetroCandidate {
   /** The Blame is the grader's, because I gave none. */
   inferred: boolean;
   graderReason: string | null;
@@ -609,7 +613,7 @@ export interface OpenRetro {
  * Environment Blame, mine or inferred, makes an Attempt worth a retro. It stays one until a Retro
  * session starts for it or I skip it.
  */
-export function openRetro(attempt: ProjectedAttempt): OpenRetro | null {
+export function openRetroCandidate(attempt: ProjectedAttempt): OpenRetroCandidate | null {
   if (attempt.effectiveBlame.blame !== 'environment' || attempt.retro !== null || attempt.retroSkipped) {
     return null;
   }

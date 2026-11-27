@@ -21,6 +21,7 @@ import {
   deletePendingLaunch,
   isBuildRecord,
   isPlanningRecord,
+  isRetroRecord,
   pendingAttemptKey,
   pendingLaunchKey,
   pendingReviewKey,
@@ -209,7 +210,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   if (atPath !== null && isPlanningRecord(atPath)) {
     return runSessionLaunch({ ...launchContext, planned: atPath });
   }
-  if (atPath !== null && atPath.kind === 'retro') {
+  if (atPath !== null && isRetroRecord(atPath)) {
     return runRetroLaunch({ ...launchContext, planned: atPath });
   }
 

@@ -137,7 +137,7 @@ export function sweep(
       result.stale.push({ attempt: attempt.id, ticket: attempt.ticket, lastActivityAt });
     }
   }
-  for (const session of [...projection.sessions, ...projection.retros].filter(inScope)) {
+  for (const session of projection.recordedSessions.filter(inScope)) {
     if ((options.all === true || !session.settled) && collectSession(store, projection, session, env)?.written === true) {
       result.collected.push(session.id);
     }
@@ -159,7 +159,7 @@ export function collectOne(
   if (attempt !== undefined) {
     return collectAttempt(store, projection, attempt, env)?.snapshot ?? null;
   }
-  const session = [...projection.sessions, ...projection.retros].find((candidate) => candidate.id === id);
+  const session = projection.recordedSessions.find((candidate) => candidate.id === id);
   return session === undefined ? null : (collectSession(store, projection, session, env)?.snapshot ?? null);
 }
 
@@ -478,8 +478,7 @@ function laterStartsOnPath(
   return [
     ...projection.attempts.map((other) => ({ id: other.id, started: other.started })),
     ...projection.reviews.map((other) => ({ id: other.id, started: other.started })),
-    ...projection.sessions.map((other) => ({ id: other.id, started: other.started })),
-    ...projection.retros.map((other) => ({ id: other.id, started: other.started })),
+    ...projection.recordedSessions.map((other) => ({ id: other.id, started: other.started })),
   ]
     .filter((other) => other.started['worktree'] === worktree && other.started.ts > started.ts)
     .sort((left, right) => left.started.ts.localeCompare(right.started.ts));

@@ -1,6 +1,6 @@
 import type { RouteChoice } from './config.js';
 import { NotPlannable } from './planning.js';
-import { openDisagreement, openRetro, project, type ProjectedAttempt } from './projection.js';
+import { openDisagreement, openRetroCandidate, project, type Grade, type ProjectedAttempt } from './projection.js';
 import { NotRetroable, planAndLaunchRetro } from './retro.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, type Context } from './ui-launch.js';
@@ -17,8 +17,8 @@ export interface GradeRuledEvent {
   run: string;
   promptVersion: number;
   /** The two Grades as they stood when I ruled. */
-  grade: string;
-  graderGrade: string;
+  grade: Grade;
+  graderGrade: Grade;
 }
 
 /** What the page's two ruling buttons send. `run` names the verdict the page was showing. */
@@ -69,12 +69,17 @@ export interface PageSkipRequest {
   attempt: string;
 }
 
+/** What the page gets back once a Retro candidate is skipped. */
+export interface PageSkipResult {
+  attempt: string;
+}
+
 /** `POST /api/retro/skip`: clears a Retro candidate without a Retro session. */
-export function skipRetroFromPage(body: unknown, context: Context): PageSkipRequest {
+export function skipRetroFromPage(body: unknown, context: Context): PageSkipResult {
   const value = objectBody(body, 'the skip');
   const store = new EventStore({ env: context.env });
   const attempt = findAttempt(store, value['attempt']);
-  if (openRetro(attempt) === null) {
+  if (openRetroCandidate(attempt) === null) {
     throw new BadRequest(`Attempt ${attempt.id} is not waiting for a retro; reload the page`);
   }
   const event: RetroSkippedEvent = { type: 'retro.skipped', attempt: attempt.id };
