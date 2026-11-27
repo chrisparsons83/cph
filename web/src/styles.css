@@ -22,6 +22,13 @@
   --input: oklch(0.922 0.004 258);
   --ring: oklch(0.6 0.09 258);
   --warning: oklch(0.705 0.16 70);
+  --success: oklch(0.55 0.15 150);
+  --stage-planning: oklch(0.55 0.1 260);
+  --stage-ready: oklch(0.58 0.12 215);
+  --stage-implementing: oklch(0.66 0.15 70);
+  --stage-in-review: oklch(0.6 0.18 350);
+  --stage-pr-open: oklch(0.58 0.16 150);
+  --stage-merged: oklch(0.55 0.2 300);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -38,7 +45,175 @@
     --border: oklch(1 0 0 / 12%);
     --input: oklch(1 0 0 / 18%);
     --ring: oklch(0.71 0.012 258);
-    --warning: oklch(0.78 0.15 75);
+    --warning: oklch(0.82 0.15 75);
+    --success: oklch(0.8 0.18 150);
+    --stage-planning: oklch(0.75 0.1 260);
+    --stage-ready: oklch(0.82 0.13 215);
+    --stage-implementing: oklch(0.83 0.15 75);
+    --stage-in-review: oklch(0.75 0.18 350);
+    --stage-pr-open: oklch(0.8 0.18 150);
+    --stage-merged: oklch(0.72 0.19 300);
+  }
+
+  /*
+   * PROTOTYPE (#102): three dark palette directions, picked with ?palette=A|B|C and the
+   * floating switcher. Only the winner survives; the rest go to a throwaway branch.
+   */
+  :root[data-palette='A'] {
+    /* Indigo night, cyan accent */
+    --background: oklch(0.22 0.045 275);
+    --foreground: oklch(0.96 0.012 275);
+    --card: oklch(0.265 0.055 275);
+    --muted: oklch(0.32 0.06 275);
+    --muted-foreground: oklch(0.76 0.045 275);
+    --primary: oklch(0.83 0.14 200);
+    --primary-foreground: oklch(0.2 0.045 275);
+    --border: oklch(0.75 0.08 275 / 20%);
+    --input: oklch(0.75 0.08 275 / 26%);
+    --ring: oklch(0.83 0.14 200);
+  }
+
+  :root[data-palette='B'] {
+    /* Plum dusk, hot pink accent */
+    --background: oklch(0.21 0.045 320);
+    --foreground: oklch(0.96 0.012 320);
+    --card: oklch(0.255 0.055 320);
+    --muted: oklch(0.31 0.06 320);
+    --muted-foreground: oklch(0.76 0.045 320);
+    --primary: oklch(0.76 0.19 355);
+    --primary-foreground: oklch(0.2 0.045 320);
+    --border: oklch(0.75 0.08 320 / 20%);
+    --input: oklch(0.75 0.08 320 / 26%);
+    --ring: oklch(0.76 0.19 355);
+  }
+
+  :root[data-palette='C'] {
+    /* Deep teal, lime accent */
+    --background: oklch(0.22 0.04 215);
+    --foreground: oklch(0.96 0.012 215);
+    --card: oklch(0.265 0.048 215);
+    --muted: oklch(0.32 0.052 215);
+    --muted-foreground: oklch(0.77 0.04 215);
+    --primary: oklch(0.88 0.19 125);
+    --primary-foreground: oklch(0.2 0.04 215);
+    --border: oklch(0.75 0.07 215 / 20%);
+    --input: oklch(0.75 0.07 215 / 26%);
+    --ring: oklch(0.88 0.19 125);
+  }
+
+  :root[data-palette='I'] {
+    /* D+F mix: ember-coffee, orange links, yellow headings */
+    --background: oklch(0.22 0.045 38);
+    --foreground: oklch(0.96 0.015 38);
+    --card: oklch(0.265 0.054 38);
+    --muted: oklch(0.32 0.058 38);
+    --muted-foreground: oklch(0.78 0.045 38);
+    --primary: oklch(0.76 0.18 50);
+    --primary-foreground: oklch(0.18 0.045 38);
+    --border: oklch(0.75 0.072 38 / 20%);
+    --input: oklch(0.75 0.072 38 / 26%);
+    --ring: oklch(0.76 0.18 50);
+    --highlight: oklch(0.9 0.17 95);
+  }
+
+  :root[data-palette='J'] {
+    /* I plus header glow and stage-tinted cards */
+    --background: oklch(0.22 0.045 38);
+    --foreground: oklch(0.96 0.015 38);
+    --card: oklch(0.265 0.054 38);
+    --muted: oklch(0.32 0.058 38);
+    --muted-foreground: oklch(0.78 0.045 38);
+    --primary: oklch(0.76 0.18 50);
+    --primary-foreground: oklch(0.18 0.045 38);
+    --border: oklch(0.75 0.072 38 / 20%);
+    --input: oklch(0.75 0.072 38 / 26%);
+    --ring: oklch(0.76 0.18 50);
+    --highlight: oklch(0.9 0.17 95);
+  }
+
+  :root[data-palette='K'] {
+    /* Espresso, yellow links, orange headings, glow and tinted cards */
+    --background: oklch(0.22 0.04 50);
+    --foreground: oklch(0.96 0.015 50);
+    --card: oklch(0.265 0.048 50);
+    --muted: oklch(0.32 0.052 50);
+    --muted-foreground: oklch(0.78 0.040 50);
+    --primary: oklch(0.9 0.18 100);
+    --primary-foreground: oklch(0.18 0.04 50);
+    --border: oklch(0.75 0.064 50 / 20%);
+    --input: oklch(0.75 0.064 50 / 26%);
+    --ring: oklch(0.9 0.18 100);
+    --highlight: oklch(0.78 0.17 55);
+  }
+
+  :root[data-palette='D'] {
+    /* Ember: oxblood, orange accent */
+    --background: oklch(0.22 0.05 25);
+    --foreground: oklch(0.96 0.015 25);
+    --card: oklch(0.265 0.060 25);
+    --muted: oklch(0.320 0.065 25);
+    --muted-foreground: oklch(0.77 0.050 25);
+    --primary: oklch(0.76 0.19 50);
+    --primary-foreground: oklch(0.18 0.05 25);
+    --border: oklch(0.75 0.080 25 / 20%);
+    --input: oklch(0.75 0.080 25 / 26%);
+    --ring: oklch(0.76 0.19 50);
+  }
+
+  :root[data-palette='E'] {
+    /* Sunset: burgundy, gold accent */
+    --background: oklch(0.22 0.06 10);
+    --foreground: oklch(0.96 0.015 10);
+    --card: oklch(0.265 0.072 10);
+    --muted: oklch(0.320 0.078 10);
+    --muted-foreground: oklch(0.77 0.060 10);
+    --primary: oklch(0.86 0.17 90);
+    --primary-foreground: oklch(0.18 0.06 10);
+    --border: oklch(0.75 0.096 10 / 20%);
+    --input: oklch(0.75 0.096 10 / 26%);
+    --ring: oklch(0.86 0.17 90);
+  }
+
+  :root[data-palette='F'] {
+    /* Espresso: dark coffee, yellow accent */
+    --background: oklch(0.22 0.035 55);
+    --foreground: oklch(0.96 0.015 55);
+    --card: oklch(0.265 0.042 55);
+    --muted: oklch(0.320 0.046 55);
+    --muted-foreground: oklch(0.77 0.035 55);
+    --primary: oklch(0.9 0.19 100);
+    --primary-foreground: oklch(0.18 0.035 55);
+    --border: oklch(0.75 0.056 55 / 20%);
+    --input: oklch(0.75 0.056 55 / 26%);
+    --ring: oklch(0.9 0.19 100);
+  }
+
+  :root[data-palette='G'] {
+    /* Graphite, red accent */
+    --background: oklch(0.25 0.004 260);
+    --foreground: oklch(0.96 0.004 260);
+    --card: oklch(0.295 0.005 260);
+    --muted: oklch(0.350 0.005 260);
+    --muted-foreground: oklch(0.77 0.010 260);
+    --primary: oklch(0.68 0.21 25);
+    --primary-foreground: oklch(0.18 0.004 260);
+    --border: oklch(0.75 0.010 260 / 20%);
+    --input: oklch(0.75 0.010 260 / 26%);
+    --ring: oklch(0.68 0.21 25);
+  }
+
+  :root[data-palette='H'] {
+    /* Graphite, orange accent */
+    --background: oklch(0.25 0.004 260);
+    --foreground: oklch(0.96 0.004 260);
+    --card: oklch(0.295 0.005 260);
+    --muted: oklch(0.350 0.005 260);
+    --muted-foreground: oklch(0.77 0.010 260);
+    --primary: oklch(0.76 0.19 50);
+    --primary-foreground: oklch(0.18 0.004 260);
+    --border: oklch(0.75 0.010 260 / 20%);
+    --input: oklch(0.75 0.010 260 / 26%);
+    --ring: oklch(0.76 0.19 50);
   }
 }
 
@@ -62,6 +237,13 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-stage-planning: var(--stage-planning);
+  --color-stage-ready: var(--stage-ready);
+  --color-stage-implementing: var(--stage-implementing);
+  --color-stage-in-review: var(--stage-in-review);
+  --color-stage-pr-open: var(--stage-pr-open);
+  --color-stage-merged: var(--stage-merged);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -147,5 +329,38 @@
 
   .needs-you code {
     @apply break-all;
+  }
+}
+
+/* PROTOTYPE (#102): a second accent for headings and the active nav link (palettes I, J, K). */
+:root[data-palette='I'],
+:root[data-palette='J'],
+:root[data-palette='K'] {
+  h1, h2, h3 {
+    color: var(--highlight);
+  }
+
+  nav a[data-status='active'] {
+    color: var(--highlight);
+    box-shadow: inset 0 -2px 0 var(--highlight);
+  }
+}
+
+/* PROTOTYPE (#102): a warm glow behind the header and cards tinted toward their stage (J, K). */
+@media (prefers-color-scheme: dark) {
+  :root[data-palette='J'] body,
+  :root[data-palette='K'] body {
+    background-image: radial-gradient(ellipse 90% 380px at 50% 0, color-mix(in oklch, var(--primary) 22%, transparent), transparent);
+    background-repeat: no-repeat;
+  }
+
+  :root[data-palette='J'],
+  :root[data-palette='K'] {
+    li[data-ticket-stage='planning'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-planning)); }
+    li[data-ticket-stage='ready'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-ready)); }
+    li[data-ticket-stage='implementing'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-implementing)); }
+    li[data-ticket-stage='in-review'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-in-review)); }
+    li[data-ticket-stage='pr-open'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-pr-open)); }
+    li[data-ticket-stage='merged'] { background: color-mix(in oklch, var(--card) 86%, var(--stage-merged)); }
   }
 }

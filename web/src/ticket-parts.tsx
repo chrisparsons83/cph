@@ -63,7 +63,15 @@ export function TicketChips({ ticket }: { ticket: Pick<BoardTicket, 'session' | 
     <>
       <SessionChip session={ticket.session} />
       {ticket.path.map((step) => (
-        <Badge key={step.attempt}>{step.grade === null ? step.rowName : `${step.rowName} ${step.grade}`}</Badge>
+        <Badge key={step.attempt}>
+          {step.rowName}
+          {step.grade !== null && (
+            <>
+              {' '}
+              <GradeText grade={step.grade} />
+            </>
+          )}
+        </Badge>
       ))}
       {ticket.lastOutcome !== null && <Badge className="border-warning">last: {OUTCOME_LABELS[ticket.lastOutcome]}</Badge>}
       {NEEDS_YOU_FLAGS.filter((flag) => ticket.needsYou[flag]).map((flag) => (
@@ -171,6 +179,41 @@ export const STAGE_LABELS: Record<BoardTicket['stage'], string> = {
   merged: 'Merged',
 };
 
+/** Each stage's own colour, as literal classes so Tailwind keeps them. */
+export const STAGE_BG: Record<BoardTicket['stage'], string> = {
+  planning: 'bg-stage-planning',
+  ready: 'bg-stage-ready',
+  implementing: 'bg-stage-implementing',
+  'in-review': 'bg-stage-in-review',
+  'pr-open': 'bg-stage-pr-open',
+  merged: 'bg-stage-merged',
+};
+
+export const STAGE_EDGE: Record<BoardTicket['stage'], string> = {
+  planning: 'border-l-stage-planning',
+  ready: 'border-l-stage-ready',
+  implementing: 'border-l-stage-implementing',
+  'in-review': 'border-l-stage-in-review',
+  'pr-open': 'border-l-stage-pr-open',
+  merged: 'border-l-stage-merged',
+};
+
+const STAGE_TEXT: Record<BoardTicket['stage'], string> = {
+  planning: 'text-stage-planning',
+  ready: 'text-stage-ready',
+  implementing: 'text-stage-implementing',
+  'in-review': 'text-stage-in-review',
+  'pr-open': 'text-stage-pr-open',
+  merged: 'text-stage-merged',
+};
+
+const GRADE_TEXT: Record<string, string> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
+
+/** A Grade in its own colour: clean green, assisted amber, failed red. */
+export function GradeText({ grade, className }: { grade: string | null; className?: string }) {
+  return <span className={cn(grade === null ? 'text-muted-foreground' : GRADE_TEXT[grade], className)}>{grade ?? 'ungraded'}</span>;
+}
+
 /**
  * How far along the six-stage flow a Ticket is: one segment per stage, with completed stages filled,
  * the current stage wide and the rest empty, beside the current stage's name. One meter reads the
@@ -196,12 +239,12 @@ export function StageMeter({ stage, className }: { stage: BoardTicket['stage']; 
             title={STAGE_LABELS[step]}
             className={cn(
               'h-1.5 rounded-full transition-colors',
-              index === at ? 'w-6 bg-primary' : index < at ? 'w-3 bg-primary/70' : 'w-3 bg-muted-foreground/20',
+              index === at ? `w-6 ${STAGE_BG[step]}` : index < at ? `w-3 ${STAGE_BG[step]} opacity-60` : 'w-3 bg-muted-foreground/20',
             )}
           />
         ))}
       </span>
-      <span className="whitespace-nowrap text-xs font-medium">{STAGE_LABELS[stage]}</span>
+      <span className={cn('whitespace-nowrap text-xs font-medium', STAGE_TEXT[stage])}>{STAGE_LABELS[stage]}</span>
     </div>
   );
 }

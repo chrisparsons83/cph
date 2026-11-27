@@ -19,6 +19,7 @@ import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import {
   CardActions,
+  GradeText,
   PlanMenu,
   PrLine,
   ScoreLine,
@@ -200,7 +201,9 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <strong>{attempt.tier ?? 'Off-Ladder'}</strong>
         <span className="muted text-xs break-all">{routeName(attempt.route)}</span>
-        <Badge>{attempt.grade ?? 'ungraded'}</Badge>
+        <Badge>
+          <GradeText grade={attempt.grade} />
+        </Badge>
         <span className="muted text-xs">{attempt.inFlight ? 'in flight' : (attempt.endReason ?? 'unmarked')}</span>
         <span className="text-xs">Blame {attempt.blame ?? 'none'}</span>
         <span className="muted text-xs">
@@ -229,7 +232,13 @@ function ReviewLine({ review }: { review: TicketReview }) {
   return (
     <p data-review={review.id} className="rounded-md border border-border bg-muted/40 p-2 text-xs">
       Review on {review.tier ?? routeName(review.route)} ·{' '}
-      {review.open ? `in flight for ${duration(review.elapsedMs)}` : `${review.grade ?? 'ungraded'}, took ${duration(review.elapsedMs)}`}
+      {review.open ? (
+        `in flight for ${duration(review.elapsedMs)}`
+      ) : (
+        <>
+            <GradeText grade={review.grade} />, took {duration(review.elapsedMs)}
+          </>
+        )}
       {result !== null && (
         <span>
           {' '}
