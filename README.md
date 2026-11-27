@@ -107,7 +107,7 @@ Each Attempt on **Recent** has a **Review** button, enabled only when the Attemp
 isn't Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a
 view with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
 dropdown for an Override. Launching writes a pending launch marked as a Review, keyed by the
-Attempt's worktree (`review:<path>`, so it never collides with an Attempt's `owner/repo#N`), and
+Attempt's worktree (`review:<path>`, so it never collides with an Attempt's key), and
 calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
 --prompt "/review N" --focus`: a new tab in the Attempt's existing worktree, never a new one.
 
@@ -117,7 +117,8 @@ Off-Ladder option that takes a harness, model and effort. A missing Size or Veri
 for there; values entered are recorded with source `flag` and written back to the issue as
 `size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left blank launches unscored on the default Tier.
 Launching goes through the launch planner, which asks Orca to create the worktree in that
-project's repo (`--repo id:<orca repo> --activate`).
+project's repo (`--repo id:<orca repo> --activate`), or, for an Implement after a grill, to open a
+tab in the grill's worktree.
 
 The **Planning** buttons start Planning sessions on the fixed Planning Route (`planning` in the
 config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
@@ -144,7 +145,7 @@ any second Plan action for that Ticket is refused.
 
 When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
 launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`
-(before it creates the worktree) also show 7d Headroom and the time to its reset (from the newest quota sample),
+(before it launches) also show 7d Headroom and the time to its reset (from the newest quota sample),
 plus a hint to consider a Claude Tier when Headroom is above `headroom.hintAbovePct` and the reset
 is within `headroom.hintWithinHours`. Quota left at a reset is wasted, so that is when a Claude
 Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
@@ -172,6 +173,19 @@ a pending-launch record into the store, then calls
 `orca-ide worktree create --no-parent --name <kind>-N --issue N --agent <claude|dsh> --prompt <skill command>`.
 The page path adds `--repo id:<repoId> --activate`. `--no-parent` makes each Attempt a top-level worktree,
 not a child of the worktree that ran the launch. The prompt is `/implement N` or `/diagnosing-bugs N`.
+
+Implement on a Ticket whose latest ended `grill` session still has its worktree creates none (see
+`docs/adr/0003-a-ticket-owns-one-worktree.md`). It writes the pending launch keyed
+`attempt:<path>` and calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree>
+--surface terminal --prompt "/implement N" --focus`, so the Attempt starts on the grill's branch.
+Uncommitted tracked changes there refuse the first Implement (untracked files don't), as does a
+launch already waiting for its tab; a later Attempt, such as an Escalation, starts on whatever the
+previous one left. `attempt.started` then records `base.sha` as the worktree's HEAD at launch,
+plus `handoff`: the SHA and subject of each commit the branch already held. Those are never the
+Attempt's Hand commits (one found only by its subject, such as after a rebase, marks the split
+uncertain). If git cannot say which commits the branch already held, the Attempt refuses to start
+rather than record an empty handoff. A later Implement for the Ticket reuses the worktree too, and
+the earlier Attempt's commits, and its Review's, stop at that later `base.sha`.
 
 The wrapper comes in two entry points, `cph-claude` and `cph-dsh`; each stands in for the Orca
 agent of the same name and routes **only** launches cph set up. It finds the pending-launch

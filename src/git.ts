@@ -1,5 +1,6 @@
+import { canonical } from './attempt.js';
 import { CphError } from './errors.js';
-import { tryRunCommand } from './exec.js';
+import { runCommand, tryRunCommand } from './exec.js';
 import type { WorktreeInfo } from './orca.js';
 
 export interface GitContext {
@@ -40,6 +41,27 @@ export function readGitContext(
   }
 
   return { base: { branch: baseBranch, sha: baseSha }, branch: currentBranch };
+}
+
+/** The commit checked out in `cwd`, or null when git can't say. */
+export function readHead(cwd: string, env: NodeJS.ProcessEnv): string | null {
+  return tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
+}
+
+/** Whether `path` is still the top folder of a git worktree. */
+export function isWorktreeRoot(path: string, env: NodeJS.ProcessEnv): boolean {
+  const top = tryRunCommand('git', ['rev-parse', '--show-toplevel'], { cwd: path, env })?.stdout.trim();
+  return top !== undefined && canonical(top) === canonical(path);
+}
+
+/** Each uncommitted change to a tracked file, as `git status` lists it (`M README.md`). */
+export function trackedChanges(cwd: string, env: NodeJS.ProcessEnv): string[] {
+  const status = runCommand('git', ['status', '--porcelain', '--untracked-files=no'], { cwd, env });
+  return status.stdout
+    .split('\n')
+    .filter((line) => line !== '')
+    // Porcelain lines are a two-column status, a space, then the path.
+    .map((line) => `${line.slice(0, 2).trim()} ${line.slice(3)}`);
 }
 
 export function normalizeBranch(ref: string | null | undefined): string | null {

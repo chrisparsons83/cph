@@ -1,11 +1,15 @@
-import { normalizeNote } from './attempt.js';
+import { canonical, normalizeNote } from './attempt.js';
 import { CphError } from './errors.js';
 import { runCommand, tryRunCommand } from './exec.js';
+import { isWorktreeRoot, trackedChanges } from './git.js';
 import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
   writePendingLaunch,
+  pendingAttemptKey,
   pendingLaunchKey,
+  pendingReviewKey,
+  readPendingLaunch,
   deletePendingLaunch,
   type BuildKind,
   type PendingLaunch,
@@ -14,6 +18,9 @@ import { carriedTierName, project } from './projection.js';
 import { headroomNote, readSamples, spendsClaudeQuota, type HeadroomNote } from './quota.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
 import { EventStore } from './store.js';
+
+/** A launch the planner refuses because of the state the grill's worktree is in. */
+export class NotLaunchable extends CphError {}
 
 export interface LaunchRequest {
   kind: BuildKind;
@@ -73,8 +80,9 @@ export interface LaunchResult {
 
 /**
  * The one path every routed launch starts through: works out the Route and the skill-command
- * prompt, writes a pending-launch record, then asks Orca to create the worktree. The wrapper
- * only routes a launch when that record is waiting for it.
+ * prompt, writes a pending-launch record, then asks Orca to create the worktree, or to open a
+ * tab in the one the Ticket's grill left. The wrapper only routes a launch when that record is
+ * waiting for it.
  */
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
   const config = configFromEnv(options.env);
@@ -82,12 +90,22 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   const preview = previewLaunch(request, options, config);
   options.onPreview?.(preview);
   const { issue, score, pick, chosen } = preview;
+  const worktree = handoffWorktree(request, store, options.env);
+  const worktreeKey = worktree === null ? null : canonical(worktree);
+  const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
+  // A second tab in the same worktree would find no record of its own and run unrouted.
+  if (
+    worktreeKey !== null &&
+    (readPendingLaunch(store, pendingAttemptKey(worktreeKey)) !== null ||
+      readPendingLaunch(store, pendingReviewKey(worktreeKey)) !== null)
+  ) {
+    throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab in ${worktree}`);
+  }
 
   if (options.writeBackLabels === true) {
     writeBackScore(request, issue.labels, options);
   }
 
-  const key = pendingLaunchKey(request.repo, request.issue);
   const escalationNote = normalizeNote(request.escalationNote);
   const prompt = promptFor(request.kind, request.issue, escalationNote);
   const launch = writePendingLaunch<PendingLaunch>(store, {
@@ -116,36 +134,102 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     escalation: request.escalation ?? null,
     escalationNote,
     prompt,
+    worktree,
   });
 
-  const where = options.orcaRepoId === undefined ? [] : ['--repo', `id:${options.orcaRepoId}`, '--activate'];
   try {
     runCommand(
       orcaCommand(options.env),
-      [
-        'worktree',
-        'create',
-        ...where,
-        // An Attempt is independent work for its own Ticket, so it is a top-level worktree.
-        '--no-parent',
-        '--name',
-        worktreeName(request.kind, request.issue),
-        '--issue',
-        String(request.issue),
-        '--agent',
-        orcaAgentFor(chosen.route),
-        '--prompt',
-        prompt,
-      ],
+      worktree === null
+        ? worktreeCreateArgs(request, chosen.route, prompt, options.orcaRepoId)
+        : agentLaunchArgs(chosen.route, worktree, prompt),
       { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
     );
   } catch (error) {
-    // A failed create leaves no worktree for the record to belong to, so don't strand it.
+    // Neither a worktree nor a tab will come to pick the record up, so don't strand it.
     deletePendingLaunch(store, key);
     throw error;
   }
 
   return { launch };
+}
+
+/**
+ * The worktree an Implement Attempt starts in instead of a new one: that of the Ticket's latest
+ * ended grill session, while it still exists. Null for any other launch. Throws `NotLaunchable`
+ * over uncommitted tracked changes at the grill's handoff, so that handoff is always a commit.
+ */
+function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.ProcessEnv): string | null {
+  if (request.kind !== 'implement') {
+    return null;
+  }
+  const projection = project(store.readEvents());
+  const grill = projection.sessions
+    .filter(
+      (session) =>
+        session.kind === 'grill' && session.repo === request.repo && session.issue === request.issue && !session.open,
+    )
+    .at(-1);
+  const worktree = grill?.worktree ?? null;
+  if (worktree === null || !isWorktreeRoot(worktree, env)) {
+    return null;
+  }
+  // Only the grill's handoff must be a commit. A later Attempt starts on whatever the one
+  // before it left, so the same check would refuse an Escalation that means to carry that work on.
+  const reusedPath = canonical(worktree);
+  const first = !projection.attempts.some(
+    (attempt) => attempt.worktree !== null && canonical(attempt.worktree) === reusedPath,
+  );
+  const changes = first ? trackedChanges(worktree, env) : [];
+  if (changes.length > 0) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue} in ${worktree}: it has uncommitted changes to tracked files ` +
+        `(${changes.join(', ')}); commit or discard them first`,
+    );
+  }
+  return worktree;
+}
+
+function worktreeCreateArgs(
+  request: LaunchRequest,
+  route: RouteChoice,
+  prompt: string,
+  orcaRepoId: string | undefined,
+): string[] {
+  const where = orcaRepoId === undefined ? [] : ['--repo', `id:${orcaRepoId}`, '--activate'];
+  return [
+    'worktree',
+    'create',
+    ...where,
+    // An Attempt is independent work for its own Ticket, so it is a top-level worktree.
+    '--no-parent',
+    '--name',
+    worktreeName(request.kind, request.issue),
+    '--issue',
+    String(request.issue),
+    '--agent',
+    orcaAgentFor(route),
+    '--prompt',
+    prompt,
+  ];
+}
+
+/** Opens a new agent tab in an existing worktree, as an Attempt or a Review starts there. */
+export function agentLaunchArgs(route: RouteChoice, worktree: string, prompt: string): string[] {
+  return [
+    'agent',
+    'launch',
+    '--agent',
+    orcaAgentFor(route),
+    '--worktree',
+    `path:${worktree}`,
+    // The wrapper only routes a Harness started in a terminal, so never let it open as a chat.
+    '--surface',
+    'terminal',
+    '--prompt',
+    prompt,
+    '--focus',
+  ];
 }
 
 /** Reads the issue and works out the Router's pick and the Route a launch would run. */

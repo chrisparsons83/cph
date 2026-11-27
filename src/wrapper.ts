@@ -12,13 +12,15 @@ import { escalate, escalationRefusal } from './escalate.js';
 import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError, messageOf } from './errors.js';
 import type { LaunchOptions } from './launch.js';
-import { spawnInherited, tryRunCommand } from './exec.js';
-import { readGitContext } from './git.js';
+import { spawnInherited } from './exec.js';
+import { readHandoff, type HandoffCommit } from './commits.js';
+import { readGitContext, readHead, type GitContext } from './git.js';
 import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
 import { localPath, readWorktree, resolveRepo, type WorktreeInfo } from './orca.js';
 import {
   deletePendingLaunch,
   isPlanningRecord,
+  pendingAttemptKey,
   pendingLaunchKey,
   pendingReviewKey,
   pendingWorktreeKey,
@@ -55,7 +57,10 @@ interface StartedEvent {
   kind: BuildKind;
   spec: { title: string; bodySha256: string; issueUpdatedAt: string };
   prompt: { sha256: string; escalationNote: string | null };
+  /** In a reused worktree `sha` is the handoff commit, its HEAD at launch; else the merge-base. */
   base: { branch: string; sha: string };
+  /** Only for a reused worktree: the commits its branch already held, none of them the Attempt's. */
+  handoff?: HandoffCommit[];
   worktree: string;
   branch: string;
   launch: {
@@ -185,13 +190,17 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
 
   const store = new EventStore({ env });
 
-  // A Review opens in a worktree an Attempt already ran in, and Triage in the main worktree, so
+  // A Review, an Attempt after a grill, and Triage all open in a worktree that already exists, so
   // records keyed by the worktree are found before the Ticket's.
   const here = canonical(localPath(worktree.path ?? cwd));
   const launchContext = { store, worktree, env, cwd, argv, invokedHarness, realBinary };
   const review = readPendingLaunch(store, pendingReviewKey(here));
   if (review !== null && review.kind === 'review') {
     return runReviewLaunch({ ...launchContext, review });
+  }
+  const reused = readPendingLaunch(store, pendingAttemptKey(here));
+  if (reused !== null && reused.kind !== 'review' && !isPlanningRecord(reused)) {
+    return runAttemptLaunch({ ...launchContext, planned: reused });
   }
   const atPath = readPendingLaunch(store, pendingWorktreeKey(here));
   if (atPath !== null && isPlanningRecord(atPath)) {
@@ -213,25 +222,34 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     return runSessionLaunch({ ...launchContext, planned: launch });
   }
 
+  return runAttemptLaunch({ ...launchContext, planned: launch });
+}
+
+/** Records the Attempt's start, runs its planned Route, then asks how it ended. */
+async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunch }): Promise<number> {
+  const { store, planned: launch, worktree, env, cwd, argv, invokedHarness } = context;
   const issue = launch.issue;
   if (issue === null) {
     throw new CphError(`pending launch ${launch.key} has no issue; only Attempt launches are wired up`);
   }
 
   const harness = launch.route.harness;
-  const prepared = prepareHarness(launch.route, launch.prompt, launchContext);
+  const prepared = prepareHarness(launch.route, launch.prompt, context);
   const git = readGitContext(cwd, worktree, env);
+  // Pending records from before an Attempt could reuse a worktree name none.
+  const handedOver = launch.worktree == null ? null : readHandoffForLaunch(store, launch, cwd, worktree, git, env);
 
   const event: StartedEvent = {
     type: 'attempt.started',
     attempt: `att_${randomUUID()}`,
-    ticket: { repo: launch.project.repo, issue, key: launch.key },
+    ticket: { repo: launch.project.repo, issue, key: pendingLaunchKey(launch.project.repo, issue) },
     phase: 'build',
     kind: launch.kind,
     spec: launch.spec,
     // Pending records from before Escalation had a note field carry none.
     prompt: { sha256: store.putBlob(prepared.prompt), escalationNote: launch.escalationNote ?? null },
     base: git.base,
+    ...handedOver,
     worktree: resolve(cwd),
     branch: git.branch,
     launch: prepared.launch,
@@ -255,11 +273,46 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   };
 
   store.append(event);
-  deletePendingLaunch(store, key);
+  deletePendingLaunch(store, launch.key);
 
   return runAttempt(store, event.attempt, env, cwd, (onSpawn) =>
     spawnHarness({ ...prepared, route: launch.route, argv, invokedHarness, cwd, onSpawn }),
   );
+}
+
+/**
+ * What `attempt.started` records instead for a reused worktree: the base is HEAD, so the commits
+ * already on the branch (the grill's) fall outside the Attempt, and they are listed by name.
+ */
+function readHandoffContext(
+  cwd: string,
+  worktree: WorktreeInfo,
+  git: GitContext,
+  env: NodeJS.ProcessEnv,
+): Pick<StartedEvent, 'base' | 'handoff'> {
+  const head = readHead(cwd, env);
+  if (head === null) {
+    throw new CphError(`cannot work out the base commit in ${cwd}`);
+  }
+  const baseRefs = [worktree.baseRef, 'refs/remotes/origin/HEAD'].filter((ref) => ref !== null);
+  return { base: { branch: git.base.branch, sha: head }, handoff: readHandoff({ cwd, env, baseRefs }) };
+}
+
+/** Reads the handoff, dropping the pending record if it can't be known, so a retry can start. */
+function readHandoffForLaunch(
+  store: EventStore,
+  launch: PendingLaunch,
+  cwd: string,
+  worktree: WorktreeInfo,
+  git: GitContext,
+  env: NodeJS.ProcessEnv,
+): Pick<StartedEvent, 'base' | 'handoff'> {
+  try {
+    return readHandoffContext(cwd, worktree, git, env);
+  } catch (error) {
+    deletePendingLaunch(store, launch.key);
+    throw error;
+  }
 }
 
 interface LaunchContext {
@@ -328,7 +381,7 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
   const harness = review.route.harness;
   const prepared = prepareHarness(review.route, review.prompt, context);
   const git = readGitContext(cwd, worktree, env);
-  const head = tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
+  const head = readHead(cwd, env);
 
   const event: ReviewStartedEvent = {
     type: 'review.started',

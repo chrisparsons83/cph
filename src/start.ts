@@ -17,7 +17,8 @@ const VERIFIABLE: Record<string, boolean> = { yes: true, no: false };
 
 /**
  * `cph start N --kind implement|diagnose`: the shell front for the launch planner. It picks or
- * takes the Route, writes the pending-launch record and asks Orca to create the worktree.
+ * takes the Route, writes the pending-launch record and asks Orca for the Attempt's worktree
+ * or tab.
  */
 export function runStart(args: string[], context: CommandContext): number {
   const { values, positionals } = parseArgs({
@@ -66,7 +67,7 @@ export function runStart(args: string[], context: CommandContext): number {
     {
       env: context.env,
       cwd: context.cwd,
-      // Shown before the worktree is created, so it reads as advice on this launch.
+      // Shown before anything launches, so it reads as advice on this launch.
       onPreview: ({ headroom }) => {
         if (headroom !== null) context.stdout.write(`${headroom.summary}\n`);
       },

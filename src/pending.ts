@@ -37,14 +37,14 @@ export interface PendingSpec {
 }
 
 /**
- * One planned launch, written before Orca creates the worktree. The wrapper treats its
- * presence as the only reason to route a launch.
+ * One planned launch, written before Orca creates the worktree, or opens a tab in the one the
+ * Ticket's grill left. The wrapper treats its presence as the only reason to route a launch.
  */
 export interface PendingLaunch {
   v: number;
   id: string;
   ts: string;
-  /** `owner/repo#N`, or `worktree:<path>` for a launch that has no issue. */
+  /** `owner/repo#N` for a launch into a new worktree, else `attempt:<path>`; see `pendingAttemptKey`. */
   key: string;
   kind: BuildKind;
   project: { repo: string };
@@ -63,6 +63,8 @@ export interface PendingLaunch {
   /** The note an escalating human left, which is also in the prompt; null when there was none. */
   escalationNote: string | null;
   prompt: string;
+  /** The existing worktree the Attempt starts in; null when Orca creates one. */
+  worktree: string | null;
 }
 
 /**
@@ -130,11 +132,16 @@ export function pendingLaunchKey(repo: string, issue: number): string {
 }
 
 /**
- * A Review opens in a worktree that already exists, so it is keyed by that worktree's path. A
- * new Attempt for the same Ticket gets its own worktree, so the two never collide.
+ * A Review opens in a worktree that already exists, so it is keyed by that worktree's path. An
+ * Attempt reusing the same worktree has its own prefix, so the two never collide.
  */
 export function pendingReviewKey(worktree: string): string {
   return `review:${worktree}`;
+}
+
+/** An Attempt starting in a worktree that already exists; kept apart from a Review of that worktree. */
+export function pendingAttemptKey(worktree: string): string {
+  return `attempt:${worktree}`;
 }
 
 /** A launch with no worktree of its own to name it by (a New idea, or Triage in the main worktree). */
