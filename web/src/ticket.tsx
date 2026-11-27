@@ -6,17 +6,21 @@ import {
   launchPlanning,
   ticketQuery,
   type BuildKind,
+  type Cost,
   type TicketAttempt,
   type TicketDetail,
+  type TicketPlanningSession,
   type TicketReview,
 } from './api.ts';
 import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
+import { notional, quotaCell, usd } from '../../src/report-format.ts';
 import {
   CardActions,
   GradeText,
@@ -168,7 +172,86 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           </ol>
         )}
       </section>
+
+      <TicketCostSection ticket={ticket} />
     </article>
+  );
+}
+
+/** Every part of the Ticket's cost, then each Planning session that is one of them. */
+function TicketCostSection({ ticket }: { ticket: TicketDetail }) {
+  return (
+    <section aria-label="Cost" className="space-y-2">
+      <h3 className="text-sm font-semibold">Cost</h3>
+      <p className="muted text-xs">
+        Every Planning session, Attempt and Review about this Ticket, whenever each ran. The grader&rsquo;s spend is never part
+        of it.
+      </p>
+      <Table className="ticket-cost">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Part</TableHead>
+            <TableHead>7d quota</TableHead>
+            <TableHead>DeepSeek $</TableHead>
+            <TableHead>~notional $</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <CostRow label="Planning" part="planning" cost={ticket.cost.planning} />
+          <CostRow label="Attempts" part="attempts" cost={ticket.cost.attempts} />
+          <CostRow label="Reviews" part="reviews" cost={ticket.cost.reviews} />
+          <CostRow label="Total" part="total" cost={ticket.cost.total} />
+        </TableBody>
+      </Table>
+      {ticket.planning.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-xs font-semibold">Planning sessions</h4>
+          <Table className="planning-cost">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Session</TableHead>
+                <TableHead>Kind</TableHead>
+                <TableHead>Started</TableHead>
+                <TableHead>Ended</TableHead>
+                <TableHead>7d quota</TableHead>
+                <TableHead>DeepSeek $</TableHead>
+                <TableHead>~notional $</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {ticket.planning.map((session) => (
+                <PlanningCostRow key={session.id} session={session} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CostRow({ label, part, cost }: { label: string; part: 'planning' | 'attempts' | 'reviews' | 'total'; cost: Cost }) {
+  return (
+    <TableRow data-cost={part}>
+      <TableCell>{label}</TableCell>
+      <TableCell>{quotaCell(cost.sevenDayPct)}</TableCell>
+      <TableCell>{usd(cost.deepseekUSD)}</TableCell>
+      <TableCell>{notional(cost.notionalCostUSD)}</TableCell>
+    </TableRow>
+  );
+}
+
+function PlanningCostRow({ session }: { session: TicketPlanningSession }) {
+  return (
+    <TableRow data-session={session.id}>
+      <TableCell>{session.id}</TableCell>
+      <TableCell>{session.kind ?? '-'}</TableCell>
+      <TableCell>{new Date(session.startedAt).toLocaleString()}</TableCell>
+      <TableCell>{session.endedAt === null ? '-' : new Date(session.endedAt).toLocaleString()}</TableCell>
+      <TableCell>{quotaCell(session.cost.sevenDayPct)}</TableCell>
+      <TableCell>{usd(session.cost.deepseekUSD)}</TableCell>
+      <TableCell>{notional(session.cost.notionalCostUSD)}</TableCell>
+    </TableRow>
   );
 }
 
@@ -217,6 +300,11 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
         <span>started {new Date(attempt.startedAt).toLocaleString()}</span>
         {attempt.endedAt !== null && <span>ended {new Date(attempt.endedAt).toLocaleString()}</span>}
       </p>
+      <p className="muted flex flex-wrap gap-x-3 text-xs" data-attempt-cost>
+        <span>7d quota {quotaCell(attempt.cost.sevenDayPct)}</span>
+        <span>DeepSeek {usd(attempt.cost.deepseekUSD)}</span>
+        <span>{notional(attempt.cost.notionalCostUSD)}</span>
+      </p>
       {attempt.pr !== null && <PrLine pr={attempt.pr} mergedAt={attempt.pr.mergedAt} />}
       {attempt.reviewRun !== null && <ReviewLine review={attempt.reviewRun} />}
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
@@ -246,6 +334,11 @@ function ReviewLine({ review }: { review: TicketReview }) {
           {result.applied !== null && ` · applied ${result.applied}`}
         </span>
       )}
+      <span>
+        {' '}
+        · 7d quota {quotaCell(review.cost.sevenDayPct)} · DeepSeek {usd(review.cost.deepseekUSD)} ·{' '}
+        {notional(review.cost.notionalCostUSD)}
+      </span>
     </p>
   );
 }

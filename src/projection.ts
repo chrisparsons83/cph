@@ -104,11 +104,14 @@ export interface ProjectedReview {
   grade: Grade | null;
   /** What the Review's summary line reported, or null when its transcript had none. */
   reviewResult: ReviewResult | null;
+  /** What the Review cost, priced from its newest snapshot. */
+  cost: Cost;
 }
 
 /**
  * A Planning session, as `session.*` events record it. It is kept apart from Attempts: it is
- * never graded, belongs to no Ticket and never counts toward a Tier.
+ * never graded and never counts toward a Tier, but a session keyed to a Ticket is part of that
+ * Ticket's Planning cost.
  */
 export interface ProjectedSession {
   id: string;
@@ -124,6 +127,8 @@ export interface ProjectedSession {
   observed: StoredEvent | null;
   /** Ended, and collected since it ended: nothing more is collected about it. */
   settled: boolean;
+  /** What the session cost, priced from its newest snapshot. */
+  cost: Cost;
 }
 
 export interface EffectiveBlame {
@@ -138,14 +143,25 @@ export interface WinningAttempt {
   cost: Cost;
 }
 
+/** What one Ticket took, part by part. The grader's spend is never one of them. */
+export interface CostBreakdown {
+  /** Every Planning session about the Ticket, whenever it ran. */
+  planning: Cost;
+  /** Every Attempt on the Ticket, whenever it ran. */
+  attempts: Cost;
+  /** Every Review of one of those Attempts, whenever it ran. */
+  reviews: Cost;
+}
+
 export interface ProjectedTicket {
   key: string;
   attemptIds: string[];
-  /** The sum over all the Ticket's Attempts. Reviews, Planning sessions and the grader are not in it. */
+  /** The sum of its parts. */
   cost: Cost;
+  parts: CostBreakdown;
   /**
    * The newest Attempt that ended as done, preferring one whose PR merged, with its own cost;
-   * null while none has ended as done.
+   * null while none has ended as done. The winner stays Attempt-only.
    */
   winning: WinningAttempt | null;
 }
@@ -187,6 +203,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         route: event['route'] as Route,
         observed: null,
         settled: false,
+        cost: emptyCost(),
       });
       continue;
     }
@@ -220,6 +237,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         commitsUncertain: false,
         grade: null,
         reviewResult: null,
+        cost: emptyCost(),
       });
       continue;
     }
@@ -286,7 +304,13 @@ export function project(events: readonly StoredEvent[]): Projection {
       });
       let ticket = tickets.get(key);
       if (ticket === undefined) {
-        ticket = { key, attemptIds: [], cost: emptyCost(), winning: null };
+        ticket = {
+          key,
+          attemptIds: [],
+          cost: emptyCost(),
+          parts: { planning: emptyCost(), attempts: emptyCost(), reviews: emptyCost() },
+          winning: null,
+        };
         tickets.set(key, ticket);
       }
       ticket.attemptIds.push(id);
@@ -346,33 +370,24 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 
-  for (const ticket of tickets.values()) {
-    let newestDone: ProjectedAttempt | null = null;
-    let newestMerged: ProjectedAttempt | null = null;
-    for (const id of ticket.attemptIds) {
-      const attempt = attempts.get(id)!;
-      ticket.cost = addCost(ticket.cost, attempt.cost);
-      if (attempt.endReason !== 'done') continue;
-      newestDone = attempt;
-      if (prState(attempt) === 'merged') {
-        newestMerged = attempt;
-      }
-    }
-    const winner = newestMerged ?? newestDone;
-    if (winner !== null) {
-      ticket.winning = { attempt: winner.id, cost: winner.cost };
-    }
-  }
-
   for (const session of sessions.values()) {
     const { ended, observed } = session;
     session.settled = ended !== null && observed !== null && observed.ts >= ended.ts;
+    session.cost = costOf(session.observed);
+    // A wayfinder session is never Ticket cost, even when its issue later gets Attempts.
+    if (session.kind === 'wayfinder' || session.repo === null || session.issue === null) continue;
+    const key = `${session.repo}#${session.issue}`;
+    const ticket = tickets.get(key);
+    if (ticket !== undefined) {
+      ticket.parts.planning = addCost(ticket.parts.planning, session.cost);
+    }
   }
 
   for (const review of reviews.values()) {
     review.commitsUncertain = commitSplitUncertain(review.observed);
     review.grade = review.open ? null : gradeEvidence(review.observed, review.commitsUncertain);
     review.reviewResult = reviewResultOf(review.observed);
+    review.cost = costOf(review.observed);
   }
 
   // The first Review started for an Attempt is its Review; there is never meant to be a second.
@@ -384,6 +399,28 @@ export function project(events: readonly StoredEvent[]): Projection {
   }
   for (const attempt of attempts.values()) {
     attempt.reviewable = reviewBlocker(attempt) === null;
+  }
+
+  for (const ticket of tickets.values()) {
+    let newestDone: ProjectedAttempt | null = null;
+    let newestMerged: ProjectedAttempt | null = null;
+    for (const id of ticket.attemptIds) {
+      const attempt = attempts.get(id)!;
+      ticket.parts.attempts = addCost(ticket.parts.attempts, attempt.cost);
+      if (attempt.review !== null) {
+        ticket.parts.reviews = addCost(ticket.parts.reviews, attempt.review.cost);
+      }
+      if (attempt.endReason !== 'done') continue;
+      newestDone = attempt;
+      if (prState(attempt) === 'merged') {
+        newestMerged = attempt;
+      }
+    }
+    ticket.cost = addCost(addCost(ticket.parts.planning, ticket.parts.attempts), ticket.parts.reviews);
+    const winner = newestMerged ?? newestDone;
+    if (winner !== null) {
+      ticket.winning = { attempt: winner.id, cost: winner.cost };
+    }
   }
 
   return {

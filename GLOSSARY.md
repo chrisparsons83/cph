@@ -179,8 +179,16 @@ _Avoid_: Fault, cause
 An Attempt whose outcome can no longer change: it has ended, and it was escalated or abandoned, or it was done and its PR was merged or closed. Nothing more is collected about it.
 _Avoid_: Closed, final, complete
 
+**Ticket cost**:
+What one Ticket took, over every Attempt, every Review and every Planning session about that Ticket, shown as one total and broken down by those three parts. The grader's spend is never part of it.
+_Avoid_: Build cost, Attempt cost (when meaning the whole Ticket)
+
+**Map cost**:
+What charting and working one Wayfinder map took: every Planning session about the map or one of its Wayfinder tickets. It is never split across the Tickets the map leads to, and never part of a Ticket cost.
+_Avoid_: Wayfinder cost, planning overhead
+
 **Winning Attempt**:
-The newest Attempt of a Ticket that ended as done, preferring one whose PR merged. A report shows its cost beside the Ticket's total.
+The newest Attempt of a Ticket that ended as done, preferring one whose PR merged. A report shows its Attempt-only cost beside the Ticket's parts.
 _Avoid_: Successful attempt, final attempt
 
 **Grader verdict**:

@@ -37,13 +37,13 @@ export type {
   ReviewPick,
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
-export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketDetail, TicketReview } from '../../src/board.ts';
+export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
 export type { Grade } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
 export type { BuildKind } from '../../src/pending.ts';
-export type { NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';
+export type { MapCostRow, NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';
 export type { Cost } from '../../src/cost.ts';
 export type { Size } from '../../src/router.ts';
 

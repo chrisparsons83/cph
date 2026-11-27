@@ -14,6 +14,7 @@ import {
   routeName,
   rowName,
   transcriptsOf,
+  type CostBreakdown,
   type Grade,
   type ProjectedAttempt,
   type Projection,
@@ -21,6 +22,7 @@ import {
 } from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
 import { sevenDayUsedPct } from './quota.js';
+import { isWayfinderMap, readIssuesByNumber, type Issue } from './issues.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
 import { PLANNING_KINDS, type PlanningKind } from './pending.js';
@@ -88,11 +90,32 @@ export interface TicketCostRow {
   /** Every Attempt on the Ticket, in the order they started. */
   path: TicketStep[];
   attempts: number;
+  /** The Ticket's total over Planning, Attempts and Reviews, whenever each part ran. */
   cost: Cost;
+  /** The same cost broken down by part. */
+  parts: CostBreakdown;
   /** The winning Attempt, with the row it ran on; null while none has ended as done. */
   winning: (WinningAttempt & { rowName: string }) | null;
 }
 
+/** Where one session's issue sits: a Wayfinder map, or a Wayfinder ticket under one. */
+export interface MapRef {
+  /** `owner/repo#N` of the map. */
+  map: string;
+  title: string | null;
+}
+
+/** What one Wayfinder map's Planning sessions cost. It is never part of a Ticket's cost. */
+export interface MapCostRow {
+  /** `owner/repo#N` of the map. */
+  map: string;
+  title: string | null;
+  /** Every Planning session keyed to the map or one of its Wayfinder tickets, whenever it ran. */
+  sessions: number;
+  cost: Cost;
+}
+
+/** One item the page must ask me to act on, because the log can't settle it on its own. */
 export interface NeedsYouItem {
   /** `unmarked`: ended with no end reason. `review`: done, not Settled and with no Review. */
   reason: 'unmarked' | 'review';
@@ -119,8 +142,8 @@ export interface ReviewResultRow {
   avgApplied: number | null;
 }
 
-/** Review Grades for the Reviews that ran on one Tier. */
-export interface ReviewGradeRow {
+/** Review Grades for the Reviews that ran on one Tier, with what those Reviews cost. */
+export interface ReviewGradeRow extends Cost {
   /** The Review's Tier. */
   name: string;
   reviews: number;
@@ -202,8 +225,10 @@ export interface ReportModel {
    */
   tiers: TierRow[];
   offLadder: TierRow[];
-  /** Tickets with an Attempt started in the window, in the order they started; each costs all its Attempts. */
+  /** Tickets with an Attempt started in the window, in the order they started; each costs all its parts. */
   tickets: TicketCostRow[];
+  /** Wayfinder maps with a Planning session started in the window, each costing all its sessions. */
+  maps: MapCostRow[];
   /** Attempts started in the window, by the Attempt's Tier. Only Tiers with a Review. */
   reviewResults: ReviewResultRow[];
   /** Reviews started in the window, by the Review's Tier. Only Tiers with a Review. */
@@ -211,7 +236,13 @@ export interface ReportModel {
 }
 
 /** Builds the report model from a projection. Tier rows count Attempts started inside the window. */
-export function buildReport(projection: Projection, config: Config, now: Date, days: number): ReportModel {
+export function buildReport(
+  projection: Projection,
+  config: Config,
+  now: Date,
+  days: number,
+  maps: ReadonlyMap<string, MapRef> = new Map(),
+): ReportModel {
   const from = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
   const inWindow = projection.attempts.filter((attempt) => {
     const started = Date.parse(attempt.started.ts);
@@ -286,6 +317,7 @@ export function buildReport(projection: Projection, config: Config, now: Date, d
     tiers: flattenRows(tierRows),
     offLadder: flattenRows(offLadderRows),
     tickets: ticketCostRows(projection, inWindow),
+    maps: mapCostRows(projection, maps, from, now),
     reviewResults: reviewResultRows(inWindow, config),
     reviewGrades: reviewGradeRows(projection, config, from, now),
   };
@@ -326,6 +358,7 @@ function ticketCostRows(projection: Projection, inWindow: readonly ProjectedAtte
         }),
         attempts: ticket.attemptIds.length,
         cost: ticket.cost,
+        parts: ticket.parts,
         winning:
           ticket.winning === null
             ? null
@@ -365,6 +398,92 @@ function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[
     notionalCostUSD: runs.reduce((sum, run) => sum + (typeof run['notionalCostUSD'] === 'number' ? run['notionalCostUSD'] : 0), 0),
     sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
   };
+}
+
+/**
+ * Every Wayfinder map with a Planning session started in the window. Its cost covers all its
+ * sessions, whenever each ran, and never any Ticket cost.
+ */
+function mapCostRows(
+  projection: Projection,
+  maps: ReadonlyMap<string, MapRef>,
+  from: Date,
+  now: Date,
+): MapCostRow[] {
+  const rows = new Map<string, { row: MapCostRow; inWindow: boolean }>();
+  for (const session of projection.sessions) {
+    if (session.repo === null || session.issue === null) continue;
+    const ref = maps.get(`${session.repo}#${session.issue}`);
+    if (ref === undefined) continue;
+    let entry = rows.get(ref.map);
+    if (entry === undefined) {
+      entry = { row: { map: ref.map, title: ref.title, sessions: 0, cost: emptyCost() }, inWindow: false };
+      rows.set(ref.map, entry);
+    }
+    entry.row.sessions += 1;
+    addCostInto(entry.row.cost, session.cost);
+    const started = Date.parse(session.started.ts);
+    if (started >= from.getTime() && started <= now.getTime()) {
+      entry.inWindow = true;
+    }
+  }
+  return [...rows.values()].filter((entry) => entry.inWindow).map((entry) => entry.row);
+}
+
+/**
+ * The map each session's issue is or sits under, by `owner/repo#N`. Read through `gh`; an issue
+ * `gh` can't give is simply absent, so its sessions stay in the Planning line alone.
+ */
+export function readSessionMaps(
+  projection: Projection,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Map<string, MapRef> {
+  const byRepo = new Map<string, Set<number>>();
+  for (const session of projection.sessions) {
+    if (session.repo === null || session.issue === null) continue;
+    const numbers = byRepo.get(session.repo) ?? new Set<number>();
+    numbers.add(session.issue);
+    byRepo.set(session.repo, numbers);
+  }
+
+  const refs = new Map<string, MapRef>();
+  for (const [repo, numbers] of byRepo) {
+    const issues = readIssuesByNumber(repo, [...numbers], env, cwd);
+    const parentNumbers = new Set<number>();
+    for (const issue of issues.values()) {
+      if (issue.parent !== null && !issues.has(issue.parent)) {
+        parentNumbers.add(issue.parent);
+      }
+    }
+    const parents = readIssuesByNumber(repo, [...parentNumbers], env, cwd);
+    for (const [number, issue] of issues) {
+      const ref = mapRefOf(repo, issue, issues, parents);
+      if (ref !== null) {
+        refs.set(`${repo}#${number}`, ref);
+      }
+    }
+  }
+  return refs;
+}
+
+/** The map an issue is, or the map it sits directly under; null for anything else. */
+function mapRefOf(
+  repo: string,
+  issue: Issue,
+  issues: ReadonlyMap<number, Issue>,
+  parents: ReadonlyMap<number, Issue>,
+): MapRef | null {
+  if (isWayfinderMap(issue)) {
+    return { map: `${repo}#${issue.number}`, title: issue.title };
+  }
+  if (issue.parent === null) {
+    return null;
+  }
+  const parent = issues.get(issue.parent) ?? parents.get(issue.parent);
+  return parent !== undefined && isWayfinderMap(parent)
+    ? { map: `${repo}#${parent.number}`, title: parent.title }
+    : null;
 }
 
 function planningLine(projection: Projection, from: Date, now: Date): PlanningLine {
@@ -430,10 +549,13 @@ function reviewGradeRows(projection: Projection, config: Config, from: Date, now
     const started = Date.parse(review.started.ts);
     if (started < from.getTime() || started > now.getTime()) continue;
     const name = review.tier ?? routeName(review.route);
-    const row = groups.get(name) ?? { name, reviews: 0, clean: 0, assisted: 0, failed: 0, ungraded: 0, overrides: 0 };
+    const row =
+      groups.get(name) ??
+      { name, reviews: 0, clean: 0, assisted: 0, failed: 0, ungraded: 0, overrides: 0, ...emptyCost() };
     row.reviews += 1;
     row[review.grade ?? 'ungraded'] += 1;
     if (review.override) row.overrides += 1;
+    addCostInto(row, review.cost);
     groups.set(name, row);
   }
   return inLadderOrder(groups, config).map(([, row]) => row);
@@ -559,19 +681,64 @@ export function renderReport(report: ReportModel): string {
   if (report.tickets.length > 0) {
     lines.push(
       '',
-      'Ticket cost (each Ticket with an Attempt in the window, over all its Attempts; Winner is the newest done Attempt)',
+      'Ticket cost (each Ticket with an Attempt in the window, over all its parts, whenever each ran; Winner is the newest done Attempt, Attempts only)',
       ...table(
-        ['Ticket', 'Attempts', QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL, 'Winner', `win ${QUOTA_LABEL}`, `win ${DEEPSEEK_LABEL}`, `win ${NOTIONAL_LABEL}`],
+        [
+          'Ticket',
+          'Attempts',
+          QUOTA_LABEL,
+          DEEPSEEK_LABEL,
+          NOTIONAL_LABEL,
+          'plan 7d',
+          'plan $',
+          'plan ~$',
+          'att 7d',
+          'att $',
+          'att ~$',
+          'rev 7d',
+          'rev $',
+          'rev ~$',
+          'Winner',
+          `win ${QUOTA_LABEL}`,
+          `win ${DEEPSEEK_LABEL}`,
+          `win ${NOTIONAL_LABEL}`,
+        ],
         report.tickets.map((row) => [
           row.ticket,
           String(row.attempts),
           quotaCell(row.cost.sevenDayPct),
           usd(row.cost.deepseekUSD),
           notional(row.cost.notionalCostUSD),
+          quotaCell(row.parts.planning.sevenDayPct),
+          usd(row.parts.planning.deepseekUSD),
+          notional(row.parts.planning.notionalCostUSD),
+          quotaCell(row.parts.attempts.sevenDayPct),
+          usd(row.parts.attempts.deepseekUSD),
+          notional(row.parts.attempts.notionalCostUSD),
+          quotaCell(row.parts.reviews.sevenDayPct),
+          usd(row.parts.reviews.deepseekUSD),
+          notional(row.parts.reviews.notionalCostUSD),
           row.winning?.rowName ?? '-',
           quotaCell(row.winning?.cost.sevenDayPct ?? null),
           row.winning === null ? '-' : usd(row.winning.cost.deepseekUSD),
           row.winning === null ? '-' : notional(row.winning.cost.notionalCostUSD),
+        ]),
+      ),
+    );
+  }
+  if (report.maps.length > 0) {
+    lines.push(
+      '',
+      'Map cost (each Wayfinder map with a Planning session in the window, over all its Planning sessions)',
+      ...table(
+        ['Map', 'Title', 'Sessions', QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL],
+        report.maps.map((row) => [
+          row.map,
+          row.title ?? '-',
+          String(row.sessions),
+          quotaCell(row.cost.sevenDayPct),
+          usd(row.cost.deepseekUSD),
+          notional(row.cost.notionalCostUSD),
         ]),
       ),
     );
@@ -600,10 +767,13 @@ export function renderReport(report: ReportModel): string {
       '',
       "Review Grades by the Review's Tier",
       ...table(
-        ['Tier', 'Reviews', 'clean', 'assisted', 'failed', 'ungraded', 'Override'],
+        ['Tier', 'Reviews', 'clean', 'assisted', 'failed', 'ungraded', 'Override', QUOTA_LABEL, DEEPSEEK_LABEL, NOTIONAL_LABEL],
         report.reviewGrades.map((row) => [
           row.name,
           ...[row.reviews, row.clean, row.assisted, row.failed, row.ungraded, row.overrides].map(String),
+          quotaCell(row.sevenDayPct),
+          usd(row.deepseekUSD),
+          notional(row.notionalCostUSD),
         ]),
       ),
     );
@@ -635,16 +805,17 @@ export function runReport(args: string[], context: CommandContext): number {
     throw new CphError(`--days must be a positive number, not "${String(values.days)}"`);
   }
 
-  const report = readReport(context.env, days);
+  const report = readReport(context.env, days, new Date(), context.cwd);
   context.stdout.write(values.json ? `${JSON.stringify(report)}\n` : renderReport(report));
   return 0;
 }
 
 /** Collects first, so the report is never staler than the transcripts on disk, then builds it. */
-export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date()): ReportModel {
+export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date(), cwd = process.cwd()): ReportModel {
   const store = new EventStore({ env });
   sweep(store, env);
-  return buildReport(project(store.readEvents()), configFromEnv(env), now, days);
+  const projection = project(store.readEvents());
+  return buildReport(projection, configFromEnv(env), now, days, readSessionMaps(projection, env, cwd));
 }
 
 function emptyRow(name: string, model: string | null): TierRow {

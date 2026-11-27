@@ -106,6 +106,11 @@ export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
   });
 }
 
+/** Whether the issue is labelled as a Wayfinder map. */
+export function isWayfinderMap(issue: Issue): boolean {
+  return lowered(issue.labels).includes(LABELS.map);
+}
+
 /** Whether the labels ask for Build: `ready-for-agent`, with no triage label saying otherwise. */
 export function isReadyForBuild(labels: readonly string[]): boolean {
   const names = lowered(labels);

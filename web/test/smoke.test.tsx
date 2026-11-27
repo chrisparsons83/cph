@@ -84,7 +84,12 @@ function report(days: number) {
           { attempt: 'att_s', rowName: 'sonnet-high', grade: 'clean' },
         ],
         attempts: 2,
-        cost: { ...ZERO, deepseekUSD: 1.2, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 },
+        cost: { ...ZERO, deepseekUSD: 1.2, notionalCostUSD: 2.35, sevenDayPct: 3, sevenDayMeasured: 1 },
+        parts: {
+          planning: { ...ZERO, notionalCostUSD: 0.25 },
+          attempts: { ...ZERO, deepseekUSD: 1.2, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 },
+          reviews: { ...ZERO, notionalCostUSD: 0.1 },
+        },
         winning: { attempt: 'att_s', rowName: 'sonnet-high', cost: { ...ZERO, notionalCostUSD: 2, sevenDayPct: 3, sevenDayMeasured: 1 } },
       },
       {
@@ -94,6 +99,7 @@ function report(days: number) {
         path: [{ attempt: 'att_o', rowName: 'claude-code claude-sonnet-5-5 low', grade: null }],
         attempts: 1,
         cost: { ...ZERO, notionalCostUSD: 0.5 },
+        parts: { planning: { ...ZERO }, attempts: { ...ZERO, notionalCostUSD: 0.5 }, reviews: { ...ZERO } },
         winning: null,
       },
       {
@@ -103,9 +109,11 @@ function report(days: number) {
         path: [{ attempt: 'att_14', rowName: 'sonnet-high', grade: 'clean' }],
         attempts: 1,
         cost: { ...ZERO, deepseekUSD: 0.5, notionalCostUSD: 1 },
+        parts: { planning: { ...ZERO }, attempts: { ...ZERO, deepseekUSD: 0.5, notionalCostUSD: 1 }, reviews: { ...ZERO } },
         winning: { attempt: 'att_14', rowName: 'sonnet-high', cost: { ...ZERO, deepseekUSD: 0.5, notionalCostUSD: 1 } },
       },
     ],
+    maps: [{ map: 'acme/widgets#500', title: 'Big map', sessions: 2, cost: { ...ZERO, sevenDayPct: 2, notionalCostUSD: 6 } }],
     reviewResults: [],
     reviewGrades: [],
   };
@@ -113,7 +121,15 @@ function report(days: number) {
 
 /** One Ticket as /api/ticket answers it: the board's fields plus its whole history. */
 function detail(issue: number, title: string, stage: string, patch: Record<string, unknown> = {}) {
-  return { ...ticket(issue, title, stage), onBoard: true, map: null, attempts: [], ...patch };
+  return {
+    ...ticket(issue, title, stage),
+    onBoard: true,
+    map: null,
+    cost: { total: { ...ZERO }, planning: { ...ZERO }, attempts: { ...ZERO }, reviews: { ...ZERO } },
+    planning: [],
+    attempts: [],
+    ...patch,
+  };
 }
 
 const REVIEW_50 = {
@@ -142,6 +158,21 @@ const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
   review: { attempt: 'att_50b', open: false, tier: null, route: null, available: true, reason: null },
   pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
   needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
+  cost: {
+    total: { ...ZERO, notionalCostUSD: 2.1 },
+    planning: { ...ZERO, notionalCostUSD: 0.4 },
+    attempts: { ...ZERO, notionalCostUSD: 1.1 },
+    reviews: { ...ZERO, notionalCostUSD: 0.6 },
+  },
+  planning: [
+    {
+      id: 'ses_50',
+      kind: 'triage',
+      startedAt: '2026-11-22T08:00:00.000Z',
+      endedAt: '2026-11-22T08:20:00.000Z',
+      cost: { ...ZERO, notionalCostUSD: 0.4 },
+    },
+  ],
   attempt: { ...over(50, 'done', null), id: 'att_50b' },
   attempts: [
     {
@@ -151,7 +182,8 @@ const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
       blame: 'route',
       elapsedMs: 20 * 60_000,
       pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
-      reviewRun: REVIEW_50,
+      cost: { ...ZERO, notionalCostUSD: 0.5 },
+      reviewRun: { ...REVIEW_50, cost: { ...ZERO, notionalCostUSD: 0.6 } },
     },
     {
       ...over(50, 'done', null),
@@ -159,6 +191,7 @@ const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
       grade: 'clean',
       elapsedMs: 30 * 60_000,
       pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
+      cost: { ...ZERO, notionalCostUSD: 0.6 },
       reviewRun: null,
     },
   ],
@@ -178,6 +211,7 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
       grade: 'clean',
       elapsedMs: 4 * 60 * 60_000,
       pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-01T08:00:00.000Z' },
+      cost: { ...ZERO },
       reviewRun: null,
     },
   ],
@@ -187,7 +221,7 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
 const DETAIL_40 = detail(40, 'Still being built', 'implementing', {
   elapsedMs: (2 * 60 + 5) * 60_000,
   attempt: acting(40),
-  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, reviewRun: null }],
+  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null }],
 });
 
 /** A Ready Ticket, so Implement and Diagnose can be started from its detail. */
@@ -1452,14 +1486,20 @@ test('the Report view shows Needs you, the Tier table with Off-Ladder below a di
   await page.unmount();
 });
 
-test('each Ticket shows its score, its Tiers with each Grade, and each cost part with the winner in brackets; a Tier filters the list', async () => {
+test('each Ticket shows its score, its Tiers with each Grade, its total and cost parts, and the winner; a Tier filters the list', async () => {
   const page = await renderAt('/report', 'acme/widgets#13');
   const tickets = () => rowTexts(page.container, 'table.tickets tbody tr');
   const [seven, thirteen, fourteen] = tickets();
-  assert.match(seven ?? '', /acme\/widgets#7Widgets need a lid S · verifiable flash-high failed → sonnet-high clean 3\.0% \(3\.0%\) \$1\.20 \(\$0\.00\) ~\$2\.00 \(~\$2\.00\)/);
-  assert.match(thirteen ?? '', /acme\/widgets#13Mystery cost unscored claude-code claude-sonnet-5-5 low - \$0\.00 ~\$0\.50$/);
-  // One Attempt is its own winner, so there is no bracket; the missing quota is a dash, not "- (-)".
-  assert.match(fourteen ?? '', /acme\/widgets#14One Attempt S · verifiable sonnet-high clean - \$0\.50 ~\$1\.00$/);
+  assert.match(seven ?? '', /acme\/widgets#7Widgets need a lid S · verifiable flash-high failed → sonnet-high clean 3\.0% \$1\.20 ~\$2\.35/);
+  assert.match(seven ?? '', /- · \$0\.00 · ~\$0\.25/);
+  assert.match(seven ?? '', /3\.0% · \$1\.20 · ~\$2\.00/);
+  assert.match(seven ?? '', /- · \$0\.00 · ~\$0\.10/);
+  assert.match(seven ?? '', /sonnet-high3\.0% · \$0\.00 · ~\$2\.00/);
+  assert.match(thirteen ?? '', /acme\/widgets#13Mystery cost unscored claude-code claude-sonnet-5-5 low - \$0\.00 ~\$0\.50/);
+  assert.match(fourteen ?? '', /acme\/widgets#14One Attempt S · verifiable sonnet-high clean - \$0\.50 ~\$1\.00/);
+
+  const maps = rowTexts(page.container, 'table.maps tbody tr');
+  assert.match(maps[0] ?? '', /^acme\/widgets#500 Big map 2 2\.0% \$0\.00 ~\$6\.00$/);
 
   const flash = [...page.container.querySelectorAll<HTMLButtonElement>('table.tickets button')].find((button) => button.textContent === 'flash-high');
   assert.ok(flash, 'a Tier in the Tickets list is a button');
@@ -1583,6 +1623,24 @@ test('the Ticket detail shows its stage, score, blockers, labels and the whole A
   const second = found(page.container, '[data-attempt="att_50b"]');
   assert.ok(second.textContent?.includes('took 30m'), second.textContent ?? '');
   assert.equal((await attemptButton(page, page.container, 'att_50b')).disabled, false);
+  await page.unmount();
+});
+
+test('the Ticket detail shows a cost section with every Planning session, Attempt and Review, and the totals', async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  const cost = found(page.container, '[aria-label="Cost"]');
+  const text = cost.textContent ?? '';
+  for (const expected of ['Planning', 'Attempts', 'Reviews', 'Total', '~$2.10']) {
+    assert.ok(text.includes(expected), `the Cost section shows "${expected}": ${text}`);
+  }
+
+  const session = found(cost, '[data-session="ses_50"]');
+  assert.ok(session.textContent?.includes('triage'), session.textContent ?? '');
+  assert.ok(session.textContent?.includes('~$0.40'), session.textContent ?? '');
+
+  const first = found(page.container, '[data-attempt="att_50a"]');
+  assert.ok(first.textContent?.includes('~$0.50'), `the Attempt shows its cost: ${first.textContent ?? ''}`);
+  assert.ok(first.textContent?.includes('~$0.60'), `the Review shows its cost: ${first.textContent ?? ''}`);
   await page.unmount();
 });
 

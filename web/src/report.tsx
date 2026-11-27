@@ -10,7 +10,7 @@ import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { GRADE_TEXT, GradeText } from './ticket-parts.tsx';
-import { reportQuery, type Cost, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
+import { reportQuery, type Cost, type MapCostRow, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
 
 /** A Grade column's header, in the Grade's own colour; the other columns keep theirs. */
 function gradeHeader(key: keyof TierRow): string | undefined {
@@ -86,6 +86,7 @@ export function ReportView({
         <p>{planningText(data.planning)}</p>
       </div>
       <Tickets tickets={data.tickets} tier={tier} onTier={onTier} />
+      <Maps maps={data.maps} />
     </div>
   );
 }
@@ -312,7 +313,10 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
   );
 }
 
-/** Each Ticket's score, its way through the Tiers, and each cost part with the winner's in brackets. */
+/**
+ * Each Ticket's score, its way through the Tiers, and its total cost with the same figures part by
+ * part. The winning Attempt is kept beside them, still Attempt-only.
+ */
 function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: string | null; onTier: (tier: string | null) => void }) {
   const shown = tier === null ? tickets : tickets.filter((ticket) => ticket.path.some((step) => step.rowName === tier));
   return (
@@ -347,6 +351,10 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                   <NotionalInfo />
                 </span>
               </TableHead>
+              <TableHead>Planning</TableHead>
+              <TableHead>Attempts</TableHead>
+              <TableHead>Reviews</TableHead>
+              <TableHead>Winner</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -386,14 +394,27 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                 <TableCell
                   title={
                     ticket.cost.sevenDayMeasured === 0
-                      ? 'No status-line quota sample covered this Ticket’s Attempts, so the dash is missing data, not zero.'
+                      ? 'No status-line quota sample covered this Ticket’s parts, so the dash is missing data, not zero.'
                       : undefined
                   }
                 >
-                  {withWinner(ticket, (cost) => quota(cost.sevenDayPct))}
+                  {quota(ticket.cost.sevenDayPct)}
                 </TableCell>
-                <TableCell>{withWinner(ticket, (cost) => usd(cost.deepseekUSD))}</TableCell>
-                <TableCell>{withWinner(ticket, (cost) => notional(cost.notionalCostUSD))}</TableCell>
+                <TableCell>{usd(ticket.cost.deepseekUSD)}</TableCell>
+                <TableCell>{notional(ticket.cost.notionalCostUSD)}</TableCell>
+                <TableCell>{costText(ticket.parts.planning)}</TableCell>
+                <TableCell>{costText(ticket.parts.attempts)}</TableCell>
+                <TableCell>{costText(ticket.parts.reviews)}</TableCell>
+                <TableCell>
+                  {ticket.winning === null ? (
+                    <span className="muted">-</span>
+                  ) : (
+                    <>
+                      <span>{ticket.winning.rowName}</span>
+                      <span className="muted block text-xs">{costText(ticket.winning.cost)}</span>
+                    </>
+                  )}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -401,6 +422,59 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
       )}
     </section>
   );
+}
+
+/** Each Wayfinder map's Planning cost, one row per map with a session in the window. */
+function Maps({ maps }: { maps: MapCostRow[] }) {
+  if (maps.length === 0) return null;
+  return (
+    <section className="space-y-2">
+      <h2>Map cost</h2>
+      <p className="muted text-sm">
+        Each Wayfinder map with a Planning session in the window, over all its Planning sessions. It is never part of a
+        Ticket&rsquo;s cost.
+      </p>
+      <Table className="maps">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Map</TableHead>
+            <TableHead>Title</TableHead>
+            <TableHead>Sessions</TableHead>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">
+                7d quota
+                <QuotaInfo />
+              </span>
+            </TableHead>
+            <TableHead>DeepSeek $</TableHead>
+            <TableHead>
+              <span className="inline-flex items-center gap-1">
+                ~notional $
+                <NotionalInfo />
+              </span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {maps.map((row) => (
+            <TableRow key={row.map}>
+              <TableCell className="font-medium">{row.map}</TableCell>
+              <TableCell className="min-w-40 max-w-80 whitespace-normal">{row.title ?? '-'}</TableCell>
+              <TableCell>{row.sessions}</TableCell>
+              <TableCell>{quota(row.cost.sevenDayPct)}</TableCell>
+              <TableCell>{usd(row.cost.deepseekUSD)}</TableCell>
+              <TableCell>{notional(row.cost.notionalCostUSD)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </section>
+  );
+}
+
+/** One cost's three parts, in the order the columns give them. */
+function costText(cost: Cost): string {
+  return `${quota(cost.sevenDayPct)} · ${usd(cost.deepseekUSD)} · ${notional(cost.notionalCostUSD)}`;
 }
 
 /** What a dash in the quota column means: no status-line sample covered the Attempt. */
@@ -427,14 +501,6 @@ function NotionalInfo() {
       </span>
     </InfoTip>
   );
-}
-
-/**
- * The Ticket's total, then the winning Attempt's part in brackets once one has won. A Ticket
- * with a single Attempt needs no bracket: the total is that Attempt's figure.
- */
-function withWinner(ticket: TicketCostRow, part: (cost: Cost) => string): string {
-  return ticket.winning === null || ticket.attempts < 2 ? part(ticket.cost) : `${part(ticket.cost)} (${part(ticket.winning.cost)})`;
 }
 
 function day(iso: string): string {
