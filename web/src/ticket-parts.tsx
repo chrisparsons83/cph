@@ -1,4 +1,4 @@
-import type { BoardTicket, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
+import type { BoardTicket, Grade, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { DropdownMenu, DropdownMenuItem } from './components/ui/dropdown-menu.tsx';
 import { cn } from './lib/utils.ts';
@@ -198,11 +198,12 @@ export const STAGE_EDGE: Record<BoardTicket['stage'], string> = {
   merged: 'border-l-stage-merged',
 };
 
-const GRADE_TEXT: Record<string, string> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
+/** A Grade's own colour: clean green, assisted amber, failed red. */
+export const GRADE_TEXT: Record<Grade, string> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
 
-/** A Grade in its own colour: clean green, assisted amber, failed red. */
-export function GradeText({ grade, className }: { grade: string | null; className?: string }) {
-  return <span className={cn(grade === null ? 'text-muted-foreground' : GRADE_TEXT[grade], className)}>{grade ?? 'ungraded'}</span>;
+/** A Grade in its own colour. */
+export function GradeText({ grade }: { grade: Grade | null }) {
+  return <span className={grade === null ? 'text-muted-foreground' : GRADE_TEXT[grade]}>{grade ?? 'ungraded'}</span>;
 }
 
 /**

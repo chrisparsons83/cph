@@ -9,11 +9,13 @@ import { Button, buttonVariants } from './components/ui/button.tsx';
 import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
-import { GradeText } from './ticket-parts.tsx';
+import { GRADE_TEXT, GradeText } from './ticket-parts.tsx';
 import { reportQuery, type Cost, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
 
-/** The Grade columns' headers in the Grade's own colour. */
-const GRADE_HEAD: Partial<Record<keyof TierRow, string>> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
+/** A Grade column's header, in the Grade's own colour; the other columns keep theirs. */
+function gradeHeader(key: keyof TierRow): string | undefined {
+  return key === 'clean' || key === 'assisted' || key === 'failed' ? GRADE_TEXT[key] : undefined;
+}
 
 /** The windows offered, in days; any other `?days=` is offered too while it is current. */
 const WINDOWS = [7, 14, 30, 90];
@@ -272,7 +274,7 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
           <TableHead>Tier</TableHead>
           <TableHead>Model</TableHead>
           {COUNT_COLUMNS.map(([key, label]) => (
-            <TableHead key={key} className={GRADE_HEAD[key]}>
+            <TableHead key={key} className={gradeHeader(key)}>
               {label}
             </TableHead>
           ))}

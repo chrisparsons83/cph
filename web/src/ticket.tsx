@@ -236,9 +236,9 @@ function ReviewLine({ review }: { review: TicketReview }) {
         `in flight for ${duration(review.elapsedMs)}`
       ) : (
         <>
-            <GradeText grade={review.grade} />, took {duration(review.elapsedMs)}
-          </>
-        )}
+          <GradeText grade={review.grade} />, took {duration(review.elapsedMs)}
+        </>
+      )}
       {result !== null && (
         <span>
           {' '}
