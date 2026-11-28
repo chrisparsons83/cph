@@ -53,15 +53,15 @@ type Compare = (actual: unknown, expected: unknown) => boolean;
 const sameNode: Compare = (actual, expected) =>
   Object.is(actual, expected) || (isNode(actual) && isNode(expected) && actual.isEqualNode(expected));
 
-const COMPARISONS: Record<string, { passes: Compare; strict: Compare | null; says: string }> = {
-  equal: { passes: (a, b) => a == b, strict: Object.is, says: 'equal' },
-  notEqual: { passes: (a, b) => a != b, strict: (a, b) => !Object.is(a, b), says: 'not equal' },
-  strictEqual: { passes: Object.is, strict: null, says: 'strictly equal' },
-  notStrictEqual: { passes: (a, b) => !Object.is(a, b), strict: null, says: 'not strictly equal' },
-  deepEqual: { passes: sameNode, strict: null, says: 'deep-equal' },
-  deepStrictEqual: { passes: sameNode, strict: null, says: 'strictly deep-equal' },
-  notDeepEqual: { passes: (a, b) => !sameNode(a, b), strict: null, says: 'not deep-equal' },
-  notDeepStrictEqual: { passes: (a, b) => !sameNode(a, b), strict: null, says: 'not strictly deep-equal' },
+const COMPARISONS: Record<string, { passes: Compare; strict: Compare | null; phrase: string }> = {
+  equal: { passes: (a, b) => a == b, strict: Object.is, phrase: 'equal' },
+  notEqual: { passes: (a, b) => a != b, strict: (a, b) => !Object.is(a, b), phrase: 'not equal' },
+  strictEqual: { passes: Object.is, strict: null, phrase: 'strictly equal' },
+  notStrictEqual: { passes: (a, b) => !Object.is(a, b), strict: null, phrase: 'not strictly equal' },
+  deepEqual: { passes: sameNode, strict: null, phrase: 'deep-equal' },
+  deepStrictEqual: { passes: sameNode, strict: null, phrase: 'strictly deep-equal' },
+  notDeepEqual: { passes: (a, b) => !sameNode(a, b), strict: null, phrase: 'not deep-equal' },
+  notDeepStrictEqual: { passes: (a, b) => !sameNode(a, b), strict: null, phrase: 'not strictly deep-equal' },
 };
 
 function patch(target: Record<string, unknown>, strictMode: boolean): void {
@@ -80,7 +80,7 @@ function patch(target: Record<string, unknown>, strictMode: boolean): void {
         throw message;
       }
       throw new assert.AssertionError({
-        message: message ?? `Expected values to be ${comparison.says}:\n\n${describe(actual)}\n\nshould be ${comparison.says} to\n\n${describe(expected)}\n`,
+        message: message ?? `Expected values to be ${comparison.phrase}:\n\n${describe(actual)}\n\nshould be ${comparison.phrase} to\n\n${describe(expected)}\n`,
         actual: describe(actual),
         expected: describe(expected),
         operator: name,

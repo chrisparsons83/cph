@@ -23,7 +23,7 @@ export function spawnCapped(command: string, args: readonly string[], options: I
   }
 
   const busEnv = withUserBus(env);
-  if (!systemdScopesWork(busEnv, options.cwd)) {
+  if (!probeSystemd(busEnv, options.cwd)) {
     process.stderr.write(`cph: systemd-run --user is unavailable; launching ${basename(command)} without a memory cap\n`);
     return spawnInherited(command, args, options);
   }
@@ -65,7 +65,12 @@ function withUserBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
-function systemdScopesWork(env: NodeJS.ProcessEnv, cwd: string | undefined): boolean {
+/** Whether a capped launch can start here; the tests that need a working scope skip when it cannot. */
+export function systemdScopesWork(): boolean {
+  return probeSystemd(withUserBus(process.env), undefined);
+}
+
+function probeSystemd(env: NodeJS.ProcessEnv, cwd: string | undefined): boolean {
   try {
     return captureCommand('systemd-run', ['--user', '--scope', '--quiet', '--', 'true'], { env, cwd, timeoutMs: 5_000 }).status === 0;
   } catch {

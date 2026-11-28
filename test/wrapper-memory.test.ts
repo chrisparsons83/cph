@@ -43,6 +43,30 @@ test('a Harness that allocates without limit is killed at CPH_AGENT_MEMORY_MAX a
   assert.equal(result.code, 137, result.output);
 });
 
+test('a launch caps cph.slice at CPH_SLICE_MEMORY_MAX, with off leaving the total uncapped', { skip: NO_SYSTEMD }, async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const capped = await env.runWrapper({
+    args: ORCA_ARGS,
+    env: { ORCA_WORKTREE_ID: undefined, CPH_AGENT_MEMORY_MAX: '6G', CPH_SLICE_MEMORY_MAX: '7G' },
+  });
+  const uncapped = await env.runWrapper({
+    args: ORCA_ARGS,
+    env: { ORCA_WORKTREE_ID: undefined, CPH_AGENT_MEMORY_MAX: '6G', CPH_SLICE_MEMORY_MAX: 'off' },
+  });
+
+  assert.equal(capped.code, 0, capped.output);
+  assert.equal(uncapped.code, 0, uncapped.output);
+  assert.deepEqual(
+    env.logs('systemctl').map((call) => call.argv),
+    [
+      ['--user', 'set-property', '--runtime', 'cph.slice', 'MemoryMax=7G'],
+      ['--user', 'set-property', '--runtime', 'cph.slice', 'MemoryMax=infinity'],
+    ],
+  );
+});
+
 test('a wsl.exe launch with no user-bus variables still runs capped, and the Harness sees them set', { skip: NO_SYSTEMD }, async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

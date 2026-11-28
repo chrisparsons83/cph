@@ -27,6 +27,25 @@ test('scripts/capped runs its command inside cph.slice and passes its exit code 
   assert.equal(result.stderr, '');
 });
 
+test('scripts/capped caps cph.slice at CPH_SLICE_MEMORY_MAX, with off leaving the total uncapped', { skip: !systemdScopesWork() && 'no systemd --user here' }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cph-capped-slice-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'systemctl.log');
+  writeFileSync(join(root, 'systemctl'), `#!/bin/sh\necho "$*" >> '${log}'\nexit 0\n`);
+  chmodSync(join(root, 'systemctl'), 0o755);
+  const env = { ...process.env, PATH: [root, process.env['PATH'] ?? ''].join(delimiter) };
+
+  const capped = spawnSync(CAPPED, ['200M', '--', 'true'], { encoding: 'utf8', env: { ...env, CPH_SLICE_MEMORY_MAX: '7G' } });
+  const uncapped = spawnSync(CAPPED, ['200M', '--', 'true'], { encoding: 'utf8', env: { ...env, CPH_SLICE_MEMORY_MAX: 'off' } });
+
+  assert.equal(capped.status, 0, capped.stderr);
+  assert.equal(uncapped.status, 0, uncapped.stderr);
+  assert.equal(
+    readFileSync(log, 'utf8'),
+    '--user set-property --runtime cph.slice MemoryMax=7G\n--user set-property --runtime cph.slice MemoryMax=infinity\n',
+  );
+});
+
 test('with no systemd-run on PATH at all, scripts/capped warns once and runs the command directly, once', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cph-capped-missing-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

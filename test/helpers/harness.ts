@@ -18,6 +18,8 @@ import { zstdDecompressSync } from 'node:zlib';
 
 import pty from 'node-pty';
 
+import { ALLOCATE_FOREVER } from './memory.js';
+
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
 export const WRAPPER_PATH = join(REPO_ROOT, 'dist', 'wrapper-claude.js');
@@ -183,6 +185,7 @@ export function createTestEnv(): TestEnv {
   writeExecutable(realBin, 'claude');
   writeExecutable(realBin, 'dsh-tui');
   writeExecutable(bin, 'browser');
+  writeExecutable(bin, 'systemctl');
 
   function execGit(args: string[], cwd: string): string {
     return execFileSync(REAL_GIT, args, {
@@ -702,8 +705,7 @@ if (name === 'claude') {
   }
   if (process.env.STUB_CLAUDE_ALLOCATE) {
     // A runaway Harness: allocate Buffers until something kills it.
-    const kept = [];
-    for (;;) kept.push(Buffer.alloc(1 << 20, 1));
+    ${ALLOCATE_FOREVER}
   }
   if (process.env.STUB_CLAUDE_UNTIL_FILE) {
     // Stay running until the test creates the file, like a Harness the human later quits.
@@ -727,6 +729,9 @@ if (name === 'claude') {
 } else if (name === 'systemd-run') {
   // As on a machine with no user bus: the probe fails, and nothing may launch through it.
   fail('Failed to connect to user scope bus via local transport');
+} else if (name === 'systemctl') {
+  // The wrapper caps cph.slice through systemctl; the stub keeps the tests off the real slice.
+  process.exit(0);
 } else if (name === 'dsh-tui') {
   if (args.includes('--version')) {
     process.stdout.write(read('dsh-version.txt'));
