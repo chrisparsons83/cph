@@ -110,20 +110,6 @@ export function IdeaPage({ repo }: { repo: string }) {
   );
 }
 
-/** What the board says about the issue the New idea page just made. */
-export function CreatedNotice({ repo, created }: { repo: string; created: PageIdeaResult }) {
-  const { number, failed } = created;
-  return (
-    <>
-      Created{' '}
-      <Link to="/projects/$owner/$repo/tickets/$number" params={{ ...repoParams(repo), number: String(number) }}>
-        #{number}
-      </Link>
-      {failed.length > 0 && `, ${failed.length} ${failed.length === 1 ? 'attachment' : 'attachments'} failed: ${failed.join(', ')}`}
-    </>
-  );
-}
-
 interface Attached {
   id: number;
   file: File;

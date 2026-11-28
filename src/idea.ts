@@ -9,12 +9,18 @@ import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 const LABEL = 'needs-triage';
 
 /** The first `gh` with `issue create --attach`. */
-const ATTACH_GH = { major: 2, minor: 99 };
+const MIN_ATTACH_GH = { major: 2, minor: 99 };
 
 export interface Attachment {
   /** The file's own name, with no directory. */
   name: string;
   data: Buffer;
+}
+
+/** One attachment and the temp file holding it, which `gh` uploads together. */
+interface WrittenAttachment {
+  attachment: Attachment;
+  path: string;
 }
 
 export interface Idea {
@@ -60,25 +66,25 @@ function requireAttachingGh(options: IdeaOptions): void {
   if (version === undefined) {
     return;
   }
-  if (Number(major) < ATTACH_GH.major || (Number(major) === ATTACH_GH.major && Number(minor) < ATTACH_GH.minor)) {
+  if (Number(major) < MIN_ATTACH_GH.major || (Number(major) === MIN_ATTACH_GH.major && Number(minor) < MIN_ATTACH_GH.minor)) {
     throw new CphError(
-      `attaching files needs gh ${ATTACH_GH.major}.${ATTACH_GH.minor} or newer, and this machine has gh ${version}; upgrade gh, or remove the attachments`,
+      `attaching files needs gh ${MIN_ATTACH_GH.major}.${MIN_ATTACH_GH.minor} or newer, and this machine has gh ${version}; upgrade gh, or remove the attachments`,
     );
   }
 }
 
 /** One directory each, so files that share a name (every pasted screenshot) keep it. */
-function writeAttachments(directory: string, attachments: readonly Attachment[]): string[] {
-  return attachments.map(({ name, data }, index) => {
+function writeAttachments(directory: string, attachments: readonly Attachment[]): WrittenAttachment[] {
+  return attachments.map((attachment, index) => {
     const own = join(directory, String(index));
     mkdirSync(own);
-    const path = join(own, name);
-    writeFileSync(path, data);
-    return path;
+    const path = join(own, attachment.name);
+    writeFileSync(path, attachment.data);
+    return { attachment, path };
   });
 }
 
-function fileIssue(idea: Idea, files: readonly string[], options: IdeaOptions): CreatedIdea {
+function fileIssue(idea: Idea, written: readonly WrittenAttachment[], options: IdeaOptions): CreatedIdea {
   const ghOptions = { cwd: options.cwd, env: options.env, timeoutMs: 60_000 };
   // `--label` fails on a label the repo doesn't have yet. gh refuses to create one that
   // already exists, which is fine.
@@ -87,7 +93,7 @@ function fileIssue(idea: Idea, files: readonly string[], options: IdeaOptions): 
     'gh',
     [
       'issue', 'create', '--repo', idea.repo, '--title', idea.title, '--body', idea.description, '--label', LABEL,
-      ...files.flatMap((file) => ['--attach', file]),
+      ...written.flatMap(({ path }) => ['--attach', path]),
     ],
     // A video near GitHub's limit takes minutes to upload.
     { ...ghOptions, timeoutMs: 10 * 60_000 },
@@ -96,9 +102,9 @@ function fileIssue(idea: Idea, files: readonly string[], options: IdeaOptions): 
   // invite a second one.
   const created = /(https:\/\/\S+\/issues\/(\d+))/.exec(result.stdout);
   if (created === null) {
-    throw new CphError(`gh could not create the issue: ${withFileNames(result.stderr.trim(), idea.attachments, files)}`);
+    throw new CphError(`gh could not create the issue: ${withAttachmentNames(result.stderr.trim(), written)}`);
   }
-  const failed = result.status === 0 ? [] : failedNames(result.stderr, idea.attachments, files);
+  const failed = result.status === 0 ? [] : failedNames(result.stderr, written);
   return { number: Number(created[2]), url: created[1]!, failed };
 }
 
@@ -106,12 +112,12 @@ function fileIssue(idea: Idea, files: readonly string[], options: IdeaOptions): 
  * `gh` uploads in order and stops at the first failure, naming that file, so it and every file
  * after it are missing. If it names none, no file can be said to have made it.
  */
-function failedNames(stderr: string, attachments: readonly Attachment[], files: readonly string[]): string[] {
-  const first = files.findIndex((file) => stderr.includes(file));
-  return attachments.slice(Math.max(first, 0)).map(({ name }) => name);
+function failedNames(stderr: string, written: readonly WrittenAttachment[]): string[] {
+  const first = written.findIndex(({ path }) => stderr.includes(path));
+  return written.slice(Math.max(first, 0)).map(({ attachment }) => attachment.name);
 }
 
 /** What `gh` said, with each temp path put back to the name the human knows the file by. */
-function withFileNames(text: string, attachments: readonly Attachment[], files: readonly string[]): string {
-  return files.reduce((said, file, index) => said.replaceAll(file, attachments[index]!.name), text);
+function withAttachmentNames(text: string, written: readonly WrittenAttachment[]): string {
+  return written.reduce((said, { attachment, path }) => said.replaceAll(path, attachment.name), text);
 }

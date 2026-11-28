@@ -10,6 +10,7 @@ import {
   type BoardContainer,
   type BoardTicket,
   type BuildKind,
+  type PageIdeaResult,
   type PageLaunchResult,
   type PagePlanningRequest,
 } from './api.ts';
@@ -17,7 +18,6 @@ import { AttemptPanel, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
-import { CreatedNotice } from './idea.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { cn } from './lib/utils.ts';
@@ -161,6 +161,20 @@ function TicketCard({
 
 function Notice({ children }: { children: ReactNode }) {
   return <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{children}</p>;
+}
+
+/** What the board says about the issue the New idea page just made. */
+function CreatedNotice({ repo, created }: { repo: string; created: PageIdeaResult }) {
+  const { number, failed } = created;
+  return (
+    <>
+      Created{' '}
+      <Link to="/projects/$owner/$repo/tickets/$number" params={{ ...repoParams(repo), number: String(number) }}>
+        #{number}
+      </Link>
+      {failed.length > 0 && `, ${failed.length} ${failed.length === 1 ? 'attachment' : 'attachments'} failed: ${failed.join(', ')}`}
+    </>
+  );
 }
 
 /** The board's own actions: write up a New idea, triage the queue, or sweep. */
