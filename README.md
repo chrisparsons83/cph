@@ -141,10 +141,20 @@ Launching goes through the launch planner, which asks Orca to create the worktre
 project's repo (`--repo id:<orca repo> --activate`), or, for an Implement after a grill, to open a
 tab in the grill's worktree.
 
+**New idea**, on the board's toolbar, opens the New idea page
+(`/projects/<owner>/<repo>/tickets/new`): a title, an optional description, and images or video,
+picked or pasted. It starts no Planning session and logs no event. The server writes the
+attachments to a temp dir, creates the `needs-triage` label if the repo lacks it, runs
+`gh issue create --repo <repo> --title … --body … --label needs-triage --attach <file>…` (`gh`
+appends the attachments after the description), then deletes the temp files. Attaching needs
+`gh` 2.99 or newer. The page refuses images over 10 MB and videos over 100 MB, and the server
+reads at most 150 MB in one request, base64 included. The page then returns to the board with
+**Created #N**. If an attachment fails to upload after an earlier one made it, the issue still
+exists, and the notice names the files it lacks; if the first one fails, no issue is created and
+the page keeps what was written.
+
 The **Planning** buttons start Planning sessions on the fixed Planning Route (`planning` in the
-config), with no launch view: there is nothing to route. **New idea** creates a fresh worktree
-with no issue (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
-new-idea-<time> --json`), then starts `/grill-with-docs` in it with `orca-ide agent launch`.
+config), with no launch view: there is nothing to route.
 
 A Planning card, and a Planning Ticket's detail page, carry a **Plan** overflow menu with three
 actions. **Triage** (`/triage N`) creates no worktree: it opens a terminal in the project's main
@@ -180,7 +190,9 @@ sits under; a map or spec answers 404),
 `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
-`POST /api/planning` (`{ button: new-idea|grill|grill-issue|triage|wayfinder, repo, issue?, map? }`),
+`POST /api/planning` (`{ button: grill|grill-issue|triage|wayfinder, repo, issue?, map? }`),
+`POST /api/idea` (`{ repo, title, description?, attachments?: [{ name, data }] }`, `data` in
+base64),
 `POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
 `POST /api/escalate` (`{ attempt, to?, note? }`),
 `POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`),

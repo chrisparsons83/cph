@@ -18,6 +18,7 @@ import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts'
 import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { ProjectBoard, ProjectMaps } from './board.tsx';
+import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
 import { CardActions, type CardAction } from './ticket-parts.tsx';
@@ -53,6 +54,18 @@ const ticketRoute = createRoute({
 function Ticket() {
   const { owner, repo, number } = ticketRoute.useParams();
   return <TicketPage key={`${owner}/${repo}#${number}`} repo={`${owner}/${repo}`} issue={Number(number)} />;
+}
+
+/** A static path, so the router prefers it to the Ticket route's `$number`. */
+const ideaRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/projects/$owner/$repo/tickets/new',
+  component: Idea,
+});
+
+function Idea() {
+  const { owner, repo } = ideaRoute.useParams();
+  return <IdeaPage key={`${owner}/${repo}`} repo={`${owner}/${repo}`} />;
 }
 
 const mapsRoute = createRoute({
@@ -103,7 +116,7 @@ function Report() {
   );
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ticketRoute, mapsRoute, recentRoute, reportRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ideaRoute, ticketRoute, mapsRoute, recentRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });

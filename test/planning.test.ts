@@ -178,29 +178,6 @@ test('the Grill button on a wayfinder ticket starts /wayfinder <map> <ticket> in
   assert.equal(pending?.['key'], 'acme/widgets#5');
 });
 
-test('the New idea button starts /grill-with-docs in a fresh worktree with no issue', async (t) => {
-  const env = createTestEnv();
-  t.after(() => env.cleanup());
-  addProject(env);
-
-  const result = await launchPlanning(env, { button: 'new-idea', repo: 'acme/widgets' });
-
-  assert.deepEqual(result, { kind: 'grill', repo: 'acme/widgets', issue: null, route: PLANNING, prompt: '/grill-with-docs' });
-  const [create] = orcaCalls(env, 'worktree', 'create');
-  assert.ok(create, 'a worktree was created');
-  assert.ok(!create.argv.includes('--issue'), 'with no issue');
-  assert.ok(!create.argv.includes('--agent'), 'the agent starts only once its record is written');
-  assert.match(create.argv[create.argv.indexOf('--name') + 1] ?? '', /^new-idea-/);
-  // The stub Orca creates the worktree at the test worktree's path.
-  assert.deepEqual(orcaCalls(env, 'agent', 'launch').map((call) => call.argv), [
-    ['agent', 'launch', '--agent', 'claude', '--worktree', `path:${env.worktree}`, '--surface', 'terminal', '--prompt', '/grill-with-docs', '--focus'],
-  ]);
-  const [pending] = env.readPendingLaunches();
-  assert.equal(pending?.['kind'], 'grill');
-  assert.equal(pending?.['issue'], null);
-  assert.equal(pending?.['key'], `worktree:${env.worktree}`);
-});
-
 test('the wrapper runs a Grill on a wayfinder ticket as a Planning session, never an Attempt', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -247,6 +224,7 @@ test('Planning launches the page can\'t start are refused and leave no record', 
   const ui = await env.startUi();
   for (const body of [
     { button: 'nope', repo: 'acme/widgets' },
+    { button: 'new-idea', repo: 'acme/widgets' },
     { button: 'triage', repo: 'acme/elsewhere' },
     { button: 'grill', repo: 'acme/widgets', issue: 5 },
     { button: 'grill', repo: 'acme/widgets', map: 1 },

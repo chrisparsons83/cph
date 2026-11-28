@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import {
@@ -10,6 +10,7 @@ import {
   type BoardContainer,
   type BoardTicket,
   type BuildKind,
+  type PageIdeaResult,
   type PageLaunchResult,
   type PagePlanningRequest,
 } from './api.ts';
@@ -57,8 +58,9 @@ export function ProjectBoard({ repo }: { repo: string }) {
   const { data, error } = useQuery(boardQuery(repo));
   const invalidate = useInvalidateAfterAction();
   const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
-  /** What the last action started, until the next one. */
-  const [notice, setNotice] = useState<string | null>(null);
+  const created = useLocation({ select: (location) => location.state.created });
+  /** What the last action did, until the next one; at first, the New idea that led back here. */
+  const [notice, setNotice] = useState<ReactNode>(() => (created === undefined ? null : <CreatedNotice repo={repo} created={created} />));
   /** The one stage the list is narrowed to, or null for all of them. */
   const [stage, setStage] = useState<BoardTicket['stage'] | null>(null);
   const planning = useMutation({
@@ -161,7 +163,21 @@ function Notice({ children }: { children: ReactNode }) {
   return <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{children}</p>;
 }
 
-/** The board's own actions: start Planning work, open the Maps and specs page, or sweep. */
+/** What the board says about the issue the New idea page just made. */
+function CreatedNotice({ repo, created }: { repo: string; created: PageIdeaResult }) {
+  const { number, failed } = created;
+  return (
+    <>
+      Created{' '}
+      <Link to="/projects/$owner/$repo/tickets/$number" params={{ ...repoParams(repo), number: String(number) }}>
+        #{number}
+      </Link>
+      {failed.length > 0 && `, ${failed.length} ${failed.length === 1 ? 'attachment' : 'attachments'} failed: ${failed.join(', ')}`}
+    </>
+  );
+}
+
+/** The board's own actions: write up a New idea, triage the queue, or sweep. */
 function BoardToolbar({
   repo,
   asOf,
@@ -171,9 +187,15 @@ function BoardToolbar({
   asOf: string | null;
   onPlan: Plan;
 }) {
+  const navigate = useNavigate();
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" aria-label="New idea" onClick={() => onPlan({ button: 'new-idea' })}>
+      <Button
+        type="button"
+        size="sm"
+        aria-label="New idea"
+        onClick={() => void navigate({ to: '/projects/$owner/$repo/tickets/new', params: repoParams(repo) })}
+      >
         New idea
       </Button>
       <Button type="button" variant="outline" size="sm" aria-label="Triage queue" onClick={() => onPlan({ button: 'triage' })}>

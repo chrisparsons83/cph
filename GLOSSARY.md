@@ -51,6 +51,10 @@ The page for one Ticket at `/projects/:owner/:repo/tickets/:number`, holding its
 Review and PR history and every action form, whether or not the Project board still shows it.
 _Avoid_: Ticket page, issue page
 
+**New idea page**:
+The page at `/projects/:owner/:repo/tickets/new` where the human writes up an idea, with any images or video, as a new issue labelled `needs-triage`. It starts no Planning session; the issue joins the Project board in Planning.
+_Avoid_: New issue form, idea dialog
+
 **Ticket stage**:
 One position a Ticket has reached on the Project board: Planning, Ready, Implementing, In review, PR open or Merged. It is read from the Ticket's labels and its Attempts, Review and PR, never stored.
 _Avoid_: Stage (bare), column, lane, status
