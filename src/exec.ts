@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { constants } from 'node:os';
 
 import { CphError } from './errors.js';
 
@@ -66,10 +67,16 @@ export function spawnInherited(
     child.once('error', (error) => {
       reject(new CphError(`cannot start ${command}: ${error.message}`));
     });
-    child.once('close', (code) => {
-      resolve(code ?? 1);
+    child.once('close', (code, signal) => {
+      resolve(code ?? exitCodeOf(signal));
     });
   });
+}
+
+/** A process ended by a signal exits as a shell would report it: 128 + the signal (137 for SIGKILL). */
+function exitCodeOf(signal: NodeJS.Signals | null): number {
+  const number = signal === null ? undefined : constants.signals[signal];
+  return number === undefined ? 1 : 128 + number;
 }
 
 /** Runs a command and returns null instead of throwing when it exits non-zero. */

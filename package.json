@@ -20,8 +20,8 @@
     "build": "tsc -p tsconfig.json && chmod +x dist/cli.js dist/wrapper-claude.js dist/wrapper-dsh.js && vite build --config web/vite.config.ts --logLevel warn",
     "dev": "tsx watch src/cli.ts ui --dev --no-open",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p web/tsconfig.json",
-    "test": "pnpm build && node --import tsx --test test/*.test.ts && pnpm test:web",
-    "test:web": "vite build --config web/vite.config.ts --logLevel warn && NODE_ENV=test TSX_TSCONFIG_PATH=web/tsconfig.json node --conditions=browser --import tsx --test web/test/*.test.tsx"
+    "test": "pnpm build && scripts/capped 3G -- node --import tsx --test --test-timeout=15000 test/*.test.ts && pnpm test:web",
+    "test:web": "vite build --config web/vite.config.ts --logLevel warn && NODE_ENV=test TSX_TSCONFIG_PATH=web/tsconfig.json scripts/capped 3G -- node --conditions=browser --import tsx --test --test-timeout=15000 web/test/*.test.tsx"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",

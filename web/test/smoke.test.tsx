@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { registerDom, unregisterDom } from './dom.ts';
 
 const BUILT_INDEX = fileURLToPath(new URL('../../dist/web/index.html', import.meta.url));
 
@@ -624,7 +624,7 @@ const fetched: string[] = [];
 
 before(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  GlobalRegistrator.register({ url: 'http://127.0.0.1:4747/' });
+  registerDom();
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname + input.search : input.url;
     if (init?.method === 'POST') {
@@ -683,7 +683,7 @@ before(() => {
 });
 
 after(async () => {
-  await GlobalRegistrator.unregister();
+  await unregisterDom();
 });
 
 async function waitForText(text: string): Promise<void> {

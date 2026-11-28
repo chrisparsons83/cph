@@ -13,6 +13,7 @@ import { askEndMenu, HANGUP } from './end-menu.js';
 import { CphError, messageOf } from './errors.js';
 import type { LaunchOptions } from './launch.js';
 import { spawnInherited } from './exec.js';
+import { spawnCapped } from './memory-cap.js';
 import { readHandoff, type HandoffCommit } from './commits.js';
 import { readGitContext, readHead, type GitContext } from './git.js';
 import { applyClaudeProfile, findRealBinary, readHarnessVersion } from './harness.js';
@@ -173,7 +174,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
     findRealBinary(HARNESS_BINARY[harness], selfPath, env);
 
   // Orca also runs the override for agent detection and commit/PR messages. Those must see
-  // the real binary and nothing else.
+  // the real binary and nothing else, uncapped. Every TTY launch below runs capped.
   if (!stdinIsTTY || !stdoutIsTTY) {
     return spawnInherited(realBinary(invokedHarness), argv, { cwd, env });
   }
@@ -181,7 +182,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   // An override bypasses Orca's `claude` shell function, so apply its profile choice here.
   const invokedEnv = invokedHarness === 'claude-code' ? applyClaudeProfile(env) : env;
   const passThrough = (): Promise<number> =>
-    spawnInherited(realBinary(invokedHarness), argv, { cwd, env: invokedEnv });
+    spawnCapped(realBinary(invokedHarness), argv, { cwd, env: invokedEnv });
 
   if (!env['ORCA_WORKTREE_ID']) {
     return passThrough();
@@ -542,13 +543,13 @@ interface HarnessLaunch {
 function spawnHarness(launch: HarnessLaunch): Promise<number> {
   const { route, binary, env, sessionId, prompt, argv, invokedHarness, cwd, onSpawn } = launch;
   if (route.harness === 'claude-code' && sessionId !== null) {
-    return spawnInherited(binary, claudeLaunchArgs(route, sessionId, prompt, argv, invokedHarness), {
+    return spawnCapped(binary, claudeLaunchArgs(route, sessionId, prompt, argv, invokedHarness), {
       cwd,
       env: { ...env, CLAUDE_CODE_EFFORT_LEVEL: route.effort },
       onSpawn,
     });
   }
-  return spawnInherited(binary, dshLaunchArgs(prompt), { cwd, env, onSpawn });
+  return spawnCapped(binary, dshLaunchArgs(prompt), { cwd, env, onSpawn });
 }
 
 /** Claude Code's pinned Route, keeping only the launch arguments Orca meant for it. */
