@@ -209,9 +209,9 @@ export interface ReportModel {
    * Attempts with no Review yet, whenever they started.
    */
   needsYou: NeedsYouItem[];
-  /** Part of Needs you: Attempts started in the window whose Grade v1 and Grader verdict disagree. */
+  /** Part of Needs you: Grader disagreements with no Grade ruling, whenever the Attempts started. */
   disagreements: Disagreement[];
-  /** Part of Needs you: Attempts started in the window with environment Blame. */
+  /** Part of Needs you: Retro candidates with no Retro session or Skip, whenever they started. */
   retroCandidates: RetroCandidate[];
   /** Part of Needs you: gradable Attempts with a transcript and no verdict at the current prompt version, whenever they started. */
   ungraded: number;
@@ -294,11 +294,12 @@ export function buildReport(
     ladderVersion: config.version,
     priceTable: { version: DEEPSEEK_PRICES.version, checkedOn: DEEPSEEK_PRICES.checkedOn },
     needsYou,
-    disagreements: inWindow.flatMap((attempt) => {
+    // These two stay listed until I clear them, so the window never drops one.
+    disagreements: projection.attempts.flatMap((attempt) => {
       const disagreement = openDisagreement(attempt);
       return disagreement === null ? [] : [{ attempt: attempt.id, ticket: attempt.ticket, tier: attempt.tier, ...disagreement }];
     }),
-    retroCandidates: inWindow.flatMap((attempt) => {
+    retroCandidates: projection.attempts.flatMap((attempt) => {
       const retro = openRetroCandidate(attempt);
       return retro === null
         ? []
@@ -586,6 +587,7 @@ export function renderReport(report: ReportModel): string {
     for (const item of report.disagreements) {
       lines.push(
         `  ${item.attempt}  ${item.ticket}  ${item.tier ?? 'Off-Ladder'}  Grade v1 ${item.grade}, grader ${item.graderGrade}: ${item.graderReason}`,
+        `    Grade v1 ${item.grade}: ${item.gradeReason}`,
       );
     }
   }

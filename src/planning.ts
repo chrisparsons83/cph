@@ -124,7 +124,7 @@ function launchInIssueWorktree(
  * the session is keyed by its path before the agent is started in it.
  */
 function launchNewIdea(project: Project, options: PlanningOptions): { launch: PendingSession } {
-  const path = createBareWorktree(project, 'new-idea', '/grill-with-docs', options);
+  const path = createUnlinkedWorktree(project, 'new-idea', '/grill-with-docs', options);
   return launchInWorktree({ kind: 'grill', issue: null, prompt: '/grill-with-docs' }, project, path, options);
 }
 
@@ -132,7 +132,7 @@ function launchNewIdea(project: Project, options: PlanningOptions): { launch: Pe
  * A fresh worktree with no issue and no agent, named `<prefix>-<timestamp>`, for a session keyed by
  * its path. Answers with that path; `command` is what to start by hand if Orca doesn't say it.
  */
-export function createBareWorktree(project: Project, prefix: string, command: string, options: PlanningOptions): string {
+export function createUnlinkedWorktree(project: Project, prefix: string, command: string, options: PlanningOptions): string {
   const created = runCommand(
     orcaCommand(options.env),
     [...worktreeCreateArgs(project, `${prefix}-${timestamp(new Date())}`), '--json'],

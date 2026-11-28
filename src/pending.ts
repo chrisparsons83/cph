@@ -151,6 +151,10 @@ export function isPlanningRecord(record: PendingRecord): record is PendingSessio
   return isPlanningKind(record.kind);
 }
 
+export function isRetroRecord(record: PendingRecord): record is PendingRetro {
+  return record.kind === 'retro';
+}
+
 export function pendingLaunchKey(repo: string, issue: number): string {
   return `${repo}#${issue}`;
 }
@@ -248,22 +252,10 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
     typeof record['key'] === 'string' &&
     typeof record['prompt'] === 'string' &&
     isRouteChoice(record['route']) &&
-    (isPlanningKind(record['kind']) || isRetroRecord(record) || isRoutedRecord(record))
+    (isPlanningKind(record['kind']) ||
+      (record['kind'] === 'retro' && typeof record['attempt'] === 'string') ||
+      isRoutedRecord(record))
   );
-}
-
-/**
- * Whether a pending record is a Retro session's. The overload gives holders of a `PendingRecord`
- * the narrowed type; the record validator asks about a raw object.
- */
-export function isRetroRecord(record: PendingRecord): record is PendingRetro;
-export function isRetroRecord(record: Record<string, unknown>): boolean;
-export function isRetroRecord(record: unknown): boolean {
-  if (typeof record !== 'object' || record === null) {
-    return false;
-  }
-  const value = record as Record<string, unknown>;
-  return value['kind'] === 'retro' && typeof value['attempt'] === 'string';
 }
 
 /** An Attempt's or a Review's record, which carries the Router's fields. */

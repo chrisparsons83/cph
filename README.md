@@ -116,6 +116,10 @@ thing it needs:
   Grade; a new verdict that still disagrees brings the line back.
 - **Retro candidate**: **Start retro** starts a Retro session; **Skip** (`retro.skipped`) clears it
   with no reason asked. The line is cleared for good by a Skip, or once a Retro session has started.
+  After **Start retro** the page reads again for about a minute to catch that start, and **Skip**
+  stays open meanwhile.
+
+Disagreement and retro lines stay listed until cleared, whatever the window.
 
 A last row counts the ungraded Attempts: **Grade all** runs `cph grade` as its own process, shows
 **Grading N…**, and reads the page again when it ends. One grading run goes at a time.
@@ -231,7 +235,9 @@ never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
 **Start retro** first collects the Attempt's Project, then creates a fresh worktree from its default
 branch (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name
 retro-N-<time> --json`, linked to no issue), writes a pending launch of kind `retro` keyed
-`worktree:<path>`, and starts this prompt in it on the Planning Route:
+`worktree:<path>`, and starts this prompt in it on the Planning Route. While that record waits for
+its tab, a second Start retro for the Attempt is refused; after five minutes it is taken to be
+stranded, and the next Start retro replaces it:
 
 ```
 /retro <owner/repo#N>, Attempt <id>
@@ -374,11 +380,10 @@ stays null unless another session sampled it during the run. A failed call is li
 command exit 1; the verdicts already written stay.
 
 The report uses the verdicts beside Grade v1, never over it. Effective Blame is mine, else the
-grader's (marked inferred; its `none` is no Blame). Needs you adds, for Attempts started in the
-window, grader disagreements with no Grade ruling (both Grades, what Grade v1 was worked out from
-and the grader's reason) and retro candidates with no Retro session or Skip
-(environment Blame, with their transcript paths), plus the count of Attempts `cph grade` could
-still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
+grader's (marked inferred; its `none` is no Blame). Needs you adds, whenever the Attempts started,
+grader disagreements with no Grade ruling (both Grades, what Grade v1 was worked out from and the
+grader's reason) and retro candidates with no Retro session or Skip (environment Blame, with their
+transcript paths), plus the count of Attempts `cph grade` could still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
 rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, 7d quota and notional spend, which
 never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning

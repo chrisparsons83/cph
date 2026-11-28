@@ -1621,6 +1621,23 @@ test('Start retro, Skip and a Grade ruling post the Attempt and read Needs you a
   }
 });
 
+test('after Start retro the page reads again to catch the session starting, with Skip still open', async () => {
+  const page = await renderAt('/report', 'acme/widgets#12');
+  const line = () => found(page.container, '.needs-you [data-needs="att_9"] [data-line="retro"]');
+  posted.length = 0;
+  fetched.length = 0;
+  await press(page, line(), 'Start retro');
+  await reread('/api/report?days=7', { path: '/api/retro', body: { attempt: 'att_9' } });
+  await waitForText('Opening in Orca');
+  const disabled = Object.fromEntries([...line().querySelectorAll('button')].map((button) => [button.textContent, button.disabled]));
+  assert.deepEqual(disabled, { 'Start retro': true, Skip: false });
+
+  // The wrapper records the start after Orca answers, so the first reading can be too early.
+  fetched.length = 0;
+  await until(() => fetched.includes('/api/report?days=7'), 'Needs you was read again later');
+  await page.unmount();
+});
+
 test('Grade all grades from the page, says how many it is grading, and reads Needs you again when it finishes', async () => {
   const page = await renderAt('/report', 'acme/widgets#12');
   const row = () => found(page.container, '.needs-you [data-line="ungraded"]');

@@ -1,7 +1,7 @@
 import type { RouteChoice } from './config.js';
 import { NotPlannable } from './planning.js';
-import { openDisagreement, openRetroCandidate, project, type Grade, type ProjectedAttempt } from './projection.js';
-import { NotRetroable, planAndLaunchRetro } from './retro.js';
+import { openDisagreement, project, type Grade, type ProjectedAttempt } from './projection.js';
+import { NotRetroable, planAndLaunchRetro, requireRetroCandidate } from './retro.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, type Context } from './ui-launch.js';
 
@@ -51,7 +51,7 @@ export function ruleFromPage(body: unknown, context: Context): PageRulingResult 
     attempt: attempt.id,
     right,
     run: disagreement.run,
-    promptVersion: attempt.verdict!.promptVersion,
+    promptVersion: disagreement.promptVersion,
     grade: disagreement.grade,
     graderGrade: disagreement.graderGrade,
   };
@@ -79,9 +79,7 @@ export function skipRetroFromPage(body: unknown, context: Context): PageSkipResu
   const value = objectBody(body, 'the skip');
   const store = new EventStore({ env: context.env });
   const attempt = findAttempt(store, value['attempt']);
-  if (openRetroCandidate(attempt) === null) {
-    throw new BadRequest(`Attempt ${attempt.id} is not waiting for a retro; reload the page`);
-  }
+  asBadRequest(() => requireRetroCandidate(attempt));
   const event: RetroSkippedEvent = { type: 'retro.skipped', attempt: attempt.id };
   store.append(event);
   return { attempt: attempt.id };
@@ -105,9 +103,14 @@ export function retroFromPage(body: unknown, context: Context): PageRetroResult 
   if (typeof attempt !== 'string' || attempt === '') {
     throw new BadRequest('attempt must name an Attempt');
   }
+  const { launch } = asBadRequest(() => planAndLaunchRetro(attempt, context));
+  return { attempt: launch.attempt, route: launch.route, prompt: launch.prompt };
+}
+
+/** Runs a Retro action, answering the page's own mistakes as a bad request. */
+function asBadRequest<T>(action: () => T): T {
   try {
-    const { launch } = planAndLaunchRetro(attempt, context);
-    return { attempt: launch.attempt, route: launch.route, prompt: launch.prompt };
+    return action();
   } catch (error) {
     if (error instanceof NotRetroable || error instanceof NotPlannable) {
       throw new BadRequest(error.message);

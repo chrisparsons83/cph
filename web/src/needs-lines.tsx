@@ -58,13 +58,24 @@ export function DisagreementLine({ attempt, disagreement }: { attempt: string; d
   );
 }
 
+/**
+ * When to read again after Start retro, since the wrapper records the Retro session some time after
+ * Orca answers. It gives up after the last, so a tab that never starts isn't asked after for ever.
+ */
+const RETRO_REREAD_MS = [1_000, 3_000, 7_000, 15_000, 30_000];
+
 /** A Retro candidate: start its Retro session, or skip it for good. */
 export function RetroLine({ attempt, retro }: { attempt: string; retro: OpenRetroCandidate }) {
   const invalidate = useInvalidateAfterAction();
   const start = useMutation({ mutationFn: startRetro, onSettled: invalidate });
   const skip = useMutation({ mutationFn: skipRetro, onSettled: invalidate });
-  // The line goes once the Retro session has started; until then it waits, with nothing to press twice.
-  const done = start.isPending || start.isSuccess || skip.isPending || skip.isSuccess;
+  // The line goes once the Retro session has started, which unmounts this and ends the reading.
+  useEffect(() => {
+    if (!start.isSuccess) return;
+    const timers = RETRO_REREAD_MS.map((delay) => setTimeout(invalidate, delay));
+    return () => timers.forEach(clearTimeout);
+  }, [start.isSuccess]);
+  const busy = start.isPending || skip.isPending || skip.isSuccess;
   return (
     <NeedLine
       reason="retro"
@@ -79,10 +90,11 @@ export function RetroLine({ attempt, retro }: { attempt: string; retro: OpenRetr
       }
     >
       {start.isSuccess && <span className="muted text-xs">Opening in Orca…</span>}
-      <Button type="button" size="sm" disabled={done} onClick={() => start.mutate({ attempt })}>
+      <Button type="button" size="sm" disabled={busy || start.isSuccess} onClick={() => start.mutate({ attempt })}>
         Start retro
       </Button>
-      <Button type="button" variant="outline" size="sm" disabled={done} onClick={() => skip.mutate({ attempt })}>
+      {/* Skip stays open after a start: if the tab never opens, the line can still be cleared. */}
+      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => skip.mutate({ attempt })}>
         Skip
       </Button>
     </NeedLine>
@@ -141,18 +153,20 @@ export function GradeLine({
   text: ReactNode;
 }) {
   const { running, failed, start } = grading;
+  // The Attempt a run names to be this line's own: none for Grade all.
+  const target = attempt ?? null;
   // Grade all speaks only for its own run; one Attempt's line also for a run that takes it in.
-  const mine = running !== null && (attempt === undefined ? running.attempt === null : running.attempt === null || running.attempt === attempt);
-  const complaint = failed !== null && (attempt === undefined ? failed.attempt === null : failed.attempt === attempt) ? failed.message : null;
+  const mine = running !== null && (running.attempt === null || running.attempt === target);
+  const complaint = failed !== null && failed.attempt === target ? failed.message : null;
   return (
     <NeedLine reason="ungraded" text={text} error={start.error?.message ?? complaint}>
       <Button
         type="button"
         size="sm"
         disabled={running !== null || start.isPending}
-        onClick={() => start.mutate(attempt === undefined ? {} : { attempt })}
+        onClick={() => start.mutate({ attempt })}
       >
-        {mine ? `Grading ${running.attempts}…` : attempt === undefined ? 'Grade all' : 'Grade'}
+        {mine ? `Grading ${running.attempts}…` : target === null ? 'Grade all' : 'Grade'}
       </Button>
     </NeedLine>
   );

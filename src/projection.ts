@@ -139,6 +139,7 @@ export interface RecordedSession {
  * Ticket's Planning cost.
  */
 export interface ProjectedSession extends RecordedSession {
+  family: 'session';
   kind: PlanningKind | null;
 }
 
@@ -147,6 +148,7 @@ export interface ProjectedSession extends RecordedSession {
  * and is never part of a Ticket cost.
  */
 export interface ProjectedRetro extends RecordedSession {
+  family: 'retro';
   /** The Retro candidate it reviews. */
   attempt: string;
 }
@@ -225,7 +227,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     if (event.type === 'session.started') {
       const id = String(event['session']);
       const kind = event['kind'];
-      sessions.set(id, { ...recordedSession(id, event), kind: isPlanningKind(kind) ? kind : null });
+      sessions.set(id, { ...recordedSession(id, event), family: 'session', kind: isPlanningKind(kind) ? kind : null });
       continue;
     }
     if (event.type === 'session.observed') {
@@ -238,7 +240,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     }
     if (event.type === 'retro.started') {
       const id = String(event['retro']);
-      retros.set(id, { ...recordedSession(id, event), attempt: String(event['attempt']) });
+      retros.set(id, { ...recordedSession(id, event), family: 'retro', attempt: String(event['attempt']) });
       continue;
     }
     if (event.type === 'retro.observed') {
@@ -572,6 +574,8 @@ export function routeName({ harness, model, effort }: Route): string {
 export interface OpenDisagreement {
   /** The grader run whose verdict disagrees, which a ruling names. */
   run: string;
+  /** The grader prompt version that verdict was given at. */
+  promptVersion: number;
   /** Grade v1, and the signals it was worked out from. */
   grade: Grade;
   gradeReason: string;
@@ -588,7 +592,14 @@ export function openDisagreement(attempt: ProjectedAttempt): OpenDisagreement | 
   if (grade === null || verdict === null || verdict.grade === grade || attempt.ruledRuns.includes(verdict.run)) {
     return null;
   }
-  return { run: verdict.run, grade, gradeReason: gradeReason(attempt), graderGrade: verdict.grade, graderReason: verdict.reason };
+  return {
+    run: verdict.run,
+    promptVersion: verdict.promptVersion,
+    grade,
+    gradeReason: gradeReason(attempt),
+    graderGrade: verdict.grade,
+    graderReason: verdict.reason,
+  };
 }
 
 /** What a Grade v1 was computed from, in words; only meaningful for an Attempt that has one. */
@@ -596,8 +607,7 @@ function gradeReason(attempt: ProjectedAttempt): string {
   if (endedInFailure(attempt)) {
     return String(attempt.endReason);
   }
-  const hand = attempt.observed === null ? 0 : handCommitCount(attempt.observed);
-  const followUps = Number(attempt.observed?.['followUpTurns'] ?? 0);
+  const { hand, followUps } = gradeSignals(attempt.observed);
   const limit = followUps > MAX_CLEAN_FOLLOW_UPS ? ` (clean allows ${MAX_CLEAN_FOLLOW_UPS})` : '';
   return `${hand === 0 ? 'no hand commits' : plural(hand, 'hand commit')}, ${plural(followUps, 'follow-up turn')}${limit}`;
 }
@@ -667,11 +677,17 @@ function gradeEvidence(observed: StoredEvent | null, commitsUncertain: boolean):
   if (commitsUncertain) {
     return null;
   }
-  if (handCommitCount(observed) > 0) {
-    return 'assisted';
-  }
-  const followUps = observed['followUpTurns'];
-  return typeof followUps === 'number' && followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
+  const { hand, followUps } = gradeSignals(observed);
+  return hand > 0 || followUps > MAX_CLEAN_FOLLOW_UPS ? 'assisted' : 'clean';
+}
+
+/** What Grade v1 weighs in a snapshot: its Hand commits and Follow-up turns. */
+function gradeSignals(observed: StoredEvent | null): { hand: number; followUps: number } {
+  const followUps = observed?.['followUpTurns'];
+  return {
+    hand: observed === null ? 0 : handCommitCount(observed),
+    followUps: typeof followUps === 'number' ? followUps : 0,
+  };
 }
 
 function reviewResultOf(observed: StoredEvent | null): ReviewResult | null {

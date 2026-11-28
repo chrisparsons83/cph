@@ -191,7 +191,7 @@ function collectSession(
   }, env);
 
   const subject =
-    'attempt' in session
+    session.family === 'retro'
       ? { type: 'retro.observed' as const, retro: session.id }
       : { type: 'session.observed' as const, session: session.id };
   const snapshot: SessionObservedEvent | RetroObservedEvent = {

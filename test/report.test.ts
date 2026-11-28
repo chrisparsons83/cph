@@ -607,7 +607,7 @@ test('cph report prints the grader parts of Needs you and a Grader line after th
   seedGraded(env);
 
   const text = (await env.runCli(['report'])).output;
-  assert.match(text, /att_disagree .*Grade v1 failed, grader assisted: the test runner hung/);
+  assert.match(text, /att_disagree .*Grade v1 failed, grader assisted: the test runner hung\n +Grade v1 failed: abandoned\n/);
   assert.match(text, /retro candidates/);
   assert.match(text, /att_disagree .*inferred.*the test runner hung/);
   assert.match(text, /2 Attempts ungraded; run `cph grade`/);

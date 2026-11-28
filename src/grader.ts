@@ -8,7 +8,7 @@ import { CphError, messageOf } from './errors.js';
 import { runCommand } from './exec.js';
 import { applyClaudeProfile, findRealBinary } from './harness.js';
 import { record } from './json.js';
-import { handCommitCount, needsGrading, prState, project, transcriptsOf, type ProjectedAttempt } from './projection.js';
+import { awaitsGrading, handCommitCount, needsGrading,prState, project, transcriptsOf, type ProjectedAttempt } from './projection.js';
 import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
 import { EventStore, sha256 } from './store.js';
 import { plural } from './text.js';
@@ -85,7 +85,7 @@ export function runGrade(args: string[], context: CommandContext): number {
 
   const { attempts } = project(store.readEvents());
   const pending = (only === undefined ? attempts : [gradableAttempt(attempts, only)]).filter(needsGrading);
-  const withTranscript = pending.filter((attempt) => transcriptsOf(attempt).length > 0);
+  const withTranscript = pending.filter(awaitsGrading);
   const skipped = pending.length - withTranscript.length;
   if (withTranscript.length === 0) {
     context.stdout.write(`Nothing to grade${skipped > 0 ? ` (${plural(skipped, 'gradable Attempt')} with no transcript)` : ''}\n`);

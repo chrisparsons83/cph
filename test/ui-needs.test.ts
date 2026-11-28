@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
@@ -224,6 +226,19 @@ test('Skip clears a Retro candidate and its board chip for good, in every window
   assert.equal((await boardFlags(server, 1)).retroCandidate, false);
 });
 
+test('disagreement and retro lines stay listed after their Attempt falls out of the window', async (t) => {
+  const env = setup(t);
+  // Started three days ago, so outside a one-day window.
+  attempt(env, 'att_a', 1, { blame: 'environment' });
+  verdict(env, 'att_a', 'run_1');
+  const server = await ui(t, env);
+
+  const narrow = await report(server, 1);
+
+  assert.deepEqual(narrow.disagreements.map((item) => item.attempt), ['att_a']);
+  assert.deepEqual(narrow.retroCandidates.map((item) => item.attempt), ['att_a']);
+});
+
 test('Skip is refused for an Attempt that is no Retro candidate, or no longer one', async (t) => {
   const env = setup(t);
   attempt(env, 'att_a', 1, { blame: 'environment' });
@@ -324,6 +339,27 @@ test('a retro prompt for my own Blame leaves out what there is none of', async (
     await startRetro(t, env, 'att_a'),
     ['/retro acme/widgets#7, Attempt att_a', 'Why: environment Blame (mine).', 'Attempt transcripts: /transcripts/a.jsonl'].join('\n'),
   );
+});
+
+test('Start retro replaces a record that has waited too long for its tab', async (t) => {
+  const env = setup(t);
+  addProject(env);
+  attempt(env, 'att_a', 7, { blame: 'environment' });
+  const server = await ui(t, env);
+  assert.equal((await server.postJson('api/retro', { attempt: 'att_a' })).status, 200);
+  const [file] = readdirSync(env.pendingDir);
+  assert.ok(file, 'the launch left its record');
+  const path = join(env.pendingDir, file);
+  const stranded = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...stranded, ts: new Date(Date.now() - 6 * 60 * 1000).toISOString() }));
+
+  const again = await server.postJson('api/retro', { attempt: 'att_a' });
+
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(orcaCalls(env, 'worktree', 'create').length, 2);
+  const waiting = env.readPendingLaunches();
+  assert.equal(waiting.length, 1);
+  assert.notEqual(waiting[0]?.['id'], stranded['id']);
 });
 
 test('a second Start retro is refused while the first waits for its tab, and for an Attempt that is no candidate', async (t) => {
