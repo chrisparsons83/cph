@@ -701,7 +701,7 @@ if (name === 'claude') {
     process.exit(0);
   }
   if (process.env.STUB_CLAUDE_ALLOCATE) {
-    // A runaway agent: allocate Buffers until something kills it.
+    // A runaway Harness: allocate Buffers until something kills it.
     const kept = [];
     for (;;) kept.push(Buffer.alloc(1 << 20, 1));
   }

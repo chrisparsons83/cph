@@ -27,6 +27,23 @@ test('scripts/capped runs its command inside cph.slice and passes its exit code 
   assert.equal(result.stderr, '');
 });
 
+test('with no systemd-run on PATH at all, scripts/capped warns once and runs the command directly, once', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cph-capped-missing-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ran = join(root, 'ran.log');
+
+  const result = spawnSync(CAPPED, ['3G', '--', '/bin/sh', '-c', `echo once >> '${ran}'; exit 5`], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: root },
+  });
+
+  assert.equal(result.status, 5, result.stderr);
+  assert.equal(readFileSync(ran, 'utf8'), 'once\n');
+  const warnings = result.stderr.trim().split('\n');
+  assert.equal(warnings.length, 1, result.stderr);
+  assert.match(warnings[0] ?? '', /without a memory cap/);
+});
+
 test('without a working systemd-run, scripts/capped warns once and runs the command directly, once', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cph-capped-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

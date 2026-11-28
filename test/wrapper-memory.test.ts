@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
@@ -29,7 +31,7 @@ test('an Attempt\'s Harness runs in its own capped scope inside cph.slice, with 
   assert.doesNotMatch(result.output, WARNING);
 });
 
-test('an agent that allocates without limit is killed at CPH_AGENT_MEMORY_MAX and the wrapper reports 137', { skip: NO_SYSTEMD }, async (t) => {
+test('a Harness that allocates without limit is killed at CPH_AGENT_MEMORY_MAX and the wrapper reports 137', { skip: NO_SYSTEMD }, async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
@@ -41,7 +43,7 @@ test('an agent that allocates without limit is killed at CPH_AGENT_MEMORY_MAX an
   assert.equal(result.code, 137, result.output);
 });
 
-test('a wsl.exe launch with no user-bus variables still runs capped, and the agent sees them set', { skip: NO_SYSTEMD }, async (t) => {
+test('a wsl.exe launch with no user-bus variables still runs capped, and the Harness sees them set', { skip: NO_SYSTEMD }, async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   const uid = process.getuid?.() ?? 0;
@@ -58,7 +60,26 @@ test('a wsl.exe launch with no user-bus variables still runs capped, and the age
   assert.equal(launch?.env['DBUS_SESSION_BUS_ADDRESS'], `unix:path=/run/user/${String(uid)}/bus`);
 });
 
-test('without a working systemd-run the agent launches directly, once, after one warning', async (t) => {
+test('with no systemd-run on PATH at all, the Harness launches directly, once, after one warning', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const bare = join(env.root, 'no-systemd-bin');
+  mkdirSync(bare, { recursive: true });
+  symlinkSync(join(env.realBin, 'claude'), join(bare, 'claude'));
+  symlinkSync(process.execPath, join(bare, 'node'));
+
+  const result = await env.runWrapper({
+    args: ORCA_ARGS,
+    env: { ORCA_WORKTREE_ID: undefined, CPH_AGENT_MEMORY_MAX: '6G', PATH: bare },
+  });
+
+  assert.equal(result.code, 0, result.output);
+  assert.equal(launches(env).length, 1);
+  assert.equal(result.output.match(WARNING)?.length, 1, result.output);
+  assert.deepEqual(env.logs('systemd-run'), [], 'systemd-run was never found');
+});
+
+test('without a working systemd-run the Harness launches directly, once, after one warning', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   env.breakSystemdRun();

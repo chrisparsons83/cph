@@ -2,23 +2,23 @@ import { basename } from 'node:path';
 
 import { captureCommand, spawnInherited, type InheritedOptions } from './exec.js';
 
-/** Every capped agent session and test run shares this slice, so together they stay under its total. */
+/** Every capped Harness launch and test run shares this slice, so together they stay under its total. */
 const SLICE = 'cph.slice';
-const DEFAULT_SESSION_MAX = '6G';
+const DEFAULT_HARNESS_MAX = '6G';
 const DEFAULT_SLICE_MAX = '12G';
 
 /**
- * Starts an agent session in its own transient systemd scope, capped at `CPH_AGENT_MEMORY_MAX`
- * (default 6G, `off` to disable) inside the shared `cph.slice`, so a runaway process the agent
+ * Starts a Harness launch in its own transient systemd scope, capped at `CPH_AGENT_MEMORY_MAX`
+ * (default 6G, `off` to disable) inside the shared `cph.slice`, so a runaway process the Harness
  * starts (a test run, a build) is OOM-killed on its own instead of taking the machine down (#114).
  *
  * Where systemd --user is unavailable it warns once and launches directly. It probes first and
- * never retries a failed real launch, which could start the agent twice.
+ * never retries a failed real launch, which could start the Harness twice.
  */
 export function spawnCapped(command: string, args: readonly string[], options: InheritedOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
-  const sessionMax = env['CPH_AGENT_MEMORY_MAX'] ?? DEFAULT_SESSION_MAX;
-  if (sessionMax === 'off') {
+  const harnessMax = env['CPH_AGENT_MEMORY_MAX'] ?? DEFAULT_HARNESS_MAX;
+  if (harnessMax === 'off') {
     return spawnInherited(command, args, options);
   }
 
@@ -36,7 +36,7 @@ export function spawnCapped(command: string, args: readonly string[], options: I
     '--collect',
     `--slice=${SLICE}`,
     '-p',
-    `MemoryMax=${sessionMax}`,
+    `MemoryMax=${harnessMax}`,
     '-p',
     'MemorySwapMax=1G',
     '--',
@@ -73,7 +73,7 @@ function systemdScopesWork(env: NodeJS.ProcessEnv, cwd: string | undefined): boo
   }
 }
 
-/** Sets the slice's total cap for this boot; the session still runs capped on its own if this fails. */
+/** Sets the slice's total cap for this boot; the launch is still capped on its own if this fails. */
 function capSlice(total: string, env: NodeJS.ProcessEnv): void {
   const limit = total === 'off' ? 'infinity' : total;
   let status: number | null = null;
@@ -86,6 +86,6 @@ function capSlice(total: string, env: NodeJS.ProcessEnv): void {
     status = null;
   }
   if (status !== 0) {
-    process.stderr.write(`cph: could not cap ${SLICE} at ${limit}; this session is still capped on its own\n`);
+    process.stderr.write(`cph: could not cap ${SLICE} at ${limit}; this launch is still capped on its own\n`);
   }
 }

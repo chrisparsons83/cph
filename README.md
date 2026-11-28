@@ -234,12 +234,14 @@ Claude Code. Every other launch — Orca's own "create from issue", anything sta
 non-interactive calls — passes straight through to the real binary and is not logged.
 
 Every interactive launch, routed or passed through, runs in its own transient systemd scope
-(`systemd-run --user --scope`) capped at `CPH_AGENT_MEMORY_MAX` (default `6G`, `off` to disable),
-inside a shared `cph.slice` capped at `CPH_SLICE_MEMORY_MAX` in all (default `12G`). Anything the
-agent starts, such as a test run, shares that cap, so a runaway process is OOM-killed on its own
-instead of taking the machine down. Where systemd --user is unavailable (macOS, no user bus) the
-wrapper prints one warning and launches directly. An agent killed by a signal exits `128+signal`
-(137 for an OOM kill). Non-interactive calls are never capped.
+(`systemd-run --user --scope`) capped at `CPH_AGENT_MEMORY_MAX` (default `6G`, `off` to disable).
+Scopes share a `cph.slice` capped at `CPH_SLICE_MEMORY_MAX` in total (default `12G`). A scope
+does not nest inside the one that started it, so a test run the Harness starts lands in its own
+scope in the same slice, bounded by the slice total rather than by the session cap. A runaway
+process is OOM-killed on its own instead of taking the machine down. Where systemd --user is
+unavailable (macOS, no user bus) the wrapper prints one warning and launches directly. A Harness
+killed by a signal exits `128+signal` (137 for an OOM kill). Non-interactive calls are never
+capped.
 
 In a worktree with a waiting Review record, the wrapper appends `review.started` instead (the
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
