@@ -778,6 +778,26 @@ if (name === 'claude') {
     if (process.env.STUB_GH_LABELS_EXIST) fail("label with name '" + args[2] + "' already exists");
     process.exit(0);
   }
+  if (args[0] === '--version') {
+    process.stdout.write('gh version ' + (process.env.STUB_GH_VERSION || '2.105.0') + ' (2026-11-17)\\n');
+    process.exit(0);
+  }
+  if (args[0] === 'issue' && args[1] === 'create') {
+    if (process.env.STUB_GH_CREATE_FAIL) fail(process.env.STUB_GH_CREATE_FAIL);
+    const attached = args.flatMap((arg, index) => (args[index - 1] === '--attach' ? [arg] : []));
+    // Read the files now: cph removes them once gh returns.
+    fs.appendFileSync(
+      path.join(logDir, 'gh-attached.jsonl'),
+      JSON.stringify(attached.map((file) => ({ path: file, data: fs.readFileSync(file, 'base64') }))) + '\\n',
+    );
+    // As gh does: it stops at the first file that fails, and opens the issue only if one before it uploaded.
+    const failed = attached.findIndex((file) => path.basename(file) === process.env.STUB_GH_ATTACH_FAIL);
+    if (failed !== 0) {
+      process.stdout.write('https://github.com/' + args[args.indexOf('--repo') + 1] + '/issues/77\\n');
+    }
+    if (failed !== -1) fail('could not upload ' + attached[failed] + ': Validation Failed');
+    process.exit(0);
+  }
   if (args[0] === 'issue' && args[1] === 'edit') {
     if (process.env.STUB_GH_EDIT_FAIL) fail("could not add label: '" + args[args.indexOf('--add-label') + 1] + "' not found");
     process.exit(0);

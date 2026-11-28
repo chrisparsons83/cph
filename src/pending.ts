@@ -172,7 +172,7 @@ export function pendingAttemptKey(worktree: string): string {
   return `attempt:${worktree}`;
 }
 
-/** A launch with no worktree of its own to name it by (a New idea, or Triage in the main worktree). */
+/** A launch keyed by the worktree it opens in: Triage in the main worktree, or a Retro session in its own. */
 export function pendingWorktreeKey(worktree: string): string {
   return `worktree:${worktree}`;
 }

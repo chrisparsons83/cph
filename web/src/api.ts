@@ -6,6 +6,7 @@ import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
 import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest, PageSkipResult } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
 import type { PageRefreshRequest } from '../../src/ui-board.ts';
+import type { PageIdeaRequest, PageIdeaResult } from '../../src/ui-idea.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
   LaunchPick,
@@ -27,6 +28,7 @@ export type {
   PageEndResult,
   PageEscalateRequest,
   PageEscalateResult,
+  PageIdeaResult,
   PageLaunchRequest,
   PageLaunchResult,
   PageMarkRequest,
@@ -139,7 +141,12 @@ export function pickQuery(repo: string, issue: number, size: Size | null, verifi
   };
 }
 
-/** Starts a Planning session on the fixed Planning Route: New idea, Grill or Triage. */
+/** Creates a `needs-triage` issue from the New idea page. */
+export function createIdea(request: PageIdeaRequest): Promise<PageIdeaResult> {
+  return postJson<PageIdeaResult>('/api/idea', request);
+}
+
+/** Starts a Planning session on the fixed Planning Route: Grill, Triage or wayfinder. */
 export function launchPlanning(request: PagePlanningRequest): Promise<PagePlanningResult> {
   return postJson<PagePlanningResult>('/api/planning', request);
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { configFromEnv } from './config.js';
 import { messageOf, NotFound } from './errors.js';
+import { MAX_IDEA_BODY_BYTES } from './idea-limits.js';
 import { listInFlight, listRecent } from './in-flight.js';
 import { listProjects } from './orca.js';
 import { readReport } from './report.js';
@@ -14,6 +15,7 @@ import { boardForPage, refreshFromPage, ticketForPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
+import { ideaFromPage } from './ui-idea.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 
@@ -32,8 +34,11 @@ export interface UiServerOptions {
 type ApiHandler = (url: URL) => unknown;
 type ActionHandler = (body: unknown) => unknown;
 
-/** Launch requests are tiny; anything bigger is not from the page. */
+/** Most requests are tiny; anything bigger is not from the page. */
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** The actions that carry more than that. */
+const BODY_LIMITS: Record<string, number> = { '/api/idea': MAX_IDEA_BODY_BYTES };
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -72,6 +77,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/launch': (body) => launchFromPage(body, { env, cwd }),
     '/api/review': (body) => launchReviewFromPage(body, { env, cwd }),
     '/api/planning': (body) => launchPlanningFromPage(body, { env, cwd }),
+    '/api/idea': (body) => ideaFromPage(body, { env, cwd }),
     '/api/end': (body) => endFromPage(body, { env, cwd }),
     '/api/escalate': (body) => escalateFromPage(body, { env, cwd }),
     '/api/mark': (body) => markFromPage(body, { env, cwd }),
@@ -148,7 +154,7 @@ async function handleAction(
 
   let body: unknown;
   try {
-    body = JSON.parse(await readBody(request));
+    body = JSON.parse(await readBody(request, BODY_LIMITS[url.pathname] ?? MAX_BODY_BYTES));
   } catch (error) {
     sendJson(response, 400, { error: `the action is not valid JSON: ${messageOf(error)}` });
     return;
@@ -160,12 +166,12 @@ async function handleAction(
   }
 }
 
-async function readBody(request: IncomingMessage): Promise<string> {
+async function readBody(request: IncomingMessage, limit: number): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       throw new Error('the action is too large');
     }
     chunks.push(chunk);

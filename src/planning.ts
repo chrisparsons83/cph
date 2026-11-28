@@ -23,9 +23,9 @@ import { EventStore } from './store.js';
 export class NotPlannable extends CphError {}
 
 /** The page's Planning buttons. */
-export type PlanningButton = 'new-idea' | 'grill' | 'grill-issue' | 'triage' | 'wayfinder';
+export type PlanningButton = 'grill' | 'grill-issue' | 'triage' | 'wayfinder';
 
-export const PLANNING_BUTTONS: readonly PlanningButton[] = ['new-idea', 'grill', 'grill-issue', 'triage', 'wayfinder'];
+export const PLANNING_BUTTONS: readonly PlanningButton[] = ['grill', 'grill-issue', 'triage', 'wayfinder'];
 
 export interface PlanningRequest {
   button: PlanningButton;
@@ -44,7 +44,7 @@ export interface PlanningOptions {
 /**
  * The launch planner's Planning path: every Planning session runs the fixed Planning Route, so
  * there is nothing to route. It writes a pending launch for the session, then asks Orca for its
- * terminal: in a fresh worktree for a Grill or a New idea, in the project's main worktree for Triage.
+ * terminal: in the project's main worktree for Triage, in a fresh worktree for everything else.
  */
 export function planAndLaunchPlanning(request: PlanningRequest, options: PlanningOptions): { launch: PendingSession } {
   const project = projectFor(request.repo, options);
@@ -57,8 +57,6 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
       return launchIssueSession(request, project, options, 'grill', '/grill-with-docs');
     case 'wayfinder':
       return launchIssueSession(request, project, options, 'wayfinder', '/wayfinder');
-    case 'new-idea':
-      return launchNewIdea(project, options);
     default:
       throw new NotPlannable(`no Planning button ${String(request.button)}`);
   }
@@ -120,15 +118,6 @@ function launchInIssueWorktree(
 }
 
 /**
- * A New idea has no issue to key its record by, so the worktree is created first, bare, and
- * the session is keyed by its path before the agent is started in it.
- */
-function launchNewIdea(project: Project, options: PlanningOptions): { launch: PendingSession } {
-  const path = createUnlinkedWorktree(project, 'new-idea', '/grill-with-docs', options);
-  return launchInWorktree({ kind: 'grill', issue: null, prompt: '/grill-with-docs' }, project, path, options);
-}
-
-/**
  * A fresh worktree with no issue and no agent, named `<prefix>-<timestamp>`, for a session keyed by
  * its path. Answers with that path; `command` is what to start by hand if Orca doesn't say it.
  */
@@ -151,7 +140,7 @@ function worktreeCreateArgs(project: Project, name: string): string[] {
   return ['worktree', 'create', '--repo', `id:${project.id}`, '--activate', '--no-parent', '--name', name];
 }
 
-/** `YYYYMMDD-HHMMSS` in UTC, which keeps New idea worktree names apart. */
+/** `YYYYMMDD-HHMMSS` in UTC, which keeps the names of one issue's Retro worktrees apart. */
 function timestamp(now: Date): string {
   return now.toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '-');
 }
