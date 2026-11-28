@@ -120,11 +120,39 @@ export interface PendingSession {
   prompt: string;
 }
 
-/** Any record the wrapper may find waiting: an Attempt's launch, a Review's or a Planning session's. */
-export type PendingRecord = PendingLaunch | PendingReview | PendingSession;
+/**
+ * One planned Retro session, written before Orca opens its terminal in a fresh worktree. It names
+ * the Attempt it is about and runs the fixed Planning Route.
+ */
+export interface PendingRetro {
+  v: number;
+  id: string;
+  ts: string;
+  /** `worktree:<path>`; see `pendingWorktreeKey`. */
+  key: string;
+  kind: 'retro';
+  /** The Retro candidate whose transcripts the session reviews. */
+  attempt: string;
+  project: { repo: string };
+  /** That Attempt's Ticket. */
+  issue: number;
+  route: RouteChoice;
+  prompt: string;
+}
+
+/** Any record the wrapper may find waiting: an Attempt's launch, a Review's, a Planning or a Retro session's. */
+export type PendingRecord = PendingLaunch | PendingReview | PendingSession | PendingRetro;
+
+export function isBuildRecord(record: PendingRecord): record is PendingLaunch {
+  return (BUILD_KINDS as readonly string[]).includes(record.kind);
+}
 
 export function isPlanningRecord(record: PendingRecord): record is PendingSession {
   return isPlanningKind(record.kind);
+}
+
+export function isRetroRecord(record: PendingRecord): record is PendingRetro {
+  return record.kind === 'retro';
 }
 
 export function pendingLaunchKey(repo: string, issue: number): string {
@@ -224,7 +252,9 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
     typeof record['key'] === 'string' &&
     typeof record['prompt'] === 'string' &&
     isRouteChoice(record['route']) &&
-    (isPlanningKind(record['kind']) || isRoutedRecord(record))
+    (isPlanningKind(record['kind']) ||
+      (record['kind'] === 'retro' && typeof record['attempt'] === 'string') ||
+      isRoutedRecord(record))
   );
 }
 

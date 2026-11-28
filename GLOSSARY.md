@@ -195,10 +195,22 @@ _Avoid_: Successful attempt, final attempt
 An LLM's judgement of one Attempt, read from its transcript: a Grade, a Blame and a one-line reason. It sits next to the Grade and the human's Blame and never replaces either.
 _Avoid_: Auto-grade, review
 
+**Grader disagreement**:
+An Attempt whose Grade v1 and Grader verdict differ, listed in Needs you until the human gives a Grade ruling on that verdict.
+_Avoid_: Dispute, conflict
+
+**Grade ruling**:
+The human's call on a Grader disagreement, either Grade v1 right or Grader right. It is kept as evidence for revising Grade v1 and never changes the Grade. It belongs to the verdict it judged, so a new verdict that still disagrees needs a new ruling.
+_Avoid_: Override (that means choosing a Route), regrade
+
 **Effective Blame**:
 The Blame a report uses for an Attempt: the human's when they gave one, else the Grader verdict's, marked as inferred. A Grader verdict that blames nobody gives no Blame.
 _Avoid_: Final blame, merged blame
 
 **Retro candidate**:
-An Attempt whose Effective Blame is the environment, listed in the report as worth a retro on the skills, tooling, repo or machine.
+An Attempt whose Effective Blame is the environment, listed in the report as worth a retro on the skills, tooling, repo or machine. It stays listed until a Retro session starts for it or the human skips it.
 _Avoid_: Environment failure, infra issue
+
+**Retro session**:
+One conversation that reviews a Retro candidate's transcripts to improve the environment. It runs on the fixed Planning Route and is recorded for its usage, but it is not a Planning session, is never graded, and is never part of a Ticket cost.
+_Avoid_: Retro attempt, retrospective (when meaning the recorded session)

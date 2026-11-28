@@ -20,6 +20,7 @@ import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
+import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, quotaCell, usd } from '../../src/report-format.ts';
 import {
   CardActions,
@@ -314,11 +315,32 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       </p>
       {attempt.pr !== null && <PrLine pr={attempt.pr} mergedAt={attempt.pr.mergedAt} />}
       {attempt.reviewRun !== null && <ReviewLine review={attempt.reviewRun} />}
+      <AttemptNeeds attempt={attempt} />
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
       {!attempt.inFlight && reason !== null && <p className="muted text-xs">{reason}</p>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>
   );
+}
+
+/** The lines this Attempt needs me for, as the Report's Needs you shows them. */
+function AttemptNeeds({ attempt }: { attempt: TicketAttempt }) {
+  const { disagreement, retroCandidate, awaitsGrading } = attempt;
+  if (disagreement === null && retroCandidate === null && !awaitsGrading) {
+    return null;
+  }
+  return (
+    <div className="space-y-2 border-t border-border pt-2">
+      {disagreement !== null && <DisagreementLine key={disagreement.run} attempt={attempt.id} disagreement={disagreement} />}
+      {retroCandidate !== null && <RetroLine attempt={attempt.id} retro={retroCandidate} />}
+      {awaitsGrading && <UngradedLine attempt={attempt.id} />}
+    </div>
+  );
+}
+
+function UngradedLine({ attempt }: { attempt: string }) {
+  const grading = useGrading();
+  return <GradeLine grading={grading} attempt={attempt} text={<span className="muted">No Grader verdict yet</span>} />;
 }
 
 /** The Review's own record, beside the Attempt's Grade and never blended into it. */

@@ -1,14 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import { DOLLARS_NOTE, graderText, notional, planningText, quotaCell as quota, usd } from '../../src/report-format.ts';
+import { DOLLARS_NOTE, graderText, notional, planningText, quotaCell as quota, retrosText, usd } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
 import { ReviewView } from './attempt-forms.tsx';
 import { Button, buttonVariants } from './components/ui/button.tsx';
 import { InfoTip } from './components/ui/info-tip.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
+import { DisagreementLine, GradeLine, NeedLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { GRADE_TEXT, GradeText } from './ticket-parts.tsx';
 import { reportQuery, type Cost, type MapCostRow, type ReportModel, type TicketCostRow, type TierRow } from './api.ts';
 
@@ -84,6 +85,7 @@ export function ReportView({
         )}
         <p>{graderText(data.grader, data.priceTable)}</p>
         <p>{planningText(data.planning)}</p>
+        <p>{retrosText(data.retros)}</p>
       </div>
       <Tickets tickets={data.tickets} tier={tier} onTier={onTier} />
       <Maps maps={data.maps} />
@@ -91,9 +93,60 @@ export function ReportView({
   );
 }
 
+/** One Attempt's card in Needs you: a line for each thing it needs. */
+interface NeedsCard {
+  attempt: string;
+  ticket: string;
+  tier: string | null;
+  lines: ReactNode[];
+}
+
+/** The report's Needs you lists, gathered by Attempt in the order each Attempt first appears. */
+function needsCards({ needsYou, disagreements, retroCandidates }: ReportModel): NeedsCard[] {
+  const cards = new Map<string, NeedsCard>();
+  const add = ({ attempt, ticket, tier }: Omit<NeedsCard, 'lines'>, line: ReactNode) => {
+    const card = cards.get(attempt) ?? { attempt, ticket, tier, lines: [] };
+    card.lines.push(line);
+    cards.set(attempt, card);
+  };
+  for (const item of needsYou) {
+    add(
+      item,
+      item.reason === 'unmarked' ? (
+        <NeedLine
+          key={item.reason}
+          reason={item.reason}
+          text={
+            <span className="muted">
+              {item.closedTab ? 'tab closed' : 'end menu skipped'} {day(item.endedAt)}
+            </span>
+          }
+        >
+          <Link to="/recent" hash={`mark-${item.attempt}`} className={buttonVariants({ size: 'sm' })}>
+            Mark
+          </Link>
+        </NeedLine>
+      ) : (
+        <ReviewLine key={item.reason} attempt={item.attempt} ticket={item.ticket} endedAt={item.endedAt} />
+      ),
+    );
+  }
+  for (const item of disagreements) {
+    add(item, <DisagreementLine key={`disagreement-${item.run}`} attempt={item.attempt} disagreement={item} />);
+  }
+  for (const item of retroCandidates) {
+    add(item, <RetroLine key="retro" attempt={item.attempt} retro={item} />);
+  }
+  return [...cards.values()];
+}
+
 function NeedsYou({ report }: { report: ReportModel }) {
-  const { needsYou, disagreements, retroCandidates, ungraded } = report;
-  if (needsYou.length === 0 && disagreements.length === 0 && retroCandidates.length === 0 && ungraded === 0) {
+  const grading = useGrading();
+  const cards = needsCards(report);
+  const { ungraded } = report;
+  // A run still going keeps its row, even once nothing is left waiting for it.
+  const showGrading = ungraded > 0 || grading.running !== null;
+  if (cards.length === 0 && !showGrading) {
     return (
       <section className="space-y-2">
         <h2>Needs you</h2>
@@ -101,73 +154,24 @@ function NeedsYou({ report }: { report: ReportModel }) {
       </section>
     );
   }
-  const where = (item: { attempt: string; ticket: string; tier: string | null }) => `${item.ticket} · ${item.tier ?? 'Off-Ladder'}`;
   return (
     <section className="needs-you space-y-2">
       <h2>Needs you</h2>
       <ul className="space-y-1.5 text-sm">
-        {needsYou.map((item) => (
-          <li
-            key={`${item.reason}-${item.attempt}`}
-            data-needs={item.attempt}
-            className="card-row flex flex-wrap items-center gap-x-2 gap-y-1"
-          >
-            {where(item)}{' '}
-            {item.reason === 'unmarked' ? (
-              <>
-                <span className="muted text-xs">
-                  {item.closedTab ? 'tab closed' : 'end menu skipped'} {day(item.endedAt)}
-                </span>{' '}
-                <Link to="/recent" hash={`mark-${item.attempt}`} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
-                  Mark
-                </Link>
-              </>
-            ) : (
-              <>
-                <span className="muted text-xs">done {day(item.endedAt)}, no Review yet</span>{' '}
-                <ReviewAction attempt={item.attempt} ticket={item.ticket} />
-              </>
-            )}
-            <TicketLink ticket={item.ticket} />
-          </li>
-        ))}
-        {disagreements.map((item) => (
-          <li key={`disagree-${item.attempt}`} data-needs={item.attempt} className="card-row space-y-1">
-            <details>
-              <summary>
-                {where(item)} · Grade v1 <GradeText grade={item.grade} />, grader <GradeText grade={item.graderGrade} />
-              </summary>
-              <p className="muted mt-1 text-xs">{item.graderReason}</p>
-            </details>
-            <TicketLink ticket={item.ticket} />
-          </li>
-        ))}
-        {retroCandidates.map((item) => (
-          <li key={`retro-${item.attempt}`} data-needs={item.attempt} className="card-row space-y-1">
-            <div>
-              {where(item)}{' '}
-              <span className="muted">retro candidate, environment Blame {item.inferred ? '(inferred)' : '(mine)'}</span>
-              {item.graderReason !== null && <>: {item.graderReason}</>}
+        {cards.map((card) => (
+          <li key={card.attempt} data-needs={card.attempt} className="card-row space-y-2">
+            <div className="flex flex-wrap items-center gap-x-3">
+              <span className="font-medium">
+                {card.ticket} · {card.tier ?? 'Off-Ladder'}
+              </span>{' '}
+              <TicketLink ticket={card.ticket} />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <TicketLink ticket={item.ticket} />
-              {item.transcripts.length > 0 && <RetroPrompt transcripts={item.transcripts} />}
-            </div>
-            <ul className="space-y-1">
-              {item.transcripts.map((path) => (
-                <li key={path} className="flex flex-wrap items-center gap-2">
-                  <code>{path}</code>{' '}
-                  <Button type="button" variant="link" size="sm" aria-label={`Copy ${path}`} onClick={() => void navigator.clipboard?.writeText(path)}>
-                    Copy
-                  </Button>
-                </li>
-              ))}
-            </ul>
+            {card.lines}
           </li>
         ))}
-        {ungraded > 0 && (
+        {showGrading && (
           <li className="card-row">
-            {plural(ungraded, 'Attempt')} ungraded; run <code>cph grade</code>
+            <GradeLine grading={grading} text={`${plural(ungraded, 'Attempt')} ungraded`} />
           </li>
         )}
       </ul>
@@ -179,11 +183,11 @@ function NeedsYou({ report }: { report: ReportModel }) {
  * Starts this Attempt's Review from the report itself: the same form Recent opens, without
  * leaving the page that said the Review was needed.
  */
-function ReviewAction({ attempt, ticket }: { attempt: string; ticket: string }) {
+function ReviewLine({ attempt, ticket, endedAt }: { attempt: string; ticket: string; endedAt: string }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   return (
-    <>
+    <NeedLine reason="review" text={<span className="muted">done {day(endedAt)}, no Review yet</span>}>
       {!open && (
         <Button
           type="button"
@@ -207,44 +211,20 @@ function ReviewAction({ attempt, ticket }: { attempt: string; ticket: string }) 
         />
       )}
       {message !== null && <span className="muted text-xs">{message}</span>}
-    </>
+    </NeedLine>
   );
 }
 
-/** A link to the Ticket's detail page, where every action on its history lives. */
+/** A plain link to the Ticket's detail page, where every action on its history lives. */
 function TicketLink({ ticket }: { ticket: string }) {
   const target = /^([^/]+)\/([^#]+)#(\d+)$/.exec(ticket);
   if (target === null) {
     return null;
   }
   return (
-    <Link
-      to="/projects/$owner/$repo/tickets/$number"
-      params={{ owner: target[1]!, repo: target[2]!, number: target[3]! }}
-      className={buttonVariants({ variant: 'outline', size: 'sm' })}
-    >
+    <Link to="/projects/$owner/$repo/tickets/$number" params={{ owner: target[1]!, repo: target[2]!, number: target[3]! }} className="text-xs">
       Open ticket
     </Link>
-  );
-}
-
-/**
- * Copies the `/retro` command with every transcript path, so the skill reads the session that
- * earned the retro instead of starting from the current one.
- */
-function RetroPrompt({ transcripts }: { transcripts: string[] }) {
-  const prompt = `/retro ${transcripts.map((path) => (path.includes(' ') ? `"${path}"` : path)).join(' ')}`;
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      title={prompt}
-      aria-label="Copy the /retro command with this Attempt's transcripts"
-      onClick={() => void navigator.clipboard?.writeText(prompt)}
-    >
-      Copy /retro command
-    </Button>
   );
 }
 

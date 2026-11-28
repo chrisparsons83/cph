@@ -55,11 +55,15 @@ function report(days: number) {
       { reason: 'unmarked', attempt: 'att_skip', ticket: 'acme/widgets#12', tier: 'sonnet-high', closedTab: false, endedAt: '2026-11-21T06:30:00.000Z', command: 'cph mark att_skip --reason <done|escalated|abandoned>' },
       { reason: 'review', attempt: 'att_2', ticket: 'acme/widgets#8', tier: 'haiku-high', closedTab: false, endedAt: '2026-11-21T09:30:00.000Z', command: 'cph ui' },
     ],
-    disagreements: [{ attempt: 'att_3', ticket: 'acme/widgets#9', tier: 'haiku-high', grade: 'failed', graderGrade: 'assisted', graderReason: 'the escalation was premature' }],
-    retroCandidates: [{ attempt: 'att_9', ticket: 'acme/widgets#20', tier: 'flash-high', inferred: true, graderReason: 'tests hung on a port', transcripts: ['/home/me/.claude/projects/x/abc.jsonl'] }],
+    disagreements: [{ attempt: 'att_3', ticket: 'acme/widgets#9', tier: 'haiku-high', run: 'run_3', grade: 'failed', gradeReason: 'escalated', graderGrade: 'assisted', graderReason: 'the escalation was premature' }],
+    retroCandidates: [
+      { attempt: 'att_9', ticket: 'acme/widgets#20', tier: 'flash-high', inferred: true, graderReason: 'tests hung on a port', transcripts: ['/home/me/.claude/projects/x/abc.jsonl'] },
+      { attempt: 'att_3', ticket: 'acme/widgets#9', tier: 'haiku-high', inferred: false, graderReason: null, transcripts: [] },
+    ],
     ungraded: 2,
     grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
     planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
+    retros: { sessions: 1, tokens: 3000, notionalCostUSD: 0.75, sevenDayPct: 0.5 },
     tiers: [
       row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
       row('sonnet-high', 'claude-sonnet-5-5', {
@@ -118,6 +122,9 @@ function report(days: number) {
     reviewGrades: [],
   };
 }
+
+/** An Attempt with no Needs you line open. */
+const NO_LINES = { disagreement: null, retroCandidate: null, awaitsGrading: false };
 
 /** One Ticket as /api/ticket answers it: the board's fields plus its whole history. */
 function detail(issue: number, title: string, stage: string, patch: Record<string, unknown> = {}) {
@@ -184,6 +191,9 @@ const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
       pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
       cost: { ...ZERO, notionalCostUSD: 0.5 },
       reviewRun: { ...REVIEW_50, cost: { ...ZERO, notionalCostUSD: 0.6 } },
+      disagreement: { run: 'run_50', grade: 'clean', gradeReason: 'no hand commits, 1 follow-up turn', graderGrade: 'assisted', graderReason: 'the human pointed at the bug' },
+      retroCandidate: { inferred: false, graderReason: 'the human pointed at the bug' },
+      awaitsGrading: false,
     },
     {
       ...over(50, 'done', null),
@@ -193,6 +203,8 @@ const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
       pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
       cost: { ...ZERO, notionalCostUSD: 0.6 },
       reviewRun: null,
+      ...NO_LINES,
+      awaitsGrading: true,
     },
   ],
 });
@@ -213,6 +225,7 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
       pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-01T08:00:00.000Z' },
       cost: { ...ZERO },
       reviewRun: null,
+      ...NO_LINES,
     },
   ],
 });
@@ -221,7 +234,7 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
 const DETAIL_40 = detail(40, 'Still being built', 'implementing', {
   elapsedMs: (2 * 60 + 5) * 60_000,
   attempt: acting(40),
-  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null }],
+  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null, ...NO_LINES }],
 });
 
 /** A Ready Ticket, so Implement and Diagnose can be started from its detail. */
@@ -238,6 +251,12 @@ const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-triage'] }
 
 /** A Wayfinder ticket the board lists under its map, so it has no card of its own. */
 const DETAIL_14 = detail(14, 'Pick a storage format', 'planning', { labels: ['wayfinder'], onBoard: true, map: 5 });
+
+/** What /api/grading answers; POST /api/grade starts a run and a test ends it. */
+let grading: { running: { attempt: string | null; attempts: number } | null; failed: { attempt: string | null; message: string } | null } = {
+  running: null,
+  failed: null,
+};
 
 /** Bodies the page POSTed, in order. */
 const posted: Array<{ path: string; body: unknown }> = [];
@@ -622,6 +641,14 @@ before(() => {
         const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt };
         return new Response(JSON.stringify(planning), { status: 200, headers: { 'content-type': 'application/json' } });
       }
+      if (path === '/api/grade') {
+        const attempt = (sent['attempt'] as string | undefined) ?? null;
+        grading = { running: { attempt, attempts: attempt === null ? 2 : 1 }, failed: null };
+        return new Response(JSON.stringify(grading), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/retro' || path === '/api/retro/skip' || path === '/api/ruling') {
+        return new Response(JSON.stringify({ attempt: sent['attempt'], route: SONNET, prompt: '/retro' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       if (path === '/api/end' || path === '/api/mark') {
         return new Response(JSON.stringify({ attempt: sent['attempt'], reason: sent['reason'] }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
@@ -641,7 +668,7 @@ before(() => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     fetched.push(path);
-    const body = STUB_API[path];
+    const body = path === '/api/grading' ? grading : STUB_API[path];
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
       headers: { 'content-type': 'application/json' },
@@ -1180,6 +1207,7 @@ test('a Needs you Mark link opens its form on Recent, and the Review opens in pl
   resize(390);
   const page = await renderAt('/report', 'acme/widgets#12');
   const item = (attempt: string) => page.container.querySelector(`.needs-you [data-needs="${attempt}"]`)!;
+  const markLink = () => item('att_skip').querySelector<HTMLAnchorElement>('a[href^="/recent"]')!;
   const backToReport = async () => {
     const report = [...page.container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Primary"] a')].find((link) => link.textContent === 'Report');
     assert.ok(report, 'the nav has Report');
@@ -1187,7 +1215,7 @@ test('a Needs you Mark link opens its form on Recent, and the Review opens in pl
     await waitForText('acme/widgets#12');
   };
 
-  await page.act(() => item('att_skip').querySelector<HTMLAnchorElement>('a')!.click());
+  await page.act(() => markLink().click());
   await waitForText('End reason?');
   assert.ok(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), 'the mark link opens that Attempt\'s mark form');
   const cancel = [...page.container.querySelectorAll<HTMLButtonElement>('[data-attempt="att_skip"] button')].find((button) => button.textContent === 'Cancel')!;
@@ -1195,7 +1223,7 @@ test('a Needs you Mark link opens its form on Recent, and the Review opens in pl
   assert.equal(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), null);
 
   await backToReport();
-  await page.act(() => item('att_skip').querySelector<HTMLAnchorElement>('a')!.click());
+  await page.act(() => markLink().click());
   await waitForText('End reason?');
   assert.ok(page.container.querySelector('[data-attempt="att_skip"] [aria-label="End reason"]'), 'the same link opens the form again');
 
@@ -1472,10 +1500,11 @@ test('the Report view shows Needs you, the Tier table with Off-Ladder below a di
     'last 7 days',
     'Needs you',
     'acme/widgets#12',
-    'Grade v1 failed, grader assisted',
+    'Grade v1 failed: escalated',
     '2 Attempts ungraded',
     'Grader: agreed on 3 of 4 (75%)',
     'Planning: 2 sessions (1 grill, 1 triage)',
+    'Retros: 1 session · 3,000 tokens · 7d quota 0.5% · ~$0.75 notional',
   ]) {
     assert.ok(text.includes(expected), `the Report shows "${expected}"; page text: ${text}`);
   }
@@ -1530,26 +1559,127 @@ test('the Report window can be widened', async () => {
   await page.unmount();
 });
 
-test('Needs you names the grader disagreement and the transcript path to copy', async () => {
+function buttons(container: Element): string[] {
+  return [...container.querySelectorAll('button')].map((entry) => entry.textContent ?? '');
+}
+
+async function press(page: Page, container: Element, label: string): Promise<void> {
+  const match = [...container.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === label);
+  assert.ok(match, `there is a "${label}" button in: ${container.textContent ?? ''}`);
+  await page.act(() => match.click());
+}
+
+/** Waits for a POST, and for the page to read `path` again after it. */
+async function reread(path: string, sent: { path: string; body: unknown }): Promise<void> {
+  await until(() => posted.some((entry) => entry.path === sent.path), `${sent.path} was posted`);
+  assert.deepEqual(posted.find((entry) => entry.path === sent.path), sent);
+  await until(() => fetched.includes(path), `${path} was read again`);
+}
+
+test('Needs you has one card per Attempt, a line with its own button for each thing it needs, and a plain ticket link', async () => {
   const page = await renderAt('/report', 'acme/widgets#12');
-  const item = (attempt: string) => page.container.querySelector(`.needs-you [data-needs="${attempt}"]`)!;
+  const cards = [...page.container.querySelectorAll('.needs-you [data-needs]')].map((card) => card.getAttribute('data-needs'));
+  assert.deepEqual(cards, ['att_skip', 'att_2', 'att_3', 'att_9']);
+  const card = (attempt: string) => found(page.container, `.needs-you [data-needs="${attempt}"]`);
+  const lines = (attempt: string) => [...card(attempt).querySelectorAll('[data-line]')].map((line) => line.getAttribute('data-line'));
+  assert.deepEqual(lines('att_3'), ['disagreement', 'retro']);
 
-  const disagreement = item('att_3').querySelector('details');
-  assert.ok(disagreement?.textContent?.includes('the escalation was premature'), 'the disagreement opens to the grader\'s reason');
+  // Both sides of a disagreement are in view, with nothing to open.
+  assert.equal(card('att_3').querySelector('details'), null);
+  const disagreement = found(card('att_3'), '[data-line="disagreement"]');
+  assert.match(disagreement.textContent ?? '', /Grade v1 failed: escalated/);
+  assert.match(disagreement.textContent ?? '', /Grader assisted: the escalation was premature/);
+  assert.deepEqual(buttons(disagreement), ['Grade v1 right', 'Grader right']);
 
-  // A browser won't follow a file:// link from this page, so the path is shown to copy.
-  assert.equal(item('att_9').querySelector('code')?.textContent, '/home/me/.claude/projects/x/abc.jsonl');
-  const copied: string[] = [];
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
-  await page.act(() => item('att_9').querySelector<HTMLButtonElement>('[aria-label="Copy /home/me/.claude/projects/x/abc.jsonl"]')!.click());
-  assert.deepEqual(copied, ['/home/me/.claude/projects/x/abc.jsonl']);
+  const retro = found(card('att_9'), '[data-line="retro"]');
+  assert.match(retro.textContent ?? '', /environment Blame \(inferred\): tests hung on a port/);
+  assert.deepEqual(buttons(retro), ['Start retro', 'Skip']);
+  assert.match(found(card('att_3'), '[data-line="retro"]').textContent ?? '', /environment Blame \(mine\)/);
+  // The transcript paths and the command to copy are gone: Start retro carries them.
+  assert.doesNotMatch(page.container.textContent ?? '', /abc\.jsonl|Copy/);
 
-  // The retro command names the past transcripts, so the skill reads them rather than the current session.
-  await page.act(() => item('att_9').querySelector<HTMLButtonElement>('[aria-label="Copy the /retro command with this Attempt\'s transcripts"]')!.click());
-  assert.deepEqual(copied.at(-1), '/retro /home/me/.claude/projects/x/abc.jsonl');
+  const link = found(card('att_9'), 'a[href="/projects/acme/widgets/tickets/20"]');
+  assert.equal(link.textContent, 'Open ticket');
+  assert.doesNotMatch(link.getAttribute('class') ?? '', /inline-flex|bg-primary|border-input/, 'a text link, not a button');
+  await page.unmount();
+});
 
-  assert.equal(item('att_9').querySelector<HTMLAnchorElement>('a[href="/projects/acme/widgets/tickets/20"]')?.textContent, 'Open ticket');
-  assert.equal(item('att_2').querySelector<HTMLAnchorElement>('a[href="/projects/acme/widgets/tickets/8"]')?.textContent, 'Open ticket');
+test('Start retro, Skip and a Grade ruling post the Attempt and read Needs you again', async () => {
+  for (const [attempt, label, sent] of [
+    ['att_9', 'Start retro', { path: '/api/retro', body: { attempt: 'att_9' } }],
+    ['att_9', 'Skip', { path: '/api/retro/skip', body: { attempt: 'att_9' } }],
+    ['att_3', 'Grade v1 right', { path: '/api/ruling', body: { attempt: 'att_3', run: 'run_3', right: 'v1' } }],
+    ['att_3', 'Grader right', { path: '/api/ruling', body: { attempt: 'att_3', run: 'run_3', right: 'grader' } }],
+  ] as const) {
+    const page = await renderAt('/report', 'acme/widgets#12');
+    posted.length = 0;
+    fetched.length = 0;
+    await press(page, found(page.container, `.needs-you [data-needs="${attempt}"]`), label);
+    await reread('/api/report?days=7', sent);
+    if (label === 'Start retro') await waitForText('Opening in Orca');
+    await page.unmount();
+  }
+});
+
+test('after Start retro the page reads again to catch the session starting, with Skip still open', async () => {
+  const page = await renderAt('/report', 'acme/widgets#12');
+  const line = () => found(page.container, '.needs-you [data-needs="att_9"] [data-line="retro"]');
+  posted.length = 0;
+  fetched.length = 0;
+  await press(page, line(), 'Start retro');
+  await reread('/api/report?days=7', { path: '/api/retro', body: { attempt: 'att_9' } });
+  await waitForText('Opening in Orca');
+  const disabled = Object.fromEntries([...line().querySelectorAll('button')].map((button) => [button.textContent, button.disabled]));
+  assert.deepEqual(disabled, { 'Start retro': true, Skip: false });
+
+  // The wrapper records the start after Orca answers, so the first reading can be too early.
+  fetched.length = 0;
+  await until(() => fetched.includes('/api/report?days=7'), 'Needs you was read again later');
+  await page.unmount();
+});
+
+test('Grade all grades from the page, says how many it is grading, and reads Needs you again when it finishes', async () => {
+  const page = await renderAt('/report', 'acme/widgets#12');
+  const row = () => found(page.container, '.needs-you [data-line="ungraded"]');
+  assert.match(row().textContent ?? '', /2 Attempts ungraded/);
+  posted.length = 0;
+
+  await press(page, row(), 'Grade all');
+
+  await waitForText('Grading 2…');
+  assert.deepEqual(posted, [{ path: '/api/grade', body: {} }]);
+  fetched.length = 0;
+  grading = { running: null, failed: { attempt: null, message: 'att_3: usage limit reached' } };
+  await until(() => fetched.includes('/api/report?days=7'), 'Needs you was read again');
+  await waitForText('usage limit reached');
+  assert.deepEqual(buttons(row()), ['Grade all']);
+  grading = { running: null, failed: null };
+  await page.unmount();
+});
+
+test('the Ticket detail shows the same lines under each Attempt, and a Grade button on an ungraded one', async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  const attempt = (id: string) => found(page.container, `[data-attempt="${id}"]`);
+  const disagreement = found(attempt('att_50a'), '[data-line="disagreement"]');
+  assert.match(disagreement.textContent ?? '', /Grade v1 clean: no hand commits, 1 follow-up turn/);
+  assert.deepEqual(buttons(disagreement), ['Grade v1 right', 'Grader right']);
+  assert.deepEqual(buttons(found(attempt('att_50a'), '[data-line="retro"]')), ['Start retro', 'Skip']);
+  assert.equal(attempt('att_50a').querySelector('[data-line="ungraded"]'), null);
+  assert.equal(attempt('att_50b').querySelector('[data-line="retro"]'), null);
+
+  posted.length = 0;
+  fetched.length = 0;
+  await press(page, attempt('att_50a'), 'Skip');
+  // Reading the Ticket again is what clears the line and its chip.
+  await reread('/api/ticket?repo=acme%2Fwidgets&issue=50', { path: '/api/retro/skip', body: { attempt: 'att_50a' } });
+
+  posted.length = 0;
+  await press(page, attempt('att_50b'), 'Grade');
+  await waitForText('Grading 1…');
+  assert.deepEqual(posted, [{ path: '/api/grade', body: { attempt: 'att_50b' } }]);
+  fetched.length = 0;
+  grading = { running: null, failed: null };
+  await until(() => fetched.includes('/api/ticket?repo=acme%2Fwidgets&issue=50'), 'the Ticket was read again');
   await page.unmount();
 });
 

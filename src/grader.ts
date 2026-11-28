@@ -4,11 +4,11 @@ import { parseArgs } from 'node:util';
 import { sweep } from './collector.js';
 import { configFromEnv, type RouteChoice } from './config.js';
 import type { CommandContext } from './end-commands.js';
-import { messageOf } from './errors.js';
+import { CphError, messageOf } from './errors.js';
 import { runCommand } from './exec.js';
 import { applyClaudeProfile, findRealBinary } from './harness.js';
 import { record } from './json.js';
-import { handCommitCount, needsGrading, prState, project, transcriptsOf, type ProjectedAttempt } from './projection.js';
+import { awaitsGrading, handCommitCount, needsGrading,prState, project, transcriptsOf, type ProjectedAttempt } from './projection.js';
 import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
 import { EventStore, sha256 } from './store.js';
 import { plural } from './text.js';
@@ -71,16 +71,21 @@ interface RunSpend {
   sessions: string[];
 }
 
-/** `cph grade`: grades every Attempt that needs it, in one batch. */
+/** `cph grade [<id>]`: grades every Attempt that needs it, or the one named, in one batch. */
 export function runGrade(args: string[], context: CommandContext): number {
-  parseArgs({ args, options: {}, strict: true });
+  const { positionals } = parseArgs({ args, options: {}, strict: true, allowPositionals: true });
+  if (positionals.length > 1) {
+    throw new CphError('give one Attempt id, or none to grade every Attempt that needs it');
+  }
+  const [only] = positionals;
   const config = configFromEnv(context.env);
   const store = new EventStore({ env: context.env });
   // Grade from complete snapshots, never stale ones.
   sweep(store, context.env);
 
-  const pending = project(store.readEvents()).attempts.filter(needsGrading);
-  const withTranscript = pending.filter((attempt) => transcriptsOf(attempt).length > 0);
+  const { attempts } = project(store.readEvents());
+  const pending = (only === undefined ? attempts : [gradableAttempt(attempts, only)]).filter(needsGrading);
+  const withTranscript = pending.filter(awaitsGrading);
   const skipped = pending.length - withTranscript.length;
   if (withTranscript.length === 0) {
     context.stdout.write(`Nothing to grade${skipped > 0 ? ` (${plural(skipped, 'gradable Attempt')} with no transcript)` : ''}\n`);
@@ -152,6 +157,18 @@ export function runGrade(args: string[], context: CommandContext): number {
     return 1;
   }
   return 0;
+}
+
+/** The Attempt named on the command line, refused when there is no such one or it can't be judged yet. */
+function gradableAttempt(attempts: readonly ProjectedAttempt[], id: string): ProjectedAttempt {
+  const attempt = attempts.find((candidate) => candidate.id === id);
+  if (attempt === undefined) {
+    throw new CphError(`no Attempt ${id} in the event log`);
+  }
+  if (!attempt.gradable) {
+    throw new CphError(`Attempt ${id} can't be graded yet: it must be escalated, abandoned, or done with its PR merged`);
+  }
+  return attempt;
 }
 
 /** Adds one `claude -p --output-format json` result's cost, session and per-model tokens. */

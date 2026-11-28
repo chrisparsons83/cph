@@ -100,6 +100,8 @@ export interface ClaudePrintResponse {
   output?: Record<string, unknown>;
   exit?: number;
   stderr?: string;
+  /** Answer only once this file exists, so a test can watch a call in progress. */
+  holdUntil?: string;
 }
 
 export interface UiServer {
@@ -674,6 +676,9 @@ if (name === 'claude') {
     const responses = JSON.parse(read('claude-print.json'));
     const response = responses.find((entry) => entry.match === undefined || stdin.includes(entry.match));
     if (!response) fail('claude stub: no canned -p response');
+    while (response.holdUntil && !fs.existsSync(response.holdUntil)) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
     if (response.exit) fail(response.stderr || 'claude stub: -p failed');
     process.stdout.write(JSON.stringify(response.output));
     process.exit(0);

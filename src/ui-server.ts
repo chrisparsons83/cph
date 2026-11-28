@@ -12,8 +12,10 @@ import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
 import { boardForPage, refreshFromPage, ticketForPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
+import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
+import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
 const WEB_ROOT = fileURLToPath(new URL('./web/', import.meta.url));
@@ -41,7 +43,8 @@ const CONTENT_TYPES: Record<string, string> = {
 
 /**
  * The page server: the built front end plus a small JSON API, read with GET and acted on with
- * POST. It holds no state of its own; every request reads Orca, `gh` and the store afresh.
+ * POST. Every request reads Orca, `gh` and the store afresh; the only state it holds is which
+ * grading run it has going.
  */
 export function createUiServer(options: UiServerOptions): Server {
   const { env, cwd } = options;
@@ -60,6 +63,7 @@ export function createUiServer(options: UiServerOptions): Server {
       }
       return readReport(env, days, new Date(), cwd);
     },
+    '/api/grading': () => gradingStatus(),
     '/api/pick': (url) => readPick(url, { env, cwd }),
     '/api/review-pick': (url) => readReviewPick(url, { env, cwd }),
   };
@@ -71,6 +75,10 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/end': (body) => endFromPage(body, { env, cwd }),
     '/api/escalate': (body) => escalateFromPage(body, { env, cwd }),
     '/api/mark': (body) => markFromPage(body, { env, cwd }),
+    '/api/grade': (body) => gradeFromPage(body, { env, cwd }),
+    '/api/ruling': (body) => ruleFromPage(body, { env, cwd }),
+    '/api/retro': (body) => retroFromPage(body, { env, cwd }),
+    '/api/retro/skip': (body) => skipRetroFromPage(body, { env, cwd }),
   };
 
   return createServer((request, response) => {

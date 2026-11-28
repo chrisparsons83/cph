@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -211,4 +213,93 @@ test('cph grade refuses a verdict that does not match the schema', async (t) => 
   assert.equal(result.code, 1, result.output);
   assert.match(result.output, /att_esc/);
   assert.deepEqual(env.events().filter((event) => event['type'] === 'grader.verdict'), []);
+});
+
+test('cph grade <attempt> grades that Attempt alone', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_one', 1, { reason: 'escalated' });
+  await attempt(env, 'att_two', 2, { reason: 'abandoned' });
+  env.setClaudePrint([{ output: printResult({ grade: 'failed', blame: 'route', reason: 'gave up', confidence: 'high' }) }]);
+
+  const result = await env.runCli(['grade', 'att_two']);
+
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /Graded 1 Attempt /);
+  assert.deepEqual(env.events().filter((event) => event['type'] === 'grader.verdict').map((event) => event['attempt']), ['att_two']);
+  const again = await env.runCli(['grade', 'att_two']);
+  assert.equal(again.code, 0, again.output);
+  assert.match(again.output, /Nothing to grade/);
+  assert.equal(env.claudePrintCalls().length, 1);
+});
+
+test('cph grade <attempt> refuses an Attempt it does not know or can\'t grade yet', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_open', 1, null);
+
+  for (const [id, why] of [['att_nobody', /no Attempt att_nobody/], ['att_open', /att_open can't be graded yet/]] as const) {
+    const result = await env.runCli(['grade', id]);
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, why);
+  }
+  assert.equal((await env.runCli(['grade', 'att_open', 'att_other'])).code, 1);
+  assert.deepEqual(env.claudePrintCalls(), []);
+});
+
+interface GradingStatus {
+  running: { attempt: string | null; attempts: number } | null;
+  failed: { attempt: string | null; message: string } | null;
+}
+
+/** Polls the page's grading status until the run it started has ended. */
+async function graded(server: UiServer): Promise<GradingStatus> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const status = (await server.getJson('api/grading')).body as GradingStatus;
+    if (status.running === null) return status;
+    assert.ok(Date.now() < deadline, 'the grading run never ended');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+test('Grade all runs cph grade from the page, which stays answering while it grades', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_one', 1, { reason: 'escalated' });
+  await attempt(env, 'att_two', 2, { reason: 'abandoned' });
+  const release = join(env.root, 'release');
+  env.setClaudePrint([{ output: printResult({ grade: 'failed', blame: 'route', reason: 'gave up', confidence: 'high' }), holdUntil: release }]);
+  const server = await env.startUi();
+  t.after(() => server.stop());
+
+  const started = await server.postJson('api/grade', {});
+
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.deepEqual(started.body, { running: { attempt: null, attempts: 2 }, failed: null });
+  assert.deepEqual((await server.getJson('api/grading')).body, started.body);
+  assert.equal((await server.postJson('api/grade', { attempt: 'att_one' })).status, 400, 'one run at a time');
+  writeFileSync(release, '');
+  assert.deepEqual(await graded(server), { running: null, failed: null });
+  assert.equal(env.events().filter((event) => event['type'] === 'grader.verdict').length, 2);
+  assert.equal((await server.postJson('api/grade', {})).status, 400, 'nothing left to grade');
+});
+
+test('Grade on one Attempt grades it alone, and a failed run says why', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_one', 1, { reason: 'escalated' });
+  await attempt(env, 'att_two', 2, { reason: 'abandoned' });
+  env.setClaudePrint([{ exit: 1, stderr: 'usage limit reached' }]);
+  const server = await env.startUi();
+  t.after(() => server.stop());
+  assert.equal((await server.postJson('api/grade', { attempt: 'att_nobody' })).status, 400);
+
+  const started = await server.postJson('api/grade', { attempt: 'att_two' });
+
+  assert.deepEqual(started.body, { running: { attempt: 'att_two', attempts: 1 }, failed: null });
+  const status = await graded(server);
+  assert.equal(status.failed?.attempt, 'att_two');
+  assert.match(status.failed?.message ?? '', /att_two: .*usage limit reached/);
+  assert.equal(env.claudePrintCalls().length, 1);
 });

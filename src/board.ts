@@ -19,15 +19,18 @@ import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
 import {
+  awaitsGrading,
   breakdownTotal,
-  gradeDispute,
-  isRetroCandidate,
+  openDisagreement,
+  openRetroCandidate,
   prState,
   project,
   reviewBlocker,
   rowName,
   type CostBreakdown,
   type Grade,
+  type OpenDisagreement,
+  type OpenRetroCandidate,
   type ProjectedAttempt,
   type ProjectedReview,
   type Projection,
@@ -179,6 +182,12 @@ export interface TicketAttempt extends AttemptRow {
   cost: Cost;
   /** The Review over this Attempt, when one has started. */
   reviewRun: TicketReview | null;
+  /** The Grader disagreement still waiting for my Grade ruling, or null. */
+  disagreement: OpenDisagreement | null;
+  /** Why it is a Retro candidate still waiting for a Retro session or a Skip, or null. */
+  retroCandidate: OpenRetroCandidate | null;
+  /** `cph grade` would give it a Grader verdict now. */
+  awaitsGrading: boolean;
 }
 
 /**
@@ -418,8 +427,8 @@ function ticketFields(
     pr: boardPr(history.at(-1)),
     needsYou: {
       unmarked: history.some((attempt) => attempt.unmarked),
-      graderDisagreement: history.some((attempt) => gradeDispute(attempt) !== null),
-      retroCandidate: history.some(isRetroCandidate),
+      graderDisagreement: history.some((attempt) => openDisagreement(attempt) !== null),
+      retroCandidate: history.some((attempt) => openRetroCandidate(attempt) !== null),
     },
     session: context.session,
     lastOutcome,
@@ -445,6 +454,9 @@ function ticketAttempts(
       pr: boardPr(attempt),
       cost: attempt.cost,
       reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
+      disagreement: openDisagreement(attempt),
+      retroCandidate: openRetroCandidate(attempt),
+      awaitsGrading: awaitsGrading(attempt),
     };
   });
 }
@@ -636,13 +648,15 @@ function historyOf(histories: Map<number, ProjectedAttempt[]>, issue: number): P
   return histories.get(issue) ?? [];
 }
 
-/** When any of the Project's Attempts, Reviews or Planning sessions was last observed. */
+/** When any of the Project's Attempts, Reviews, Planning or Retro sessions was last observed. */
 function newestObservation(repo: string, projection: Projection): string | null {
   const observed = [
     ...projection.attempts
       .filter((attempt) => attempt.repo === repo)
       .flatMap((attempt) => [attempt.observed, attempt.review?.observed]),
-    ...projection.sessions.filter((session) => session.repo === repo).map((session) => session.observed),
+    ...projection.recordedSessions
+      .filter((session) => session.repo === repo)
+      .map((session) => session.observed),
   ];
   return observed.reduce<string | null>(
     (newest, event) => (event != null && (newest === null || event.ts > newest) ? event.ts : newest),
