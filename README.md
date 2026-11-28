@@ -116,8 +116,8 @@ thing it needs:
   Grade; a new verdict that still disagrees brings the line back.
 - **Retro candidate**: **Start retro** starts a Retro session; **Skip** (`retro.skipped`) clears it
   with no reason asked. The line is cleared for good by a Skip, or once a Retro session has started.
-  After **Start retro** the page reads again for about a minute to catch that start, and **Skip**
-  stays open meanwhile.
+  After **Start retro** the page reads again over the next 30 seconds to catch that start, and
+  **Skip** stays open meanwhile.
 
 Disagreement and retro lines stay listed until cleared, whatever the window.
 
