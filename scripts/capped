@@ -1,0 +1,29 @@
+#!/bin/sh
+# Usage: scripts/capped <limit> -- <command...>
+#
+# Runs the command in a transient systemd scope capped at <limit> (e.g. 3G), inside the shared
+# cph.slice (CPH_SLICE_MEMORY_MAX in total, default 12G, `off` for no total), so a runaway
+# process is OOM-killed on its own instead of taking the machine down (#114). Where systemd --user
+# is unavailable (macOS, CI, no user bus) it warns once and runs the command directly.
+set -eu
+
+if [ "$#" -lt 3 ] || [ "$2" != "--" ]; then
+  echo "usage: scripts/capped <limit> -- <command...>" >&2
+  exit 2
+fi
+limit=$1
+shift 2
+
+if systemd-run --user --scope --quiet -- true >/dev/null 2>&1; then
+  case "${CPH_SLICE_MEMORY_MAX:-12G}" in
+    off) total=infinity ;;
+    *) total=${CPH_SLICE_MEMORY_MAX:-12G} ;;
+  esac
+  systemctl --user set-property --runtime cph.slice "MemoryMax=$total" >/dev/null 2>&1 \
+    || echo "cph: could not cap cph.slice at $total; capping this command alone" >&2
+  exec systemd-run --user --scope --quiet --collect --slice=cph.slice \
+    -p "MemoryMax=$limit" -p MemorySwapMax=0 -- "$@"
+fi
+
+echo "cph: systemd-run --user is unavailable; running $1 without a memory cap" >&2
+exec "$@"

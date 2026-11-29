@@ -233,6 +233,16 @@ the Harness, not the Orca agent that went through: a `dsh-tui` Route launched th
 Claude Code. Every other launch — Orca's own "create from issue", anything started by hand, and
 non-interactive calls — passes straight through to the real binary and is not logged.
 
+Every interactive launch, routed or passed through, runs in its own transient systemd scope
+(`systemd-run --user --scope`) capped at `CPH_AGENT_MEMORY_MAX` (default `6G`, `off` to disable).
+Scopes share a `cph.slice` capped at `CPH_SLICE_MEMORY_MAX` in total (default `12G`). A scope
+does not nest inside the one that started it, so a test run the Harness starts lands in its own
+scope in the same slice, bounded by the slice total rather than by the session cap. A runaway
+process is OOM-killed on its own instead of taking the machine down. Where systemd --user is
+unavailable (macOS, no user bus) the wrapper prints one warning and launches directly. A Harness
+killed by a signal exits `128+signal` (137 for an OOM kill). Non-interactive calls are never
+capped.
+
 In a worktree with a waiting Review record, the wrapper appends `review.started` instead (the
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
@@ -523,6 +533,11 @@ commits.
 pnpm test        # builds, then runs the CLI suite and the front-end smoke test
 pnpm typecheck
 ```
+
+Both test suites run through `scripts/capped 3G -- <cmd…>`, which puts the run in a 3G scope inside
+`cph.slice` (or warns and runs it directly without systemd), with a 15-second per-test timeout. The
+web tests register happy-dom through `web/test/dom.ts`, which keeps a failing assert on a DOM node
+short: unpatched, Node prints and diffs the whole document, which can grow by gigabytes.
 
 The front end (`web/`, Vite + React with TanStack Router and Query) builds into `dist/web`,
 which `cph ui` serves. For front-end work, `pnpm dev` runs `cph ui --dev` from source: Vite serves

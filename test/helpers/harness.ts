@@ -18,6 +18,8 @@ import { zstdDecompressSync } from 'node:zlib';
 
 import pty from 'node-pty';
 
+import { ALLOCATE_FOREVER } from './memory.js';
+
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
 export const WRAPPER_PATH = join(REPO_ROOT, 'dist', 'wrapper-claude.js');
@@ -29,6 +31,8 @@ export interface StubCall {
   argv: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** The stub's `/proc/self/cgroup`, or null where there is none. */
+  cgroup: string | null;
 }
 
 export interface ProcessResult {
@@ -68,6 +72,8 @@ export interface TestEnv {
   appendQuotaSample(sample: QuotaSampleFixture): void;
   readBlob(hash: string): string;
   setWorktree(patch: Record<string, unknown>): void;
+  /** Puts a \`systemd-run\` on PATH that fails, as on a machine with no user bus. */
+  breakSystemdRun(): void;
   setIssue(patch: Record<string, unknown>): void;
   /** What the stub \`orca-ide repo list --json\` returns as \`result.repos\`. */
   setRepos(repos: Array<Record<string, unknown>>): void;
@@ -179,6 +185,7 @@ export function createTestEnv(): TestEnv {
   writeExecutable(realBin, 'claude');
   writeExecutable(realBin, 'dsh-tui');
   writeExecutable(bin, 'browser');
+  writeExecutable(bin, 'systemctl');
 
   function execGit(args: string[], cwd: string): string {
     return execFileSync(REAL_GIT, args, {
@@ -260,6 +267,8 @@ export function createTestEnv(): TestEnv {
     result['ORCA_WORKTREE_ID'] = 'wt-test';
     result['ORCA_TERMINAL_HANDLE'] = 'term-test';
     result['ORCA_CLI_COMMAND'] = 'orca-ide';
+    // Launches run bare unless a test turns the memory cap on.
+    result['CPH_AGENT_MEMORY_MAX'] = 'off';
     return result;
   }
 
@@ -399,6 +408,9 @@ export function createTestEnv(): TestEnv {
     },
     readBlob(hash: string): string {
       return zstdDecompressSync(readFileSync(join(cphHome, 'blobs', `${hash}.zst`))).toString('utf8');
+    },
+    breakSystemdRun(): void {
+      writeExecutable(bin, 'systemd-run');
     },
     setWorktree(patch: Record<string, unknown>): void {
       const path = join(fixtures, 'worktree.json');
@@ -651,8 +663,16 @@ const logDir = process.env.STUB_LOG_DIR;
 fs.mkdirSync(logDir, { recursive: true });
 fs.appendFileSync(
   path.join(logDir, name + '.jsonl'),
-  JSON.stringify({ argv: args, cwd: process.cwd(), env: process.env }) + '\\n',
+  JSON.stringify({ argv: args, cwd: process.cwd(), env: process.env, cgroup: readCgroup() }) + '\\n',
 );
+
+function readCgroup() {
+  try {
+    return fs.readFileSync('/proc/self/cgroup', 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
 
 const fixtures = process.env.STUB_FIXTURES_DIR;
 const read = (file) => fs.readFileSync(path.join(fixtures, file), 'utf8');
@@ -683,6 +703,10 @@ if (name === 'claude') {
     process.stdout.write(JSON.stringify(response.output));
     process.exit(0);
   }
+  if (process.env.STUB_CLAUDE_ALLOCATE) {
+    // A runaway Harness: allocate Buffers until something kills it.
+    ${ALLOCATE_FOREVER}
+  }
   if (process.env.STUB_CLAUDE_UNTIL_FILE) {
     // Stay running until the test creates the file, like a Harness the human later quits.
     process.stdout.write('claude stub running\\n');
@@ -702,6 +726,12 @@ if (name === 'claude') {
     return;
   }
   process.exit(Number(process.env.STUB_CLAUDE_EXIT || 0));
+} else if (name === 'systemd-run') {
+  // As on a machine with no user bus: the probe fails, and nothing may launch through it.
+  fail('Failed to connect to user scope bus via local transport');
+} else if (name === 'systemctl') {
+  // The wrapper caps cph.slice through systemctl; the stub keeps the tests off the real slice.
+  process.exit(0);
 } else if (name === 'dsh-tui') {
   if (args.includes('--version')) {
     process.stdout.write(read('dsh-version.txt'));
