@@ -554,7 +554,7 @@ commits.
 ## Tests
 
 ```sh
-pnpm test        # builds, then runs the CLI suite and the front-end smoke test
+pnpm test        # builds, then runs the CLI suite and the front-end tests
 pnpm typecheck
 ```
 
@@ -582,4 +582,5 @@ Code and multi-frame zstd for dsh.
 
 The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
 store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end gets only
-a smoke test: it builds, and renders against a stub API in happy-dom.
+a smoke test (it builds, and renders against a stub API in happy-dom) and a palette test, which
+reads `web/src/styles.css` and checks both themes' colour tokens for contrast and palette hue.

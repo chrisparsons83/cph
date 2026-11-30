@@ -29,7 +29,7 @@
   --success: #0f4c5c;
   --stage-planning: #5f0f40;
   --stage-ready: #0f4c5c;
-  /* The three warm stages step down in lightness, gold to burnt orange, so they read apart. */
+  /* The three warm Ticket stages step down in lightness, gold to burnt orange, so they read apart. */
   --stage-implementing: oklch(0.6 0.129 70);
   --stage-in-review: oklch(0.51 0.124 56.3);
   --stage-pr-open: oklch(0.42 0.118 45.7);
@@ -60,7 +60,7 @@
     --stage-planning: oklch(0.552 0.122 348.6);
     --stage-ready: oklch(0.627 0.064 220.1);
     --stage-implementing: #fca311;
-    /* Orange and burnt orange step down in lightness from gold, so the three warm stages read apart. */
+    /* Orange and burnt orange step down in lightness from gold, so the three warm Ticket stages read apart. */
     --stage-in-review: oklch(0.68 0.166 56.3);
     --stage-pr-open: oklch(0.58 0.163 45.7);
     /* Navy lightened to a slate navy, so it reads on navy surfaces. */

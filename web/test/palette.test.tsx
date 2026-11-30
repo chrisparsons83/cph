@@ -28,7 +28,7 @@ const HUE_TOLERANCE = 1.5;
 /** Below this chroma a colour is a neutral, which has no hue to match. */
 const NEUTRAL_CHROMA = 0.01;
 
-/** The three warm stages must differ in OKLCH lightness by at least this much. */
+/** The three warm Ticket stages must differ in OKLCH lightness by at least this much. */
 const STAGE_LIGHTNESS_GAP = 0.08;
 
 const TEXT_TOKENS = ['foreground', 'muted-foreground', 'primary', 'highlight', 'destructive', 'warning', 'success'];
@@ -196,7 +196,7 @@ for (const [theme, raw] of THEMES) {
     assert.ok(ratio >= 4.5, `primary-foreground on primary is ${ratio.toFixed(2)}:1, needs 4.5:1`);
   });
 
-  test(`${theme}: stage colours and the focus ring reach 3:1 on the background and card`, () => {
+  test(`${theme}: Ticket stage colours and the focus ring reach 3:1 on the background and card`, () => {
     for (const token of FILL_TOKENS) {
       for (const surface of FILL_SURFACES) {
         const ratio = contrast(colourOf(raw, token), colourOf(raw, surface));
@@ -205,7 +205,7 @@ for (const [theme, raw] of THEMES) {
     }
   });
 
-  test(`${theme}: the Implementing, In review and PR open stages differ in lightness`, () => {
+  test(`${theme}: the Implementing, In review and PR open Ticket stages differ in lightness`, () => {
     for (const [i, a] of WARM_STAGES.entries()) {
       for (const b of WARM_STAGES.slice(i + 1)) {
         const gap = Math.abs(colourOf(raw, a).oklch.L - colourOf(raw, b).oklch.L);
