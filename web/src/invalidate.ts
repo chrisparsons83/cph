@@ -1,5 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 
+import { ISSUE_CONTENT_KEY } from './api.ts';
+
 /** The reads of Attempts, which an action or a sweep can change. */
 export function useInvalidateAttempts() {
   const queryClient = useQueryClient();
@@ -18,5 +20,7 @@ export function useInvalidateAfterAction() {
     attempts();
     void queryClient.invalidateQueries({ queryKey: ['board'] });
     void queryClient.invalidateQueries({ queryKey: ['ticket'] });
+    // An action can open a PR, so the Ticket's PR list rereads GitHub too.
+    void queryClient.invalidateQueries({ queryKey: ISSUE_CONTENT_KEY });
   };
 }

@@ -1,0 +1,106 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+
+import { issueContentQuery, type IssueComment } from './api.ts';
+import { Button } from './components/ui/button.tsx';
+import { relativeTime } from './display.ts';
+import { cn } from './lib/utils.ts';
+
+/** A description longer than this, in characters of text, starts collapsed. */
+const LONG_DESCRIPTION = 1_200;
+
+/**
+ * The Ticket's issue as GitHub has it now: its Description, then its Comments. When it can't be
+ * read, one Issue section says so instead, and the rest of the page is untouched.
+ */
+export function IssueSections({ repo, issue, url }: { repo: string; issue: number; url: string }) {
+  const { data, error } = useQuery(issueContentQuery(repo, issue));
+  if (error) {
+    return (
+      <section aria-label="Issue" className="space-y-1 text-sm">
+        <p className="danger">Couldn&rsquo;t read the issue: {error.message}</p>
+        <a href={url} target="_blank" rel="noreferrer">
+          Open #{issue} on GitHub
+        </a>
+      </section>
+    );
+  }
+  if (data === undefined) {
+    return (
+      <section aria-label="Issue">
+        <p className="muted text-sm">Loading the issue…</p>
+      </section>
+    );
+  }
+  const older = data.commentCount - data.comments.length;
+  return (
+    <>
+      <section aria-label="Description" className="space-y-2">
+        <h3 className="text-sm font-semibold">Description</h3>
+        <Description html={data.bodyHTML} />
+      </section>
+      <section aria-label="Comments" className="space-y-2">
+        <h3 className="text-sm font-semibold">Comments</h3>
+        {older > 0 && (
+          <a href={data.url} target="_blank" rel="noreferrer" className="text-xs">
+            {older} older comment{older === 1 ? '' : 's'} on GitHub
+          </a>
+        )}
+        {data.comments.length === 0 ? (
+          <p className="muted text-sm">No comments.</p>
+        ) : (
+          <ol className="space-y-3">
+            {data.comments.map((comment) => (
+              <Comment key={comment.url} comment={comment} />
+            ))}
+          </ol>
+        )}
+      </section>
+    </>
+  );
+}
+
+function Description({ html }: { html: string }) {
+  const long = textLength(html) > LONG_DESCRIPTION;
+  // Derived, not stored, so a refetch that makes the description long or short collapses it right.
+  const [expanded, setExpanded] = useState(false);
+  const collapsed = long && !expanded;
+  if (html.trim() === '') {
+    return <p className="muted text-sm">No description.</p>;
+  }
+  return (
+    <div className="space-y-1">
+      <div
+        data-collapsed={String(collapsed)}
+        className={cn('issue-html', collapsed && 'max-h-64 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}
+        // GitHub's bodyHTML is already sanitized by GitHub.
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {long && (
+        <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={() => setExpanded(!expanded)}>
+          {collapsed ? 'Show more' : 'Show less'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Comment({ comment }: { comment: IssueComment }) {
+  return (
+    <li data-comment className="card-row space-y-1 py-2">
+      <p className="muted flex flex-wrap gap-x-2 text-xs">
+        <span className="font-semibold text-foreground">{comment.author ?? 'ghost'}</span>
+        <a href={comment.url} target="_blank" rel="noreferrer" title={new Date(comment.createdAt).toLocaleString()}>
+          <time dateTime={comment.createdAt}>{relativeTime(comment.createdAt)}</time>
+        </a>
+      </p>
+      {/* GitHub's bodyHTML is already sanitized by GitHub. */}
+      <div className="issue-html" dangerouslySetInnerHTML={{ __html: comment.bodyHTML }} />
+    </li>
+  );
+}
+
+/** How much text the HTML holds, tags aside. */
+function textLength(html: string): number {
+  return html.replace(/<[^>]*>/g, '').length;
+}

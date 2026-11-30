@@ -20,6 +20,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
       labels: [{ name: 'size:s' }, { name: 'verifiable:yes' }],
       parent: { number: 5 },
       blockedBy: { nodes: [{ number: 3, title: 'Issue 3', state: 'CLOSED' }], totalCount: 1 },
+      closedByPullRequestsReferences: [{ number: 9, url: 'https://github.com/acme/widgets/pull/9' }],
     },
   ]);
 
@@ -32,6 +33,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
     labels: ['size:s', 'verifiable:yes'],
     parent: 5,
     blockedBy: { nodes: [{ number: 3, title: 'Issue 3', state: 'CLOSED' }], totalCount: 1 },
+    linkedPrs: [{ number: 9, url: 'https://github.com/acme/widgets/pull/9', title: null, state: null }],
   });
   assert.equal(issues.has(8), false, 'an issue the batch cannot give is left out');
   const calls = env.logs('gh');

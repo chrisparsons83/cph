@@ -152,6 +152,34 @@ const REVIEW_50 = {
   result: { fixed: 2, judgementCalls: 3, applied: 1 },
 };
 
+/** Issue #50 as /api/ticket/issue answers: 150 comments, of which the newest 100 came back (two shown here). */
+const ISSUE_50 = {
+  number: 50,
+  url: 'https://github.com/acme/widgets/issues/50',
+  state: 'OPEN',
+  bodyHTML: '<p>The widget needs a <strong>review</strong>.</p>',
+  comments: [
+    { author: 'alice', createdAt: '2026-11-20T10:00:00Z', url: 'https://github.com/acme/widgets/issues/50#issuecomment-1', bodyHTML: '<p>First thought</p>' },
+    { author: null, createdAt: '2026-11-21T10:00:00Z', url: 'https://github.com/acme/widgets/issues/50#issuecomment-2', bodyHTML: '<p>Second thought</p>' },
+  ],
+  commentCount: 150,
+  linkedPrs: [{ number: 62, title: 'Hand-made fix', url: 'https://github.com/acme/widgets/pull/62', state: 'MERGED' }],
+  // #60 is the Attempt's PR, not linked as closing: its title still comes from GitHub.
+  attemptPrs: [{ number: 60, title: 'Review the widget', url: 'https://github.com/acme/widgets/pull/60', state: 'OPEN' }],
+};
+
+/** Issue #6 with a long description and no comments. */
+const ISSUE_6 = {
+  number: 6,
+  url: 'https://github.com/acme/widgets/issues/6',
+  state: 'OPEN',
+  bodyHTML: `<p>${'The knob falls off when turned. '.repeat(80)}</p>`,
+  comments: [],
+  commentCount: 0,
+  linkedPrs: [],
+  attemptPrs: [],
+};
+
 /** A Ticket whose older Attempt was reviewed and whose newer one is still waiting for its Review. */
 const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
   labels: ['ready-for-agent', 'size:s', 'verifiable:yes', 'bug'],
@@ -440,6 +468,8 @@ const STUB_API: Record<string, unknown> = {
   },
   '/api/board?repo=acme%2Fwidgets': board(null),
   '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
+  '/api/ticket/issue?repo=acme%2Fwidgets&issue=50': ISSUE_50,
+  '/api/ticket/issue?repo=acme%2Fwidgets&issue=6': ISSUE_6,
   '/api/ticket?repo=acme%2Fwidgets&issue=61': DETAIL_61,
   '/api/ticket?repo=acme%2Fwidgets&issue=40': DETAIL_40,
   '/api/ticket?repo=acme%2Fwidgets&issue=6': DETAIL_6,
@@ -486,8 +516,16 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     attempt: null,
     worktreeKept: null,
     worktreeRemovedAt: null,
+    prLink: cardPrLink(patch['pr']),
     ...patch,
   };
+}
+
+/** The card's PR link a board read derives from the Attempt's PR, when a test gives one. */
+function cardPrLink(pr: unknown): { number: number | null; url: string | null } | null {
+  if (typeof pr !== 'object' || pr === null) return null;
+  const { number, url } = pr as { number: number | null; url: string | null };
+  return { number, url };
 }
 
 /** The Attempt a board card acts on: in flight on haiku-high unless patched. */
@@ -543,6 +581,8 @@ function board(asOf: string | null) {
         score: { size: 'S', verifiable: true, unscored: false },
         startingTier: { name: 'flash-high', route: FLASH },
         blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
+        // A hand-opened Linked PR: the card links it, and it stays Ready.
+        prLink: { number: 80, url: 'https://github.com/acme/widgets/pull/80' },
       }),
       ticket(6, 'Knob falls off', 'ready', {
         kinds: ['diagnose', 'implement'],
@@ -2045,5 +2085,92 @@ test('a Wayfinder ticket under its map is Grilled from its detail page, and is n
   await page.act(() => labelled(page.container, 'Grill #14').click());
   await waitForText('Opening in Orca');
   assert.deepEqual(posted, [{ path: '/api/planning', body: { button: 'grill', repo: 'acme/widgets', map: 5, issue: 14 } }]);
+  await page.unmount();
+});
+
+test('a board card in any stage links its PR, a Linked PR included', async () => {
+  const page = await renderProject();
+  const four = found(page.container, '[data-issue="4"]');
+  assert.equal(four.getAttribute('data-ticket-stage'), 'ready');
+  assert.equal(found(four, 'a[href="https://github.com/acme/widgets/pull/80"]').textContent, 'PR #80');
+  const fifty = found(page.container, '[data-issue="50"]');
+  assert.equal(fifty.getAttribute('data-ticket-stage'), 'in-review');
+  assert.equal(found(fifty, 'a[href="https://github.com/acme/widgets/pull/60"]').textContent, 'PR #60');
+  assert.equal(found(page.container, '[data-issue="1"]').querySelector('a[href*="/pull/"]'), null, 'no PR, no link');
+  await page.unmount();
+});
+
+test("the Ticket detail shows the issue's description, then its comments oldest first, then Actions, Attempts and Cost", async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  await waitForText('First thought');
+  const sections = [...page.container.querySelectorAll('article > section')].map((section) => section.getAttribute('aria-label'));
+  assert.deepEqual(sections, ['Description', 'Comments', 'Actions', 'Attempts', 'Cost']);
+
+  const description = found(page.container, '[aria-label="Description"]');
+  assert.equal(found(description, 'strong').textContent, 'review', 'the description is rendered HTML');
+  assert.equal(description.querySelector('button'), null, 'a short description has no show more');
+
+  const comments = found(page.container, '[aria-label="Comments"]');
+  const older = found(comments, 'a[href="https://github.com/acme/widgets/issues/50"]');
+  assert.equal(older.textContent, '148 older comments on GitHub');
+  const items = [...comments.querySelectorAll('[data-comment]')];
+  assert.deepEqual(items.map((item) => item.querySelector('.issue-html')?.textContent), ['First thought', 'Second thought']);
+  assert.ok(items[0]!.textContent?.includes('alice'), items[0]!.textContent ?? '');
+  assert.ok(items[1]!.textContent?.includes('ghost'), 'a deleted account shows as ghost');
+  const stamp = found(items[0]!, 'a[href="https://github.com/acme/widgets/issues/50#issuecomment-1"]');
+  assert.ok(stamp.querySelector('time[datetime="2026-11-20T10:00:00Z"]'), 'the relative time links to the comment');
+  await page.unmount();
+});
+
+test("the Ticket detail lists every PR once: its Attempts' PRs and its Linked PRs, with number, title and state", async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  await waitForText('Hand-made fix');
+  const prs = [...page.container.querySelectorAll('[aria-label="PRs"] li')].map((item) =>
+    [...item.children].map((part) => part.textContent).join(' '),
+  );
+  assert.deepEqual(prs, ['PR #62 Hand-made fix merged', 'PR #60 Review the widget open']);
+  found(page.container, '[aria-label="PRs"] a[href="https://github.com/acme/widgets/pull/62"]');
+  await page.unmount();
+});
+
+test('a long description is collapsed behind show more', async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/6', 6, 'Knob falls off');
+  await waitForText('The knob falls off when turned.');
+  const description = found(page.container, '[aria-label="Description"]');
+  const toggle = found(description, 'button') as HTMLButtonElement;
+  assert.equal(toggle.textContent, 'Show more');
+  assert.equal(found(description, '[data-collapsed]').getAttribute('data-collapsed'), 'true');
+  await page.act(() => toggle.click());
+  assert.equal(toggle.textContent, 'Show less');
+  assert.equal(found(description, '[data-collapsed]').getAttribute('data-collapsed'), 'false');
+  assert.ok(found(page.container, '[aria-label="Comments"]').textContent?.includes('No comments'));
+  await page.unmount();
+});
+
+test('when the issue cannot be read, the Ticket detail still shows the rest, with an error and a GitHub link', async () => {
+  const page = await renderTicket('/projects/acme/widgets/tickets/40', 40, 'Still being built');
+  await waitForText('no stub for /api/ticket/issue');
+  const failed = found(page.container, '[aria-label="Issue"]');
+  found(failed, 'a[href="https://github.com/acme/widgets/issues/40"]');
+  const sections = [...page.container.querySelectorAll('article > section')].map((section) => section.getAttribute('aria-label'));
+  assert.deepEqual(sections, ['Issue', 'Actions', 'Attempts', 'Cost']);
+  assert.ok(page.container.textContent?.includes('#40 Still being built'));
+  await page.unmount();
+});
+
+test("the Ticket detail rereads the issue from GitHub when the tab regains focus", async () => {
+  fetched.length = 0;
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  await waitForText('First thought');
+  const reads = () => fetched.filter((path) => path === '/api/ticket/issue?repo=acme%2Fwidgets&issue=50').length;
+  assert.equal(reads(), 1, 'the description, comments and PR list share one read');
+
+  await page.act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => reads() === 2, 'focus reads the issue again');
   await page.unmount();
 });

@@ -1,4 +1,4 @@
-import type { BoardTicket, Grade, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
+import type { BoardPrLink, BoardTicket, Grade, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { DropdownMenu, DropdownMenuItem } from './components/ui/dropdown-menu.tsx';
 import { cn } from './lib/utils.ts';
@@ -16,7 +16,7 @@ const NEEDS_YOU_LABELS: Record<NeedsYouFlag, string> = {
 export const NEEDS_YOU_FLAGS = Object.keys(NEEDS_YOU_LABELS) as NeedsYouFlag[];
 
 /** The PR's link, with when it merged on a Merged card. */
-export function PrLine({ pr, mergedAt }: { pr: BoardTicket['pr']; mergedAt: string | null }) {
+export function PrLine({ pr, mergedAt }: { pr: BoardPrLink | null; mergedAt: string | null }) {
   if (pr === null) {
     return null;
   }

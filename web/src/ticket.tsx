@@ -17,7 +17,9 @@ import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { duration, repoParams, routeName } from './display.ts';
+import { IssueSections } from './issue-sections.tsx';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
+import { TicketPrList } from './ticket-prs.tsx';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
@@ -88,7 +90,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           <TicketChips ticket={ticket} />
           <WorktreeKept ticket={ticket} />
         </div>
-        <PrLine pr={ticket.pr} mergedAt={ticket.stage === 'merged' ? ticket.enteredAt : null} />
+        <TicketPrList repo={ticket.repo} issue={ticket.issue} attempts={ticket.attempts} />
         {ticket.worktreeRemovedAt !== null && (
           <p className="muted text-xs">
             Worktree removed <time dateTime={ticket.worktreeRemovedAt}>{new Date(ticket.worktreeRemovedAt).toLocaleString()}</time>
@@ -102,6 +104,8 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
         </p>
       )}
       {notice !== null && <p className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm">{notice}</p>}
+
+      <IssueSections repo={ticket.repo} issue={ticket.issue} url={ticket.url} />
 
       <section aria-label="Actions" className="space-y-2">
         <h3 className="text-sm font-semibold">Actions</h3>

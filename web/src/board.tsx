@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import {
   boardQuery,
+  ISSUE_CONTENT_KEY,
   launchPlanning,
   refreshBoard,
   type AttemptRow,
@@ -219,6 +220,7 @@ function RefreshBar({ repo, asOf }: { repo: string; asOf: string | null }) {
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, board);
       invalidateAttempts();
+      void queryClient.invalidateQueries({ queryKey: [...ISSUE_CONTENT_KEY, board.repo] });
     },
   });
   const now = useNow(asOf === null ? 0 : 30_000);
@@ -442,6 +444,7 @@ function CardFrame({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <StageMeter stage={ticket.stage} />
         {body}
+        <PrLine pr={ticket.prLink} mergedAt={ticket.stage === 'merged' ? ticket.enteredAt : null} />
       </div>
       <Chips>
         <TicketChips ticket={ticket} />
@@ -619,7 +622,7 @@ function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
   );
 }
 
-/** A done, reviewed Attempt whose PR is open: the PR, and Mark to correct the Attempt's end. */
+/** A done, reviewed Attempt whose PR is open: Mark to correct the Attempt's end. The frame links the PR. */
 function PrOpenCard({ ticket, onMessage }: AttemptCardProps) {
   const { panel, open, close } = useAttemptPanel(onMessage);
   const { attempt } = ticket;
@@ -633,13 +636,12 @@ function PrOpenCard({ ticket, onMessage }: AttemptCardProps) {
       attempt={attempt}
       panel={panel}
       onClose={close}
-      body={<PrLine pr={ticket.pr} mergedAt={null} />}
       actions={[{ label: 'Mark', onSelect: () => open('mark') }]}
     />
   );
 }
 
-/** A Ticket whose winning Attempt merged this week: the PR and when it merged. */
+/** A Ticket whose winning Attempt merged this week. The frame links the PR and says when it merged. */
 function MergedCard({ ticket, onMessage }: AttemptCardProps) {
   const { panel, close } = useAttemptPanel(onMessage);
   const { attempt } = ticket;
@@ -654,7 +656,6 @@ function MergedCard({ ticket, onMessage }: AttemptCardProps) {
       attempt={attempt}
       panel={panel}
       onClose={close}
-      body={<PrLine pr={ticket.pr} mergedAt={ticket.enteredAt} />}
       chips={<WorktreeKept ticket={ticket} />}
       actions={[]}
     />

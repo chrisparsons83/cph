@@ -1,4 +1,5 @@
 import type { Board, TicketDetail } from '../../src/board.ts';
+import type { IssueContent } from '../../src/issues.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
@@ -41,7 +42,8 @@ export type {
   ReviewPick,
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
-export type { BoardContainer, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
+export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
+export type { BoardContainer, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
 export type { Grade, OpenDisagreement, OpenRetroCandidate } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
@@ -122,6 +124,21 @@ export function ticketQuery(repo: string, issue: number) {
   return {
     queryKey: ['ticket', repo, issue],
     queryFn: () => getJson<TicketDetail>(`/api/ticket?repo=${encodeURIComponent(repo)}&issue=${String(issue)}`),
+  };
+}
+
+/** The prefix of every Ticket's issue read, to invalidate them all, or one Project's with its repo after it. */
+export const ISSUE_CONTENT_KEY = ['ticket-issue'] as const;
+
+/**
+ * A Ticket's issue as GitHub has it now: description, newest comments, Linked PRs and Attempt PRs. Kept apart
+ * from the Ticket's own read so a failure here costs only this section. It refetches on window
+ * focus, react-query's default, after a board Refresh, and after an action on the page.
+ */
+export function issueContentQuery(repo: string, issue: number) {
+  return {
+    queryKey: [...ISSUE_CONTENT_KEY, repo, issue],
+    queryFn: () => getJson<IssueContent>(`/api/ticket/issue?repo=${encodeURIComponent(repo)}&issue=${String(issue)}`),
   };
 }
 
