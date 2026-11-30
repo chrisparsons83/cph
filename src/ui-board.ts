@@ -1,4 +1,5 @@
 import { readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
+import { readIssueContent, type IssueContent } from './issues.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
 import { NotRemovable, removeKeptWorktree } from './worktree-cleanup.js';
@@ -22,6 +23,16 @@ export function refreshFromPage(body: unknown, context: Context): Board {
 /** `GET /api/ticket?repo=&issue=`: one Ticket's whole history, on the board or long off it. */
 export function ticketForPage(url: URL, context: Context): TicketDetail {
   return readTicket(
+    parseRepo(url.searchParams.get('repo')),
+    parseIssue(url.searchParams.get('issue')),
+    context.env,
+    context.cwd,
+  );
+}
+
+/** `GET /api/ticket/issue?repo=&issue=`: the issue's description, comments and Linked PRs, live from GitHub. */
+export function issueContentForPage(url: URL, context: Context): IssueContent {
+  return readIssueContent(
     parseRepo(url.searchParams.get('repo')),
     parseIssue(url.searchParams.get('issue')),
     context.env,

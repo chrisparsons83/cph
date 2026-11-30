@@ -47,9 +47,13 @@ The Project page's single view of its Tickets, one card each, grouped by Ticket 
 _Avoid_: Kanban, pipeline, dashboard
 
 **Ticket detail page**:
-The page for one Ticket at `/projects/:owner/:repo/tickets/:number`, holding its whole Attempt,
-Review and PR history and every action form, whether or not the Project board still shows it.
+The page for one Ticket at `/projects/:owner/:repo/tickets/:number`, holding its issue's description and comments,
+its whole Attempt, Review and PR history, and every action form, whether or not the Project board still shows it.
 _Avoid_: Ticket page, issue page
+
+**Linked PR**:
+A PR that GitHub links to a Ticket's issue as one that closes it, whether or not an Attempt opened it. It is shown on the Ticket's card and Ticket detail page but never moves its Ticket stage.
+_Avoid_: Attached PR, related PR
 
 **New idea page**:
 The page at `/projects/:owner/:repo/tickets/new` where the human writes up an idea, with any images or video, as a new issue labelled `needs-triage`. It starts no Planning session; the issue joins the Project board in Planning.

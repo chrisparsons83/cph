@@ -1,5 +1,5 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
-import { CphError } from './errors.js';
+import { CphError, NotFound } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record } from './json.js';
 import { labelNames } from './orca.js';
@@ -18,6 +18,17 @@ export interface Issue extends IssueSummary {
   /** The parent issue's number, for a sub-issue. */
   parent: number | null;
   blockedBy: { nodes: Array<{ number: number; title: string; state: string }>; totalCount: number };
+  /** Its Linked PRs, in the order GitHub gives them. Display only: they never move a Ticket stage. */
+  linkedPrs: LinkedPr[];
+}
+
+/** A Linked PR: one GitHub links to an issue as closing it. Title and state only where the read asked for them. */
+export interface LinkedPr {
+  number: number;
+  url: string;
+  title: string | null;
+  /** `OPEN`, `MERGED` or `CLOSED`, as GitHub spells it. */
+  state: string | null;
 }
 
 /** An issue that holds other work: a Wayfinder map or a spec. It is never a Ticket. */
@@ -51,7 +62,7 @@ export interface TicketBuild {
 
 const ISSUE_LIMIT = 500;
 
-const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent';
+const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent,closedByPullRequestsReferences';
 
 /** `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses. Change the two together. */
 const ISSUE_FRAGMENT = [
@@ -60,6 +71,7 @@ const ISSUE_FRAGMENT = [
   'labels(first: 100) { nodes { name } }',
   'parent { number }',
   'blockedBy(first: 50) { nodes { number title state } totalCount }',
+  'closedByPullRequestsReferences(first: 100) { nodes { number url } }',
   '}',
 ].join(' ');
 
@@ -267,6 +279,91 @@ export function readIssuesByNumber(
   return found;
 }
 
+/** How many of an issue's newest comments the Ticket detail page shows. */
+export const COMMENT_LIMIT = 100;
+
+/** One comment on an issue, as GitHub renders it. */
+export interface IssueComment {
+  /** Null for a deleted ("ghost") account. */
+  author: string | null;
+  createdAt: string;
+  url: string;
+  bodyHTML: string;
+}
+
+/** What the Ticket detail page shows of an issue: read live from GitHub, never stored. */
+export interface IssueContent {
+  number: number;
+  url: string;
+  /** `OPEN` or `CLOSED`. */
+  state: string;
+  /** The description as GitHub renders it, already sanitized by GitHub. */
+  bodyHTML: string;
+  /** The newest `COMMENT_LIMIT` comments, oldest first. */
+  comments: IssueComment[];
+  /** Every comment on the issue, including any older than those given. */
+  commentCount: number;
+  /** Every Linked PR, closed ones included. */
+  linkedPrs: LinkedPr[];
+}
+
+/**
+ * One issue's description, newest comments and Linked PRs, in one `gh api graphql` call.
+ * NotFound when GitHub has no such issue; a CphError when `gh` fails otherwise.
+ */
+export function readIssueContent(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string): IssueContent {
+  const [owner = '', name = ''] = repo.split('/');
+  const query = [
+    'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {',
+    `issue: issue(number: ${number}) { number url state bodyHTML`,
+    `comments(last: ${COMMENT_LIMIT}) { totalCount nodes { author { login } createdAt url bodyHTML } }`,
+    'closedByPullRequestsReferences(first: 100, includeClosedPrs: true) { nodes { number title url state } }',
+    '} } }',
+  ].join(' ');
+  const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`];
+  const result = captureCommand('gh', args, { cwd, env, timeoutMs: 60_000 });
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    // gh printed no JSON: it failed before GitHub answered, which the status check reports.
+  }
+  const issue = record(record(record(parsed)['data'])['repository'])['issue'];
+  if (typeof issue !== 'object' || issue === null) {
+    const errors = record(parsed)['errors'];
+    if (Array.isArray(errors) && errors.some((error) => record(error)['type'] === 'NOT_FOUND')) {
+      throw new NotFound(`no issue #${number} in ${repo}`);
+    }
+    const detail = (result.stderr || result.stdout).trim().split('\n')[0] ?? '';
+    throw new CphError(`gh api graphql for ${repo}#${number} failed${detail === '' ? '' : `: ${detail}`}`);
+  }
+  const content = record(issue);
+  const comments = record(content['comments']);
+  const nodes = Array.isArray(comments['nodes']) ? comments['nodes'] : [];
+  return {
+    number,
+    url: stringOr(content['url'], `https://github.com/${repo}/issues/${number}`),
+    state: stringOr(content['state'], 'OPEN'),
+    bodyHTML: stringOr(content['bodyHTML'], ''),
+    comments: nodes.map((node) => {
+      const entry = record(node);
+      const login = record(entry['author'])['login'];
+      return {
+        author: typeof login === 'string' ? login : null,
+        createdAt: stringOr(entry['createdAt'], ''),
+        url: stringOr(entry['url'], ''),
+        bodyHTML: stringOr(entry['bodyHTML'], ''),
+      };
+    }),
+    commentCount: typeof comments['totalCount'] === 'number' ? comments['totalCount'] : nodes.length,
+    linkedPrs: linkedPrsOf(content['closedByPullRequestsReferences']),
+  };
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
 /** One query asking for every number at once, each aliased so its answer can be told apart. */
 function issuesQuery(numbers: readonly number[]): string {
   // The query travels as one argument, which the OS caps in size, so each number's share stays short.
@@ -286,7 +383,12 @@ function fromGraphqlIssue(value: unknown): Issue | null {
   }
   const issue = record(value);
   const labels = record(issue['labels'])['nodes'];
-  return toIssue({ ...issue, labels: Array.isArray(labels) ? labels : [] });
+  const linked = record(issue['closedByPullRequestsReferences'])['nodes'];
+  return toIssue({
+    ...issue,
+    labels: Array.isArray(labels) ? labels : [],
+    closedByPullRequestsReferences: Array.isArray(linked) ? linked : [],
+  });
 }
 
 function toIssue(issue: Record<string, unknown>): Issue | null {
@@ -317,7 +419,31 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
       nodes,
       totalCount: typeof blockedBy['totalCount'] === 'number' ? blockedBy['totalCount'] : nodes.length,
     },
+    linkedPrs: linkedPrsOf(issue['closedByPullRequestsReferences']),
   };
+}
+
+/** Linked PRs from `closedByPullRequestsReferences`, as a list or as GraphQL's nodes; any without a number are dropped. */
+export function linkedPrsOf(value: unknown): LinkedPr[] {
+  const entries = Array.isArray(value) ? value : record(value)['nodes'];
+  if (!Array.isArray(entries)) {
+    return [];
+  }
+  return entries.flatMap((entry) => {
+    const pr = record(entry);
+    const number = pr['number'];
+    if (typeof number !== 'number') {
+      return [];
+    }
+    return [
+      {
+        number,
+        url: typeof pr['url'] === 'string' ? pr['url'] : '',
+        title: typeof pr['title'] === 'string' ? pr['title'] : null,
+        state: typeof pr['state'] === 'string' ? pr['state'] : null,
+      },
+    ];
+  });
 }
 
 function lowered(labels: readonly string[]): string[] {

@@ -794,6 +794,16 @@ if (name === 'claude') {
               ...(asked('blockedBy')
                 ? { blockedBy: issue.blockedBy === undefined ? { nodes: [], totalCount: 0 } : issue.blockedBy }
                 : {}),
+              ...(asked('bodyHTML')
+                ? {
+                    state: issue.state || 'OPEN',
+                    bodyHTML: issue.bodyHTML || '',
+                    comments: issue.comments || { totalCount: 0, nodes: [] },
+                  }
+                : {}),
+              ...(asked('closedByPullRequestsReferences')
+                ? { closedByPullRequestsReferences: { nodes: issue.closedByPullRequestsReferences || [] } }
+                : {}),
             };
     }
     // As gh does: any error still prints the partial data, but exits non-zero.

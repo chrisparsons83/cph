@@ -169,4 +169,36 @@
   td.path {
     @apply whitespace-normal;
   }
+
+  /* An issue's description or comment, as GitHub renders it. */
+  .issue-html {
+    @apply space-y-2 text-sm break-words;
+  }
+  .issue-html :is(h1, h2, h3, h4, h5, h6) {
+    @apply font-semibold;
+  }
+  .issue-html ul {
+    @apply list-disc pl-5;
+  }
+  .issue-html ol {
+    @apply list-decimal pl-5;
+  }
+  .issue-html blockquote {
+    @apply border-l-2 border-border pl-3 text-muted-foreground;
+  }
+  .issue-html code {
+    @apply rounded bg-muted px-1 text-xs;
+  }
+  .issue-html pre {
+    @apply overflow-x-auto rounded-md bg-muted p-2 text-xs;
+  }
+  .issue-html pre code {
+    @apply bg-transparent p-0;
+  }
+  .issue-html img {
+    @apply max-w-full;
+  }
+  .issue-html table {
+    @apply block overflow-x-auto;
+  }
 }

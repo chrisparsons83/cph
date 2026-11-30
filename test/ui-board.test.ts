@@ -171,6 +171,7 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     path: [],
     review: null,
     pr: null,
+    prLink: null,
     needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: false },
     session: null,
     lastOutcome: null,
@@ -873,4 +874,54 @@ test('a card carries the Attempt its actions are about: the one in flight, else 
   assert.equal(acting(2).id, 'att_2');
   assert.equal(acting(3).id, 'att_3');
   assert.deepEqual(acting(3).review, { available: false, reason: 'the Attempt ended with no end reason; mark it done first' });
+});
+
+/** GitHub's Linked PRs on an issue, as `gh issue list --json closedByPullRequestsReferences` gives them. */
+function linkedPrs(...numbers: number[]): Record<string, unknown> {
+  return {
+    closedByPullRequestsReferences: numbers.map((number) => ({
+      id: `PR_${number}`,
+      number,
+      repository: { id: 'R_1', name: 'widgets', owner: { id: 'U_1', login: 'acme' } },
+      url: `https://github.com/acme/widgets/pull/${number}`,
+    })),
+  };
+}
+
+test('every card with a PR links one, preferring the newest Attempt PR over a Linked PR, and a Linked PR never moves its stage', async (t) => {
+  const env = setup(t);
+  env.setIssues([
+    // 1: Ready, with only a hand-opened Linked PR. 2: Planning, two Linked PRs: the newest is linked.
+    ghIssue(1, ['ready-for-agent'], linkedPrs(80)),
+    ghIssue(2, [], linkedPrs(81, 83)),
+    // 3: In flight with no PR of its own yet. 4: In review, its Attempt's PR beats the Linked one.
+    ghIssue(3, ['ready-for-agent'], linkedPrs(84)),
+    ghIssue(4, ['ready-for-agent'], linkedPrs(85)),
+    // 5: no PR anywhere.
+    ghIssue(5, ['ready-for-agent']),
+  ]);
+  started(env, 'att_3', 3, ago(0.5));
+  started(env, 'att_4', 4, ago(1.1));
+  ended(env, 'att_4', ago(1));
+  observed(env, 'att_4', ago(0.9), { state: 'open', number: 54 });
+
+  const ui = await env.startUi();
+  const board = await readBoard(ui);
+
+  assert.deepEqual(stages(board), [
+    [2, 'planning'],
+    [1, 'ready'],
+    [5, 'ready'],
+    [3, 'implementing'],
+    [4, 'in-review'],
+  ]);
+  assert.deepEqual(card(board, 1)['prLink'], { number: 80, url: 'https://github.com/acme/widgets/pull/80' });
+  assert.deepEqual(card(board, 2)['prLink'], { number: 83, url: 'https://github.com/acme/widgets/pull/83' });
+  assert.deepEqual(card(board, 3)['prLink'], { number: 84, url: 'https://github.com/acme/widgets/pull/84' });
+  assert.deepEqual(card(board, 4)['prLink'], { number: 54, url: 'https://github.com/acme/widgets/pull/54' });
+  assert.equal(card(board, 5)['prLink'], null);
+  // A Linked PR is display only: the Attempt's own PR is still the only one the card's pr reads.
+  assert.equal(card(board, 1)['pr'], null);
+  assert.equal(env.logs('gh').length, 1, 'Linked PRs come from the one gh issue list call');
+  assert.match(env.logs('gh')[0]!.argv.at(-1) ?? '', /closedByPullRequestsReferences/);
 });

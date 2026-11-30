@@ -82,6 +82,12 @@ export interface BoardPr {
   mergedAt: string | null;
 }
 
+/** The one PR a card links: the newest Attempt's PR, else the newest Linked PR. */
+export interface BoardPrLink {
+  number: number | null;
+  url: string | null;
+}
+
 /** Looked at over all a Ticket's Attempts. They decorate a card and never move it. */
 export interface NeedsYouFlags {
   unmarked: boolean;
@@ -104,6 +110,8 @@ export interface BoardTicket extends TicketBuild {
   path: BoardStep[];
   review: BoardReview | null;
   pr: BoardPr | null;
+  /** The PR the card links, from an Attempt or a Linked PR. Display only: no Ticket stage reads it. */
+  prLink: BoardPrLink | null;
   needsYou: NeedsYouFlags;
   /** The open Planning session's kind, or null when none is open. */
   session: PlanningKind | null;
@@ -440,7 +448,8 @@ function ticketFields(
       needsMark: attempt.unmarked,
     })),
     review: boardReview(history),
-    pr: boardPr(history.at(-1)),
+    pr: boardPr(newest),
+    prLink: prLinkOf(boardPr(newest), issue),
     needsYou: {
       unmarked: history.some((attempt) => attempt.unmarked),
       graderDisagreement: history.some((attempt) => openDisagreement(attempt) !== null),
@@ -638,6 +647,18 @@ function boardPr(attempt: ProjectedAttempt | undefined): BoardPr | null {
   };
 }
 
+/** The newest Attempt's PR when it saw one, else the Linked PR with the highest number. */
+function prLinkOf(attemptPr: BoardPr | null, issue: Issue): BoardPrLink | null {
+  if (attemptPr !== null) {
+    return { number: attemptPr.number, url: attemptPr.url };
+  }
+  const linked = issue.linkedPrs.reduce<Issue['linkedPrs'][number] | null>(
+    (newest, pr) => (newest === null || pr.number > newest.number ? pr : newest),
+    null,
+  );
+  return linked === null ? null : { number: linked.number, url: linked.url === '' ? null : linked.url };
+}
+
 /** What the event log knows of an issue `gh` can't give: the title its newest Attempt started with. */
 function recordedIssue(repo: string, number: number, history: readonly ProjectedAttempt[]): Issue {
   const spec = record(history.at(-1)?.started['spec']);
@@ -648,6 +669,7 @@ function recordedIssue(repo: string, number: number, history: readonly Projected
     labels: [],
     parent: null,
     blockedBy: { nodes: [], totalCount: 0 },
+    linkedPrs: [],
   };
 }
 

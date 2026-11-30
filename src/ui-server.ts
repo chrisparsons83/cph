@@ -11,7 +11,7 @@ import { listProjects } from './orca.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
-import { boardForPage, refreshFromPage, removeWorktreeFromPage, ticketForPage } from './ui-board.js';
+import { boardForPage, issueContentForPage, refreshFromPage, removeWorktreeFromPage, ticketForPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
@@ -64,6 +64,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
     '/api/board': (url) => boardForPage(url, context()),
     '/api/ticket': (url) => ticketForPage(url, context()),
+    '/api/ticket/issue': (url) => issueContentForPage(url, context()),
     '/api/report': (url) => {
       const days = parseWindowDays(url.searchParams.get('days'));
       if (days === null) {
