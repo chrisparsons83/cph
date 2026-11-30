@@ -576,3 +576,57 @@ test('a merged Ticket with uncommitted changes ends its open Review, and its wor
   const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
   assert.equal(ticket['worktreeKept'], 'uncommitted changes');
 });
+
+test('two merged Tickets sharing a worktree both end their Reviews, and neither is kept for them', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  for (const issue of [1, 2]) {
+    attempt(fixture, issue, { worktree: path, branch: 'issue-1-work' });
+    append(env, 'review.started', ago(1), {
+      review: `rev_${issue}`,
+      attempt: `att_${issue}`,
+      ticket: { repo: 'acme/widgets', issue, key: `acme/widgets#${issue}` },
+      worktree: path,
+      route: SONNET,
+      tier: 'sonnet-high',
+    });
+  }
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(keptReasons(env), [
+    [1, 'uncommitted changes'],
+    [2, 'uncommitted changes'],
+  ]);
+});
+
+test("a merged Attempt's Review ends even when its worktree is already gone, or is the main one", async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const gone = join(env.root, 'wt-gone');
+  attempt(fixture, 1, { worktree: gone });
+  attempt(fixture, 2, { worktree: env.worktree, branch: 'main' });
+  for (const [issue, worktree] of [[1, gone], [2, env.worktree]] as const) {
+    append(env, 'review.started', ago(1), {
+      review: `rev_${issue}`,
+      attempt: `att_${issue}`,
+      ticket: { repo: 'acme/widgets', issue, key: `acme/widgets#${issue}` },
+      worktree,
+      route: SONNET,
+      tier: 'sonnet-high',
+    });
+  }
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(
+    env.events().filter((event) => event['type'] === 'review.ended').map((event) => [event['review'], event['via']]),
+    [
+      ['rev_1', 'merged'],
+      ['rev_2', 'merged'],
+    ],
+  );
+  assert.deepEqual(orcaRemoves(env), []);
+});

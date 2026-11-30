@@ -449,6 +449,7 @@ function CardFrame({
       <Chips>
         <TicketChips ticket={ticket} />
         {chips}
+        <WorktreeKept ticket={ticket} />
       </Chips>
       {footer}
     </li>
@@ -656,7 +657,6 @@ function MergedCard({ ticket, onMessage }: AttemptCardProps) {
       attempt={attempt}
       panel={panel}
       onClose={close}
-      chips={<WorktreeKept ticket={ticket} />}
       actions={[]}
     />
   );

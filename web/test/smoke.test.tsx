@@ -2006,6 +2006,30 @@ test('a kept worktree shows why on its card, and Remove anyway asks once before 
   await page.unmount();
 });
 
+test('a kept worktree shows on a card in any stage, not only Merged', async () => {
+  const path = '/api/board?repo=acme%2Fwidgets';
+  const stubbed = STUB_API[path];
+  const kept: Record<number, string> = { 1: 'a Planning session', 40: 'an Attempt', 50: 'a Review' };
+  const base = board(null);
+  STUB_API[path] = {
+    ...base,
+    tickets: base.tickets.map((item) =>
+      item.issue in kept ? { ...item, worktreeKept: `${kept[item.issue]} is still running here` } : item,
+    ),
+  };
+  try {
+    const page = await renderProject();
+    for (const [issue, what] of Object.entries(kept)) {
+      const card = found(page.container, `[data-issue="${issue}"]`);
+      assert.ok(card.textContent?.includes(`Worktree kept: ${what} is still running here`), card.textContent ?? '');
+      assert.ok(card.textContent?.includes('Remove anyway'), card.textContent ?? '');
+    }
+    await page.unmount();
+  } finally {
+    STUB_API[path] = stubbed;
+  }
+});
+
 test('a Ticket detail ends, abandons, escalates and marks its in-flight Attempt', async () => {
   posted.length = 0;
   const page = await renderTicket('/projects/acme/widgets/tickets/40', 40, 'Still being built');

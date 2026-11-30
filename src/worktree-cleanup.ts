@@ -77,13 +77,19 @@ interface Candidate {
  * anything else still running in it is kept, and `worktree.kept` says why. Never forces.
  */
 export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: NodeJS.ProcessEnv, cwd: string): void {
-  const projection = project(store.readEvents());
-  const merged = newestEndedAttempts(projection, repo).filter(
+  const before = project(store.readEvents());
+  const merged = newestEndedAttempts(before, repo).filter(
     (attempt) => mergedAndDone(attempt) && attempt.worktreeRemoved === null && attempt.worktree !== null,
   );
   if (merged.length === 0) {
     return;
   }
+  // The merge ends each of their Reviews, whatever becomes of the worktree. All of them end before
+  // anything is checked, so a worktree two Tickets share is not kept for a Review just ended.
+  for (const attempt of merged) {
+    endReviewsOf(store, before, attempt);
+  }
+  const projection = project(store.readEvents());
   const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {
     return;
@@ -109,7 +115,6 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
     if (isMainWorktree(row, orcaProject)) {
       continue;
     }
-    endReviewsOf(store, projection, attempt);
     const candidate = candidateOf(attempt, repo, path, row);
     const mainPath = mainPathOf(rows, orcaProject, cwd);
     const running = runningIn(projection, path, attempt.id);
