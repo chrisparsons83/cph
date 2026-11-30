@@ -38,13 +38,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* Black background, navy cards, deeper navy muted surfaces; gold for actions and headings; white or light grey text. */
-    --background: #000000;
+    /* Very dark navy background, navy cards, muted surfaces between the two; gold for actions and headings; white or light grey text. */
+    --background: oklch(0.14 0.056 264);
     --foreground: #ffffff;
     --card: #14213d;
     --card-foreground: var(--foreground);
-    /* Navy darkened, so a muted fill shows on both the navy card and the black background. */
-    --muted: oklch(0.18 0.056 264);
+    /* Navy darkened to a step between the two, so a muted fill shows on both the card and the background. */
+    --muted: oklch(0.21 0.056 264);
     --muted-foreground: #e5e5e5;
     --primary: #fca311;
     --primary-foreground: #000000;
