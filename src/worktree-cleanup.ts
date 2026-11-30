@@ -5,7 +5,7 @@ import { CphError, messageOf } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { findProject, listWorktrees, localPath, removeWorktree, type ListedWorktree, type Project } from './orca.js';
-import { prState, project, type ProjectedAttempt, type Projection } from './projection.js';
+import { newestEnded, prState, project, type ProjectedAttempt, type Projection } from './projection.js';
 import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
 import type { EventStore } from './store.js';
 
@@ -41,6 +41,18 @@ export interface WorktreeKeptEvent {
   reason: string;
 }
 
+/**
+ * A merged PR ends the open Review of its Attempt, since the Review has nothing left to do. It has
+ * no menu or exit code, so `via` is `merged`. The Harness may still exit later, and the projection
+ * keeps this first end.
+ */
+export interface ReviewMergedEvent {
+  type: 'review.ended';
+  review: string;
+  via: 'merged';
+  exitCode: null;
+}
+
 /** A Ticket whose newest Attempt merged, with its worktree as Orca lists it now. */
 interface Candidate {
   attempt: ProjectedAttempt;
@@ -60,12 +72,13 @@ interface Candidate {
 
 /**
  * After a Refresh collects a Project: removes the worktree of each of its Tickets whose newest
- * Attempt is done with its PR merged, when nothing would be lost. A worktree with uncommitted
- * changes, or commits the PR doesn't have, is kept and `worktree.kept` says why. Never forces.
+ * ended Attempt is done with its PR merged, when nothing would be lost. That merge ends the
+ * Attempt's open Review. A worktree with uncommitted changes, commits the PR doesn't have, or
+ * anything else still running in it is kept, and `worktree.kept` says why. Never forces.
  */
 export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: NodeJS.ProcessEnv, cwd: string): void {
   const projection = project(store.readEvents());
-  const merged = newestAttempts(projection, repo).filter(
+  const merged = newestEndedAttempts(projection, repo).filter(
     (attempt) => mergedAndDone(attempt) && attempt.worktreeRemoved === null && attempt.worktree !== null,
   );
   if (merged.length === 0) {
@@ -93,24 +106,30 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
       }
       continue;
     }
-    if (isMainWorktree(row, orcaProject) || inFlightIn(projection, path)) {
+    if (isMainWorktree(row, orcaProject)) {
       continue;
     }
+    endReviewsOf(store, projection, attempt);
     const candidate = candidateOf(attempt, repo, path, row);
     const mainPath = mainPathOf(rows, orcaProject, cwd);
-    let reason: string | null;
-    let removed: string | null = null;
-    try {
-      reason = keepReason(candidate, env);
-      if (reason === null) {
-        removed = detach(candidate, mainPath, { force: false }, env, cwd);
+    const running = runningIn(projection, path, attempt.id);
+    let reason: string | null = null;
+    if (running.length > 0) {
+      reason = `${stillRunning(running)} here`;
+    } else {
+      let removed: string | null = null;
+      try {
+        reason = keepReason(candidate, env);
+        if (reason === null) {
+          removed = detach(candidate, mainPath, { force: false }, env, cwd);
+        }
+      } catch (error) {
+        // Only a failure before Orca removed the worktree keeps it; one after it is a real error.
+        reason = messageOf(error);
       }
-    } catch (error) {
-      // Only a failure before Orca removed the worktree keeps it; one after it is a real error.
-      reason = messageOf(error);
-    }
-    if (removed !== null) {
-      finishRemoval(store, candidate, mainPath, removed, { force: false }, env);
+      if (removed !== null) {
+        finishRemoval(store, candidate, mainPath, removed, { force: false }, env);
+      }
     }
     if (reason !== null && reason !== attempt.worktreeKept) {
       const kept: WorktreeKeptEvent = {
@@ -136,13 +155,14 @@ export function removeKeptWorktree(
   cwd: string,
 ): { removed: true } {
   const projection = project(store.readEvents());
-  const attempt = newestAttempts(projection, repo).find((candidate) => candidate.issue === issue);
+  const attempt = newestEndedAttempts(projection, repo).find((candidate) => candidate.issue === issue);
   if (attempt === undefined || attempt.worktreeKept === null || attempt.worktree === null) {
     throw new NotRemovable(`no kept worktree for ${repo}#${issue}`);
   }
   const path = attempt.worktree;
-  if (inFlightIn(projection, path)) {
-    throw new NotRemovable(`something is in flight in ${path}`);
+  const running = runningIn(projection, path);
+  if (running.length > 0) {
+    throw new NotRemovable(`${stillRunning(running)} in ${path}`);
   }
   const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {
@@ -163,17 +183,17 @@ export function removeKeptWorktree(
   return { removed: true };
 }
 
-/** Each of the Project's Tickets' newest Attempt, by start time. */
-function newestAttempts(projection: Projection, repo: string): ProjectedAttempt[] {
-  const newest = new Map<number, ProjectedAttempt>();
+/** Each of the Project's Tickets' newest Attempt that has ended, by start time. */
+function newestEndedAttempts(projection: Projection, repo: string): ProjectedAttempt[] {
+  const byIssue = new Map<number, ProjectedAttempt[]>();
   for (const attempt of projection.attempts) {
     if (attempt.repo !== repo || attempt.issue === null) continue;
-    const seen = newest.get(attempt.issue);
-    if (seen === undefined || attempt.started.ts >= seen.started.ts) {
-      newest.set(attempt.issue, attempt);
-    }
+    byIssue.set(attempt.issue, [...(byIssue.get(attempt.issue) ?? []), attempt]);
   }
-  return [...newest.values()];
+  return [...byIssue.values()].flatMap((attempts) => {
+    const newest = newestEnded(attempts);
+    return newest === undefined ? [] : [newest];
+  });
 }
 
 /** Escalated, abandoned and closed-unmerged Attempts keep their worktree for the next one (ADR 0003). */
@@ -203,14 +223,45 @@ function isMainWorktree(row: ListedWorktree, orcaProject: Project): boolean {
   return row.isMainWorktree || (orcaProject.path !== null && samePath(localPath(row.path), localPath(orcaProject.path)));
 }
 
-/** An Attempt, Review, Planning session or Retro session still running in `path`. */
-function inFlightIn(projection: Projection, path: string): boolean {
-  const open = [
-    ...projection.attempts.filter((attempt) => attempt.open).map((attempt) => attempt.worktree),
-    ...projection.reviews.filter((review) => review.open).map((review) => stringOrNull(review.started['worktree'])),
-    ...projection.recordedSessions.filter((session) => session.open).map((session) => session.worktree),
-  ];
-  return open.some((other) => other !== null && samePath(other, path));
+/** Ends each open Review of a merged Attempt, which its merged PR finished. */
+function endReviewsOf(store: EventStore, projection: Projection, attempt: ProjectedAttempt): void {
+  for (const review of projection.reviews) {
+    if (review.open && review.attempt === attempt.id) {
+      const ended: ReviewMergedEvent = { type: 'review.ended', review: review.id, via: 'merged', exitCode: null };
+      store.append(ended);
+    }
+  }
+}
+
+/**
+ * What is still running in `path`, by kind: an Attempt, a Review, a Planning session or a Retro
+ * session. A Review of `except` doesn't count, since its merged Attempt has just finished.
+ */
+function runningIn(projection: Projection, path: string, except?: string): string[] {
+  const running = new Set<string>();
+  const here = (other: string | null): boolean => other !== null && samePath(other, path);
+  if (projection.attempts.some((attempt) => attempt.open && here(attempt.worktree))) {
+    running.add('an Attempt');
+  }
+  if (
+    projection.reviews.some(
+      (review) => review.open && review.attempt !== except && here(stringOrNull(review.started['worktree'])),
+    )
+  ) {
+    running.add('a Review');
+  }
+  for (const session of projection.recordedSessions) {
+    if (session.open && here(session.worktree)) {
+      running.add(session.family === 'retro' ? 'a Retro session' : 'a Planning session');
+    }
+  }
+  return [...running];
+}
+
+/** "a Review is still running", or "an Attempt and a Retro session are still running". */
+function stillRunning(running: string[]): string {
+  const names = running.length === 1 ? running[0]! : `${running.slice(0, -1).join(', ')} and ${running.at(-1)}`;
+  return `${names} ${running.length === 1 ? 'is' : 'are'} still running`;
 }
 
 /** Why removing the worktree could lose work, or null when it can't. */

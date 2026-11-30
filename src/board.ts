@@ -23,6 +23,7 @@ import type { PlanningKind } from './pending.js';
 import {
   awaitsGrading,
   breakdownTotal,
+  newestEnded,
   openDisagreement,
   openRetroCandidate,
   prState,
@@ -427,6 +428,7 @@ function ticketFields(
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
   const newest = history.at(-1);
+  const cleanedUp = newestEnded(history);
   return {
     key: `${repo}#${issue.number}`,
     repo,
@@ -458,8 +460,8 @@ function ticketFields(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
-    worktreeKept: newest?.worktreeKept ?? null,
-    worktreeRemovedAt: newest?.worktreeRemoved?.ts ?? null,
+    worktreeKept: cleanedUp?.worktreeKept ?? null,
+    worktreeRemovedAt: cleanedUp?.worktreeRemoved?.ts ?? null,
   };
 }
 
