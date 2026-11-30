@@ -24,7 +24,7 @@ import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
-import { notional, quotaCell, usd } from '../../src/report-format.ts';
+import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
 import { GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
@@ -188,7 +188,7 @@ function TicketCostSection({ ticket }: { ticket: TicketDetail }) {
         <TableHeader>
           <TableRow>
             <TableHead>Part</TableHead>
-            <TableHead>7d quota</TableHead>
+            <TableHead>{QUOTA_LABEL}</TableHead>
             <TableHead>DeepSeek $</TableHead>
             <TableHead>~notional $</TableHead>
           </TableRow>
@@ -210,7 +210,7 @@ function TicketCostSection({ ticket }: { ticket: TicketDetail }) {
                 <TableHead>Kind</TableHead>
                 <TableHead>Started</TableHead>
                 <TableHead>Ended</TableHead>
-                <TableHead>7d quota</TableHead>
+                <TableHead>{QUOTA_LABEL}</TableHead>
                 <TableHead>DeepSeek $</TableHead>
                 <TableHead>~notional $</TableHead>
               </TableRow>
@@ -248,7 +248,7 @@ function PlanningCostRow({ session }: { session: TicketPlanningSession }) {
   );
 }
 
-/** One cost's 7d quota, DeepSeek $ and ~notional $ cells, in the order the cost tables head them. */
+/** One cost's ~7d quota, DeepSeek $ and ~notional $ cells, in the order the cost tables head them. */
 function CostCells({ cost }: { cost: Cost }) {
   return (
     <>
@@ -295,7 +295,9 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
         {attempt.endedAt !== null && <span>ended {new Date(attempt.endedAt).toLocaleString()}</span>}
       </p>
       <p className="muted flex flex-wrap gap-x-3 text-xs" data-attempt-cost>
-        <span>7d quota {quotaCell(attempt.cost.sevenDayPct)}</span>
+        <span>
+          {QUOTA_LABEL} {quotaCell(attempt.cost.sevenDayPct)}
+        </span>
         <span>DeepSeek {usd(attempt.cost.deepseekUSD)}</span>
         <span>{notional(attempt.cost.notionalCostUSD)}</span>
       </p>
@@ -351,7 +353,7 @@ function ReviewLine({ review }: { review: TicketReview }) {
       )}
       <span>
         {' '}
-        · 7d quota {quotaCell(review.cost.sevenDayPct)} · DeepSeek {usd(review.cost.deepseekUSD)} ·{' '}
+        · {QUOTA_LABEL} {quotaCell(review.cost.sevenDayPct)} · DeepSeek {usd(review.cost.deepseekUSD)} ·{' '}
         {notional(review.cost.notionalCostUSD)}
       </span>
     </p>

@@ -1,5 +1,5 @@
 import { priceBuckets, roundDecimal } from './pricing.js';
-import { sevenDayUsedPct } from './quota.js';
+import { sevenDayUsedPct, type QuotaRates } from './quota.js';
 import { bucketsOf } from './transcripts.js';
 
 /**
@@ -7,7 +7,10 @@ import { bucketsOf } from './transcripts.js';
  * Claude's notional cost. Notional is a size measure, never added to dollars.
  */
 export interface Cost {
-  /** 7d quota points used, summed over what was measured; null when none was. */
+  /**
+   * 7d Quota points used, summed over what has a figure: each one's Quota estimate, else its
+   * measured whole points. Null when none has either.
+   */
   sevenDayPct: number | null;
   /** How many Attempts the quota figure covers. */
   sevenDayMeasured: number;
@@ -51,18 +54,28 @@ export function addCostInto(target: Cost, other: Cost): void {
   target.unpricedTokens = total.unpricedTokens;
 }
 
-/** The cost of the work one snapshot counted; all zero for no snapshot. */
-export function costOf(observed: Record<string, unknown> | null): Cost {
+/**
+ * The cost of the work one snapshot counted; all zero for no snapshot. Without `rates` the quota
+ * figure is the measured one.
+ */
+export function costOf(observed: Record<string, unknown> | null, rates: QuotaRates | null = null): Cost {
   const { usd, unpricedTokens } = priceBuckets(bucketsOf(observed));
-  const quota = sevenDayUsedPct(observed);
-  const notional = observed?.['notionalCostUSD'];
+  const recorded = observed?.['notionalCostUSD'];
+  const notionalCostUSD = typeof recorded === 'number' ? recorded : 0;
+  const quota = rates?.estimate(notionalCostUSD, workedAt(observed)) ?? sevenDayUsedPct(observed);
   return {
     sevenDayPct: quota,
     sevenDayMeasured: quota === null ? 0 : 1,
     deepseekUSD: usd,
-    notionalCostUSD: typeof notional === 'number' ? notional : 0,
+    notionalCostUSD,
     unpricedTokens,
   };
+}
+
+/** When a snapshot's work was done: its last activity, else when its event was written. */
+function workedAt(observed: Record<string, unknown> | null): Date {
+  const at = observed?.['lastActivityAt'] ?? observed?.['ts'];
+  return new Date(typeof at === 'string' ? at : Number.NaN);
 }
 
 /**

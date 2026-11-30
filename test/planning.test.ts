@@ -601,5 +601,5 @@ test('cph report has a Planning line, and Planning sessions never reach Grades, 
   assert.equal(report.ungraded, 0);
 
   const text = await env.runCli(['report']);
-  assert.match(text.output, /Planning: 3 sessions \(2 grill, 1 triage\) · 2,000 tokens · 7d quota 4\.0% · ~\$3\.00 notional/);
+  assert.match(text.output, /Planning: 3 sessions \(2 grill, 1 triage\) · 2,000 tokens · ~7d quota 4\.0% · ~\$3\.00 notional/);
 });

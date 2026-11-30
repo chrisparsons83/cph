@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 
 import type { CommandContext } from './end-commands.js';
-import { recordSample, sampleFromStatusInput, statusLine } from './quota.js';
+import { readSamples, recordSample, sampleFromStatusInput, statusLine, type QuotaSample } from './quota.js';
 import { EventStore } from './store.js';
 
 /**
  * `cph statusline`: Claude Code's status-line command. It reads the session's JSON from stdin,
- * records the quota as a sample, and prints a short line. A status line must never fail, so
+ * records the quota and the session's cost as a sample, and prints a short line. A status line must never fail, so
  * input it can't use prints what it can and exits 0.
  */
 export function runStatusline(_args: string[], context: CommandContext): number {
@@ -19,12 +19,14 @@ export function runStatusline(_args: string[], context: CommandContext): number 
     return 0;
   }
   const store = new EventStore({ env: context.env });
+  let history: QuotaSample[] = [];
   try {
-    recordSample(store, sample);
+    history = readSamples(store);
+    recordSample(store, sample, history.at(-1));
   } catch {
-    // An unwritable store costs a sample, not the status bar.
+    // An unwritable store costs a sample, and an unreadable one the estimate, not the status bar.
   }
-  context.stdout.write(`${statusLine(sample)}\n`);
+  context.stdout.write(`${statusLine(sample, history)}\n`);
   return 0;
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { ReportModel as FullReport } from '../src/report.js';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
 
@@ -384,7 +385,7 @@ test('cph report gives Review Grades the same cost columns as the Attempt Tier t
   assert.deepEqual([row.reviews, row.sevenDayPct, row.deepseekUSD, row.notionalCostUSD], [1, 2, 1.2, 0.4]);
 
   const text = (await env.runCli(['report'])).output;
-  assert.match(text, /Review Grades by the Review's Tier\nTier +Reviews +clean +assisted +failed +ungraded +Override +7d quota +DeepSeek \$ +~notional \$\nopus-high +1 +1 +0 +0 +0 +0 +2\.0% +\$1\.20 +~\$0\.40/m);
+  assert.match(text, /Review Grades by the Review's Tier\nTier +Reviews +clean +assisted +failed +ungraded +Override +~7d quota +DeepSeek \$ +~notional \$\nopus-high +1 +1 +0 +0 +0 +0 +2\.0% +\$1\.20 +~\$0\.40/m);
 });
 
 test('cph report lists done Attempts with no Review in Needs you, after the unmarked ones', async (t) => {
@@ -477,7 +478,7 @@ test('cph report sums the 7d quota each Tier used, over the Attempts that were m
   assert.equal(rows['flash-high']?.sevenDayPct, null);
 
   const text = (await env.runCli(['report'])).output;
-  assert.match(text, /7d quota/);
+  assert.match(text, /~7d quota/);
   assert.match(text, /sonnet-high .* 6\.5% +\$0\.00 +~\$0\.00$/m);
   assert.match(text, /flash-high .* - +\$0\.00 +~\$0\.00$/m);
 });
@@ -614,7 +615,7 @@ test('cph report prints the grader parts of Needs you and a Grader line after th
   const table = text.indexOf('\nTier ');
   const graderLine = text.search(/^Grader: agreed on 2 of 3 \(67%\)/m);
   assert.ok(table > 0 && graderLine > table, `Grader line should follow the Tier table:\n${text}`);
-  assert.match(text, /Grader: .*1 run .*7d quota 1\.5% .*~\$0\.25 notional/);
+  assert.match(text, /Grader: .*1 run .*~7d quota 1\.5% .*~\$0\.25 notional/);
 });
 
 test('cph report keeps grader spend out of the Tier rows', async (t) => {
@@ -719,7 +720,7 @@ test('cph report prints DeepSeek $ and ~notional $ as separate Tier columns and 
 
   const text = (await env.runCli(['report'])).output;
 
-  assert.match(text, /Tier +Model +Attempts .* 7d quota +DeepSeek \$ +~notional \$$/m);
+  assert.match(text, /Tier +Model +Attempts .* ~7d quota +DeepSeek \$ +~notional \$$/m);
   assert.match(text, /^flash-high +deepseek-flash .* -  +\$1\.20 +~\$0\.00$/m);
   assert.match(text, /^sonnet-high +claude-sonnet-5-5 .* 4\.5%  +\$0\.00 +~\$3\.25$/m);
 });
@@ -848,6 +849,86 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /^Map cost/m);
   assert.match(text, /^acme\/widgets#500 +Big map +3 +2\.0% +.+\$0\.00 +~\$7\.00$/m);
+});
+
+/**
+ * Samples that fit a 7d rate of 0.5 points per notional dollar (2 points between ticks over $4),
+ * in the window instance that began four days ago.
+ */
+function fittedHalfPointPerDollar(env: TestEnv): void {
+  const readings: Array<[number, number]> = [[20, 0], [21, 1], [22, 3], [23, 5]];
+  readings.forEach(([usedPct, cost], index) => {
+    env.appendQuotaSample({
+      at: new Date(Date.parse(ago(3.9)) + index * 60_000).toISOString(),
+      cost,
+      sevenDay: [usedPct, ago(-3)],
+    });
+  });
+}
+
+/** One of everything that shows 7d quota points, spent while the rate above holds. */
+function seedEstimates(env: TestEnv): void {
+  env.setClosedIssues([
+    { number: 500, title: 'Big map', url: 'https://github.com/acme/widgets/issues/500', labels: ['wayfinder:map'], parent: null },
+    { number: 7, title: 'Ticket 7', url: 'https://github.com/acme/widgets/issues/7', labels: ['ready-for-agent'], parent: null },
+  ]);
+  fittedHalfPointPerDollar(env);
+  start(env, 'att_7', 7, ago(3));
+  end(env, 'att_7', ago(2.9));
+  spent(env, 'att_7', ago(2.9), { model: 'claude-sonnet-5-5', notional: 3, quota: [30, 34] });
+  append(env, 'review.started', ago(2.8), { review: 'rev_7', attempt: 'att_7', route: OPUS, tier: 'opus-high', override: false });
+  append(env, 'review.observed', ago(2.7), { review: 'rev_7', tokens: [], notionalCostUSD: 1 });
+  append(env, 'review.ended', ago(2.6), { review: 'rev_7', via: 'exit', exitCode: 0 });
+  for (const [session, issue, notional] of [['ses_7', 7, 0.2], ['ses_map', 500, 5]] as const) {
+    append(env, 'session.started', ago(2), { session, kind: 'triage', project: { repo: 'acme/widgets' }, issue, worktree: '/w/main', route: OPUS });
+    append(env, 'session.ended', ago(1.9), { session, via: 'exit', exitCode: 0 });
+    append(env, 'session.observed', ago(1.8), { session, tokens: [], notionalCostUSD: notional, quota: null });
+  }
+  append(env, 'grader.run', ago(1), { run: 'run_1', attempts: [], tokens: [], notionalCostUSD: 0.6, quota: null });
+  // Spent before any cost was sampled, so only its whole-point figure can be shown.
+  start(env, 'att_early', 8, ago(5), { route: OPUS, tier: 'opus-medium' });
+  end(env, 'att_early', ago(4.9), { reason: 'abandoned' });
+  spent(env, 'att_early', ago(4.9), { model: 'claude-opus-5-5', notional: 9, quota: [10, 14] });
+}
+
+test('cph report shows the Quota estimate everywhere it shows 7d quota, else the measured figure', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedEstimates(env);
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as FullReport;
+
+  const tier = (name: string) => report.tiers.find((row) => row.name === name);
+  assert.deepEqual([tier('sonnet-high')?.sevenDayPct, tier('sonnet-high')?.sevenDayMeasured], [1.5, 1]);
+  assert.equal(tier('opus-medium')?.sevenDayPct, 4);
+  const seven = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#7')!;
+  assert.deepEqual(
+    [seven.parts.planning.sevenDayPct, seven.parts.attempts.sevenDayPct, seven.parts.reviews.sevenDayPct, seven.cost.sevenDayPct],
+    [0.1, 1.5, 0.5, 2.1],
+  );
+  assert.equal(seven.winning?.cost.sevenDayPct, 1.5);
+  assert.equal(report.maps[0]?.cost.sevenDayPct, 2.5);
+  assert.equal(report.reviewGrades[0]?.sevenDayPct, 0.5);
+  assert.equal(report.grader.sevenDayPct, 0.3);
+  assert.equal(report.planning.sevenDayPct, 2.6);
+});
+
+test('cph report labels the figure ~7d quota, prints it to one decimal and stores no estimate', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedEstimates(env);
+  const logged = env.events();
+
+  const text = (await env.runCli(['report'])).output;
+
+  assert.match(text, /Tier +Model +Attempts .* ~7d quota +DeepSeek \$ +~notional \$$/m);
+  assert.match(text, /^sonnet-high +claude-sonnet-5-5 .* 1\.5% +\$0\.00 +~\$3\.00$/m);
+  assert.match(text, /^Ticket +Attempts +~7d quota .*plan ~7d .*att ~7d .*rev ~7d .*win ~7d quota/m);
+  assert.match(text, /^acme\/widgets#7 +1 +2\.1% /m);
+  assert.match(text, /Grader: .*~7d quota 0\.3% /);
+  assert.match(text, /Planning: .*~7d quota 2\.6% /);
+  assert.doesNotMatch(text, /(?<!~)7d quota/);
+  assert.deepEqual(env.events(), logged);
 });
 
 test('cph report ends by pointing at the Report view in cph ui', async (t) => {

@@ -41,7 +41,8 @@ Usage:
   cph report [--json] [--days N]
                         print what needs you, a Tier table and Review tables (last 7 days)
   cph statusline        Claude Code's status-line command: reads its JSON on stdin, records
-                        the 5h and 7d quota to quota.jsonl and prints a short status line
+                        the 5h and 7d quota and the session's cost to quota.jsonl and prints
+                        a short status line
   cph backup            delete blobs no event references, then commit the store (a git
                         repo with a private remote) and push it; cph commits nowhere else
   cph setup             raise Claude Code's transcript retention (cleanupPeriodDays) to 365

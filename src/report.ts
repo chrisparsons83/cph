@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { END_REASONS } from './attempt.js';
 import { sweep } from './collector.js';
 import { configFromEnv, type Config } from './config.js';
-import { addCostInto, emptyCost, type Cost } from './cost.js';
+import { addCost, addCostInto, emptyCost, type Cost } from './cost.js';
 import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import {
@@ -25,7 +25,7 @@ import {
   type WinningAttempt,
 } from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
-import { sevenDayUsedPct } from './quota.js';
+import { fitQuota, readSamples } from './quota.js';
 import { readSessionMaps, type MapRef } from './issues.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
@@ -36,6 +36,7 @@ import {
   notional,
   parseWindowDays,
   planningText,
+  QUOTA_LABEL,
   quotaCell,
   retrosText,
   usd,
@@ -180,7 +181,7 @@ export interface GraderLine {
   /** Grader runs in the window. */
   runs: number;
   notionalCostUSD: number;
-  /** 7d quota points the runs used, summed over those measured; null with none measured. */
+  /** 7d Quota points the runs used, as in a Cost; null with no figure. */
   sevenDayPct: number | null;
 }
 
@@ -195,7 +196,7 @@ export interface UsageLine {
   /** Every token the sessions' snapshots counted: input (missed and cached), cache writes and output. */
   tokens: number;
   notionalCostUSD: number;
-  /** 7d quota points the sessions used, summed over those measured; null with none measured. */
+  /** 7d Quota points the sessions used, as in a Cost; null with no figure. */
   sevenDayPct: number | null;
 }
 
@@ -393,15 +394,19 @@ function graderLine(projection: Projection, inWindow: readonly ProjectedAttempt[
     const at = Date.parse(run.ts);
     return at >= from.getTime() && at <= now.getTime();
   });
-  const used = runs.map((run) => sevenDayUsedPct(run)).filter((pct): pct is number => pct !== null);
+  const { notionalCostUSD, sevenDayPct } = totalOf(runs);
   return {
     compared: compared.length,
     agreed,
     agreementRate: compared.length === 0 ? null : agreed / compared.length,
     runs: runs.length,
-    notionalCostUSD: runs.reduce((sum, run) => sum + (typeof run['notionalCostUSD'] === 'number' ? run['notionalCostUSD'] : 0), 0),
-    sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
+    notionalCostUSD,
+    sevenDayPct,
   };
+}
+
+function totalOf(items: ReadonlyArray<{ cost: Cost }>): Cost {
+  return items.reduce((sum, item) => addCost(sum, item.cost), emptyCost());
 }
 
 /**
@@ -454,28 +459,13 @@ function startedWithin<T extends RecordedSession>(sessions: readonly T[], from: 
 
 function usageLine(sessions: readonly RecordedSession[]): UsageLine {
   let tokens = 0;
-  let notionalCostUSD = 0;
-  const used: number[] = [];
   for (const session of sessions) {
-    const observed = session.observed;
     for (const bucket of bucketsOf(session.observed)) {
       tokens += bucket.inputMiss + bucket.inputHit + bucket.cacheWrite + bucket.output;
     }
-    const cost = observed?.['notionalCostUSD'];
-    if (typeof cost === 'number') {
-      notionalCostUSD += cost;
-    }
-    const pct = sevenDayUsedPct(observed);
-    if (pct !== null) {
-      used.push(pct);
-    }
   }
-  return {
-    sessions: sessions.length,
-    tokens,
-    notionalCostUSD,
-    sevenDayPct: used.length === 0 ? null : used.reduce((sum, pct) => sum + pct, 0),
-  };
+  const { notionalCostUSD, sevenDayPct } = totalOf(sessions);
+  return { sessions: sessions.length, tokens, notionalCostUSD, sevenDayPct };
 }
 
 /** Attempts with a Review, grouped by the Attempt's Tier, in Ladder order. */
@@ -549,10 +539,8 @@ const COLUMNS: ReadonlyArray<[keyof TierCounts, string]> = [
   ['overrides', 'Override'],
 ];
 
-const QUOTA_LABEL = '7d quota';
 const DEEPSEEK_LABEL = 'DeepSeek $';
 const NOTIONAL_LABEL = '~notional $';
-
 
 export function renderReport(report: ReportModel): string {
   const lines: string[] = [];
@@ -647,13 +635,13 @@ export function renderReport(report: ReportModel): string {
           QUOTA_LABEL,
           DEEPSEEK_LABEL,
           NOTIONAL_LABEL,
-          'plan 7d',
+          'plan ~7d',
           'plan $',
           'plan ~$',
-          'att 7d',
+          'att ~7d',
           'att $',
           'att ~$',
-          'rev 7d',
+          'rev ~7d',
           'rev $',
           'rev ~$',
           'Winner',
@@ -772,7 +760,7 @@ export function runReport(args: string[], context: CommandContext): number {
 export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date(), cwd = process.cwd()): ReportModel {
   const store = new EventStore({ env });
   sweep(store, env);
-  const projection = project(store.readEvents());
+  const projection = project(store.readEvents(), fitQuota(readSamples(store)));
   return buildReport(projection, configFromEnv(env), now, days, readSessionMaps(projection.sessions, env, cwd));
 }
 

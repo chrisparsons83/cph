@@ -98,6 +98,8 @@ export interface TestEnv {
 export interface QuotaSampleFixture {
   at: string;
   session?: string;
+  /** The session's notional cost so far; left out, as samples from before it was recorded are. */
+  cost?: number;
   fiveHour?: [number, string] | null;
   sevenDay?: [number, string] | null;
 }
@@ -401,6 +403,7 @@ export function createTestEnv(): TestEnv {
         `${JSON.stringify({
           timestamp: sample.at,
           sessionId: sample.session ?? 'sess-other',
+          sessionCostUSD: sample.cost,
           fiveHour: window(sample.fiveHour ?? null),
           sevenDay: window(sample.sevenDay ?? null),
         })}\n`,

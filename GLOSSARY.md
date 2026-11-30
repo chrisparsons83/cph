@@ -137,6 +137,10 @@ _Avoid_: Actual model, real model
 The Claude subscription quota left before the next reset. Quota left over at a reset is wasted, so a Claude Attempt costs little when Headroom is high and a lot when it is low.
 _Avoid_: Budget, allowance
 
+**Quota point**:
+One percent of a Claude quota window, the 5-hour or the 7-day. Anthropic reports usage only in whole Quota points.
+_Avoid_: Percent (bare), quota unit
+
 **Router**:
 The part that picks the Route for a Ticket's first Attempt, and for a Review. Each has its own rule table.
 _Avoid_: Classifier, dispatcher
@@ -190,6 +194,10 @@ _Avoid_: Closed, final, complete
 **Ticket cost**:
 What one Ticket took, over every Attempt, every Review and every Planning session about that Ticket, shown as one total and broken down by those three parts. The grader's spend is never part of it.
 _Avoid_: Build cost, Attempt cost (when meaning the whole Ticket)
+
+**Quota estimate**:
+A fractional count of the Quota points something used, worked out from its notional cost and a rate fitted to when whole points ticked over. It is computed, never stored, and shown in place of the whole-point figure when one can be made.
+_Avoid_: Precise quota, interpolated quota
 
 **Map cost**:
 What charting and working one Wayfinder map took: every Planning session about the map or one of its Wayfinder tickets. It is never split across the Tickets the map leads to, and never part of a Ticket cost.

@@ -1829,7 +1829,7 @@ test('the Report view shows Needs you, the Tier table with Off-Ladder below a di
     '2 Attempts ungraded',
     'Grader: agreed on 3 of 4 (75%)',
     'Planning: 2 sessions (1 grill, 1 triage)',
-    'Retros: 1 session · 3,000 tokens · 7d quota 0.5% · ~$0.75 notional',
+    'Retros: 1 session · 3,000 tokens · ~7d quota 0.5% · ~$0.75 notional',
   ]) {
     assert.ok(text.includes(expected), `the Report shows "${expected}"; page text: ${text}`);
   }
@@ -2010,7 +2010,7 @@ test('the Ticket detail shows the same lines under each Attempt, and a Grade but
 
 test('the quota heading says a dash is missing status-line data, not zero', async () => {
   const page = await renderAt('/report', 'acme/widgets#13');
-  await page.act(() => labelled(page.container, 'About 7d quota').click());
+  await page.act(() => labelled(page.container, 'About ~7d quota').click());
   const tip = document.querySelector('[role="dialog"]');
   assert.ok(tip, 'the quota info popover opened');
   assert.match(tip.textContent ?? '', /missing, not zero/);
