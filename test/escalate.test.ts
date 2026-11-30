@@ -207,11 +207,24 @@ test('a cph escalate whose launch fails leaves the Attempt open, so it can be ru
 test('the carried Tier only applies to a launch of the same kind', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  seedStarted(env, 'att_one', 'sonnet-high');
+  seedStarted(env, 'att_one', 'sonnet-high', { kind: 'diagnose' });
   seedEnded(env, 'att_one', 'abandoned', 'spec');
 
-  assert.equal((await env.runCli(['start', '42', '--kind', 'diagnose'])).code, 0);
+  assert.equal((await env.runCli(['start', '42'])).code, 0);
   assert.equal(env.readPendingLaunches()[0]?.['tier'], 'haiku-high');
+});
+
+test('an old diagnose Attempt still in the log cannot be escalated, and stays open', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  seedStarted(env, 'att_one', 'haiku-high', { kind: 'diagnose' });
+
+  const result = await env.runCli(['escalate']);
+
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /att_one is a diagnose Attempt, and diagnose is no longer a Build kind/);
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.equal(eventsOf(env).find((event) => event.type === 'attempt.ended'), undefined);
 });
 
 test('an abandon with any other Blame, or none, leaves the next launch on the Router pick', async (t) => {

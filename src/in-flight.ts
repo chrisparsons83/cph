@@ -1,6 +1,6 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { escalationTargets, type EscalationTargets } from './escalate.js';
-import type { BuildKind } from './pending.js';
+import type { AttemptKind } from './pending.js';
 import { project, reviewBlocker, type ProjectedAttempt } from './projection.js';
 import type { EventStore, StoredEvent } from './store.js';
 
@@ -10,7 +10,7 @@ export interface AttemptRow {
   ticket: string;
   repo: string | null;
   issue: number | null;
-  kind: BuildKind | null;
+  kind: AttemptKind | null;
   /** Null for an Off-Ladder Route. */
   tier: string | null;
   route: RouteChoice;

@@ -252,7 +252,7 @@ test('a Grill is refused while a launch for its ticket still waits for its tab',
   assert.equal(env.readPendingLaunches().length, 1, 'the first record is kept');
 });
 
-test('the Grill this issue button starts /grill-with-docs N in a fresh worktree linked to the issue', async (t) => {
+test('the Planning Grill button starts /grill-with-docs N in a fresh worktree linked to the issue', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   addProject(env);
@@ -284,6 +284,70 @@ test('the Grill this issue button starts /grill-with-docs N in a fresh worktree 
   assert.equal(pending?.['kind'], 'grill');
   assert.equal(pending?.['issue'], 7);
   assert.equal(pending?.['key'], 'acme/widgets#7');
+});
+
+test('the Diagnose button starts /diagnose-to-ticket N on the Planning Route in a fresh worktree linked to the issue', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+
+  const result = await launchPlanning(env, { button: 'diagnose', repo: 'acme/widgets', issue: 7 });
+
+  assert.deepEqual(result, { kind: 'diagnose', repo: 'acme/widgets', issue: 7, route: PLANNING, prompt: '/diagnose-to-ticket 7' });
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create').map((call) => call.argv), [
+    [
+      'worktree',
+      'create',
+      '--repo',
+      'id:repo-1',
+      '--activate',
+      '--no-parent',
+      '--name',
+      'diagnose-7',
+      '--issue',
+      '7',
+      '--agent',
+      'claude',
+      '--surface',
+      'terminal',
+      '--prompt',
+      '/diagnose-to-ticket 7',
+    ],
+  ]);
+  const [pending] = env.readPendingLaunches();
+  assert.equal(pending?.['kind'], 'diagnose');
+  assert.equal(pending?.['key'], 'acme/widgets#7');
+});
+
+test('the wrapper runs a Diagnose as a Planning session, never an Attempt, and the board names it open', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addProject(env);
+  env.setIssues([
+    {
+      number: 42,
+      title: 'Knob falls off',
+      url: 'https://github.com/acme/widgets/issues/42',
+      labels: [{ name: 'needs-triage' }],
+      blockedBy: { nodes: [], totalCount: 0 },
+    },
+  ]);
+  await launchPlanning(env, { button: 'diagnose', repo: 'acme/widgets', issue: 42 });
+
+  const session = env.startWrapper({ args: ['--prefill', '/diagnose-to-ticket 42'], env: { STUB_CLAUDE_HANG: '1' } });
+  await session.waitFor(/claude stub running/);
+  const ui = await env.startUi();
+  const board = (await ui.getJson('api/board?repo=acme/widgets')).body as { tickets: Array<{ session: string | null }> };
+  await ui.stop();
+  session.signal('SIGHUP');
+  await session.exited;
+
+  assert.equal(board.tickets[0]?.session, 'diagnose');
+  const types = env.events().map((event) => event['type']);
+  assert.ok(!types.includes('attempt.started'), types.join(', '));
+  const started = env.events().find((event) => event['type'] === 'session.started');
+  assert.equal(started?.['kind'], 'diagnose');
+  assert.deepEqual(started?.['route'], { ...PLANNING, harnessVersion: '2.1.328' });
 });
 
 test('the Send to wayfinder button starts /wayfinder N in a fresh worktree linked to the issue and changes nothing', async (t) => {
@@ -526,7 +590,7 @@ test('cph report has a Planning line, and Planning sessions never reach Grades, 
   };
   assert.deepEqual(report.planning, {
     sessions: 3,
-    byKind: { grill: 2, triage: 1, wayfinder: 0 },
+    byKind: { grill: 2, triage: 1, wayfinder: 0, diagnose: 0 },
     tokens: 2000,
     notionalCostUSD: 3,
     sevenDayPct: 4,

@@ -123,7 +123,6 @@ export interface UiServer {
 
 export interface PlanOptions {
   issue?: number;
-  kind?: 'implement' | 'diagnose';
   /** Extra `cph start` flags. */
   args?: string[];
   env?: Record<string, string | undefined>;
@@ -329,8 +328,6 @@ export function createTestEnv(): TestEnv {
     const args = [
       'start',
       String(options.issue ?? 42),
-      '--kind',
-      options.kind ?? 'implement',
       ...(options.args ?? []),
     ];
     const result = await runCli(args, { env: options.env });

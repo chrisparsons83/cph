@@ -2,9 +2,8 @@ import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError, NotFound } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
-import { labelNames } from './orca.js';
-import type { BuildKind } from './pending.js';
-import { isUnscored, pickTier, scoreFromLabels, type Size } from './router.js';
+import { labelNames, readIssue } from './orca.js';
+import { isUnscored, pickTier, scoreFromLabels, sizeLabel, verifiableLabel, type Size } from './router.js';
 
 export interface IssueSummary {
   number: number;
@@ -54,8 +53,6 @@ export interface ClassifiedIssue {
 export interface TicketBuild {
   /** From the `size:*` and `verifiable:*` labels; Unscored unless both are present. */
   score: { size: Size | null; verifiable: boolean | null; unscored: boolean };
-  /** The Build kinds the page offers, in button order: Diagnose leads on a `bug`. */
-  kinds: BuildKind[];
   /** The Router's Starting Tier for an Implement Attempt. */
   startingTier: { name: string; route: RouteChoice };
   blockers: {
@@ -86,7 +83,6 @@ const LABELS = {
   wayfinderPrefix: 'wayfinder:',
   spec: 'spec',
   ready: 'ready-for-agent',
-  bug: 'bug',
   triage: ['needs-triage', 'needs-info'],
   /** Issues with these need nothing from the page, so they are left off it. */
   hidden: ['ready-for-human', 'wontfix'],
@@ -208,10 +204,57 @@ export function ticketBuild(issue: Issue, config: Config): TicketBuild {
   const complete = issue.blockedBy.totalCount <= issue.blockedBy.nodes.length;
   return {
     score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
-    kinds: lowered(issue.labels).includes(LABELS.bug) ? ['diagnose', 'implement'] : ['implement', 'diagnose'],
     startingTier: { name: tier.name, route: routeChoice(tier) },
     blockers: { allClosed: complete && open.length === 0, open },
   };
+}
+
+/**
+ * Writes a Ticket's Size and Verifiable onto its issue as labels, taking off any score label that
+ * says otherwise.
+ */
+export function writeScore(
+  repo: string,
+  number: number,
+  score: { size: Size; verifiable: boolean },
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): void {
+  const { labels } = readIssue(repo, number, env, cwd);
+  const wanted = [sizeLabel(score.size), verifiableLabel(score.verifiable)];
+  const has = lowered(labels);
+  const add = wanted.filter((label) => !has.includes(label));
+  const remove = labels.filter((label) => isScoreLabel(label) && !wanted.includes(label.toLowerCase()));
+  editScoreLabels(repo, number, { add, remove }, env, cwd);
+}
+
+/** Adds and removes an issue's score labels in one `gh issue edit`; nothing runs when both are empty. */
+export function editScoreLabels(
+  repo: string,
+  number: number,
+  { add, remove = [] }: { add: string[]; remove?: string[] },
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): void {
+  if (add.length === 0 && remove.length === 0) {
+    return;
+  }
+  // `--add-label` fails on a label the repo doesn't have yet, so make sure each exists. gh
+  // refuses to create one that already exists, which is fine.
+  const ghOptions = { cwd, env, timeoutMs: 60_000 };
+  for (const label of add) {
+    tryRunCommand('gh', ['label', 'create', label, '--repo', repo], ghOptions);
+  }
+  const flags = [
+    ...(add.length === 0 ? [] : ['--add-label', add.join(',')]),
+    ...(remove.length === 0 ? [] : ['--remove-label', remove.join(',')]),
+  ];
+  runCommand('gh', ['issue', 'edit', String(number), '--repo', repo, ...flags], ghOptions);
+}
+
+function isScoreLabel(label: string): boolean {
+  const { size, verifiable } = scoreFromLabels([label]);
+  return size !== null || verifiable !== null;
 }
 
 /** The repo's open issues, by number, read through `gh`. */

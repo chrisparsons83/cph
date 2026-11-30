@@ -62,7 +62,7 @@ function report(days: number) {
     ],
     ungraded: 2,
     grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
-    planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
+    planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0, diagnose: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
     retros: { sessions: 1, tokens: 3000, notionalCostUSD: 0.75, sevenDayPct: 0.5 },
     tiers: [
       row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
@@ -266,16 +266,15 @@ const DETAIL_40 = detail(40, 'Still being built', 'implementing', {
   attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null, ...NO_LINES }],
 });
 
-/** A Ready Ticket, so Implement and Diagnose can be started from its detail. */
+/** A Ready Ticket, so Implement can be started from its detail. */
 const DETAIL_6 = detail(6, 'Knob falls off', 'ready', {
   labels: ['ready-for-agent', 'bug'],
-  kinds: ['diagnose', 'implement'],
   path: [step(6, { grade: 'failed', endReason: 'escalated' })],
   lastOutcome: 'escalated',
   needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
 });
 
-/** A Planning Ticket, with the Plan menu on its detail page. */
+/** A Planning Ticket, with the Planning button on its detail page. */
 const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-triage'] });
 
 /** A Wayfinder ticket the board lists under its map, so it has no card of its own. */
@@ -467,6 +466,7 @@ const STUB_API: Record<string, unknown> = {
     ladder: LADDER,
   },
   '/api/board?repo=acme%2Fwidgets': board(null),
+  '/api/board?repo=acme%2Fgadgets': { repo: 'acme/gadgets', asOf: null, tickets: [], containers: [] },
   '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
   '/api/ticket/issue?repo=acme%2Fwidgets&issue=50': ISSUE_50,
   '/api/ticket/issue?repo=acme%2Fwidgets&issue=6': ISSUE_6,
@@ -502,7 +502,6 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     ...link(issue, title),
     stage,
     score: { size: null, verifiable: null, unscored: true },
-    kinds: ['implement', 'diagnose'],
     startingTier: { name: 'sonnet-high', route: SONNET },
     blockers: { allClosed: true, open: [] },
     path: [],
@@ -585,7 +584,6 @@ function board(asOf: string | null) {
         prLink: { number: 80, url: 'https://github.com/acme/widgets/pull/80' },
       }),
       ticket(6, 'Knob falls off', 'ready', {
-        kinds: ['diagnose', 'implement'],
         path: [{ attempt: 'att_k', rowName: 'haiku-high', grade: 'failed', endReason: 'escalated', open: false, needsMark: false }],
         lastOutcome: 'escalated',
         needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
@@ -639,6 +637,7 @@ function board(asOf: string | null) {
         attempt: over(60, 'done', 'the Attempt already has a Review'),
       }),
       ticket(61, 'Merged yesterday', 'merged', {
+        score: { size: 'S', verifiable: true, unscored: false },
         path: [step(61, { grade: 'clean' })],
         pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-23T08:00:00.000Z' },
         enteredAt: '2026-11-23T08:00:00.000Z',
@@ -685,7 +684,7 @@ before(() => {
       }
       if (path === '/api/planning') {
         const button = String(sent['button']);
-        const kind = button === 'triage' ? 'triage' : button === 'wayfinder' ? 'wayfinder' : 'grill';
+        const kind = button === 'grill-issue' ? 'grill' : button;
         const prompt =
           button === 'triage'
             ? sent['issue'] == null
@@ -693,9 +692,14 @@ before(() => {
               : `/triage ${String(sent['issue'])}`
             : button === 'wayfinder'
               ? `/wayfinder ${String(sent['issue'])}`
-              : `/grill-with-docs ${String(sent['issue'])}`;
+              : button === 'diagnose'
+                ? `/diagnose-to-ticket ${String(sent['issue'])}`
+                : `/grill-with-docs ${String(sent['issue'])}`;
         const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt };
         return new Response(JSON.stringify(planning), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/score') {
+        return new Response(JSON.stringify(sent), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       if (path === '/api/grade') {
         const attempt = (sent['attempt'] as string | undefined) ?? null;
@@ -720,7 +724,7 @@ before(() => {
         const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };
         return new Response(JSON.stringify(review), { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      const reply = { key: `acme/widgets#${String(sent['issue'])}`, kind: sent['kind'], tier: 'flash-high', route: FLASH, tags: [], prompt: `/diagnosing-bugs ${String(sent['issue'])}` };
+      const reply = { key: `acme/widgets#${String(sent['issue'])}`, kind: sent['kind'], tier: 'flash-high', route: FLASH, tags: [], prompt: `/implement ${String(sent['issue'])}` };
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     fetched.push(path);
@@ -853,25 +857,36 @@ function menuItem(container: Element, label: string): HTMLButtonElement {
   return found;
 }
 
-/** Opens a card's action menu and leaves it open for the caller. */
-async function cardMenu(page: Page, container: HTMLElement, issue: number): Promise<Element> {
-  const card = found(container, `[data-issue="${issue}"]`);
-  const trigger = card.querySelector<HTMLButtonElement>(`button[aria-label="Actions for #${issue}"]`);
-  assert.ok(trigger, `issue ${issue} has an action menu`);
-  if (trigger.getAttribute('aria-expanded') !== 'true') await page.act(() => trigger.click());
-  return card;
+/** A card's stage button, or the one in a Ticket detail's Actions section; null when there is none. */
+function stageGroup(scope: Element, issue: number): Element | null {
+  return scope.querySelector(`[role="group"][aria-label="Actions for #${issue}"]`);
 }
 
-async function rowButtons(page: Page, container: HTMLElement, issue: number): Promise<string[]> {
-  const trigger = found(container, `[data-issue="${issue}"]`).querySelector(`button[aria-label="Actions for #${issue}"]`);
-  if (trigger === null) return [];
-  const card = await cardMenu(page, container, issue);
-  return menuItems(card);
+/** Opens a stage button's chevron dropdown, if it has one, and leaves it open. */
+async function openMore(page: Page, group: Element, issue: number): Promise<boolean> {
+  const chevron = group.querySelector<HTMLButtonElement>(`button[aria-label="More actions for #${issue}"]`);
+  if (chevron === null) return false;
+  if (chevron.getAttribute('aria-expanded') !== 'true') await page.act(() => chevron.click());
+  return true;
 }
 
+/** What a stage button offers: its main action, and the chevron's items, or null with no chevron. */
+async function offered(page: Page, scope: Element, issue: number): Promise<{ main: string; more: string[] | null } | null> {
+  const group = stageGroup(scope, issue);
+  if (group === null) return null;
+  const main = found(group, '[data-main-action]').textContent ?? '';
+  return { main, more: (await openMore(page, group, issue)) ? menuItems(group) : null };
+}
+
+/** One action of a card's stage button, whether it is the main one or behind the chevron. */
 async function button(page: Page, container: HTMLElement, issue: number, label: string): Promise<HTMLButtonElement> {
-  const card = await cardMenu(page, container, issue);
-  return menuItem(card, label);
+  const card = found(container, `[data-issue="${issue}"], [data-ticket="${issue}"]`);
+  const group = stageGroup(card, issue);
+  assert.ok(group, `issue ${issue} has a stage button`);
+  const main = found(group, '[data-main-action]') as HTMLButtonElement;
+  if (main.textContent === label) return main;
+  assert.ok(await openMore(page, group, issue), `issue ${issue}'s button has a chevron`);
+  return menuItem(group, label);
 }
 
 async function chooseAction(page: Page, container: HTMLElement, issue: number, label: string): Promise<void> {
@@ -891,10 +906,108 @@ function choose(element: HTMLSelectElement | HTMLInputElement | HTMLTextAreaElem
   element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 }
 
-test('ready issues offer Implement and Diagnose, Diagnose first on a bug', async () => {
+/** The stage table of #136, over the board fixture's Tickets. */
+const STAGE_BUTTONS: Array<[number, string, { main: string; more: string[] | null } | null]> = [
+  [1, 'Planning', { main: 'Grill', more: ['Triage', 'Diagnose', 'Send to wayfinder'] }],
+  [4, 'Ready', { main: 'Implement', more: null }],
+  [40, 'Implementing', { main: 'Review', more: ['Done', 'Escalate', 'Abandon', 'Mark'] }],
+  [50, 'In review', { main: 'Review', more: null }],
+  [51, 'In review with a Review in flight', null],
+  [52, 'In review, unmarked', { main: 'Mark', more: null }],
+  [60, 'PR open', { main: 'Open PR', more: ['Mark'] }],
+  [61, 'Merged and scored', null],
+];
+
+test("each Ticket stage's card shows exactly its main action and chevron items", async () => {
   const page = await renderProject();
-  assert.deepEqual(await rowButtons(page, page.container, 4), ['Implement', 'Diagnose']);
-  assert.deepEqual(await rowButtons(page, page.container, 6), ['Diagnose', 'Implement']);
+  for (const [issue, stage, expected] of STAGE_BUTTONS) {
+    const card = found(page.container, `[data-issue="${issue}"]`);
+    assert.deepEqual(await offered(page, card, issue), expected, `#${issue}, ${stage}`);
+    assert.equal(card.querySelectorAll('[aria-haspopup="menu"]').length, expected?.more == null ? 0 : 1, `#${issue} has one menu at most`);
+  }
+  await page.unmount();
+});
+
+test('the Ticket detail shows the same stage button as the card, for every stage', async () => {
+  for (const [issue, stage, expected] of STAGE_BUTTONS) {
+    const card = board(null).tickets.find((item) => item.issue === issue)!;
+    const path = `/api/ticket?repo=acme%2Fwidgets&issue=${issue}`;
+    const stubbed = STUB_API[path];
+    STUB_API[path] = detail(issue, card.title, card.stage, card);
+    try {
+      const page = await renderTicket(`/projects/acme/widgets/tickets/${issue}`, issue, card.title);
+      const actions = found(page.container, 'section[aria-label="Actions"]');
+      assert.deepEqual(await offered(page, actions, issue), expected, `#${issue}, ${stage}`);
+      await page.unmount();
+    } finally {
+      if (stubbed === undefined) delete STUB_API[path];
+      else STUB_API[path] = stubbed;
+    }
+  }
+});
+
+/** Runs `run` with the board answering one Ticket patched, then puts the fixture back. */
+async function withCard(issue: number, patch: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
+  const path = '/api/board?repo=acme%2Fwidgets';
+  const stubbed = STUB_API[path];
+  const base = board(null);
+  STUB_API[path] = { ...base, tickets: base.tickets.map((item) => (item.issue === issue ? { ...item, ...patch } : item)) };
+  try {
+    await run();
+  } finally {
+    STUB_API[path] = stubbed;
+  }
+}
+
+test('Score on an Unscored Merged card writes both scores, pre-filled with what the issue has', async () => {
+  posted.length = 0;
+  await withCard(61, { score: { size: 'M', verifiable: null, unscored: true } }, async () => {
+    const page = await renderProject();
+    const card = found(page.container, '[data-issue="61"]');
+    assert.deepEqual(await offered(page, card, 61), { main: 'Score', more: null });
+
+    await chooseAction(page, page.container, 61, 'Score');
+    assert.equal(control<HTMLSelectElement>(card, 'Size').value, 'm');
+    assert.equal(control<HTMLSelectElement>(card, 'Verifiable').value, '');
+    assert.equal(control<HTMLButtonElement>(card, 'Save score').disabled, true, 'both inputs are needed');
+
+    await page.act(() => choose(control(card, 'Verifiable'), 'no'));
+    // The board read that follows finds the labels written.
+    const scored = board(null);
+    STUB_API['/api/board?repo=acme%2Fwidgets'] = scored;
+    await page.act(() => control<HTMLButtonElement>(card, 'Save score').click());
+    await until(() => stageGroup(found(page.container, '[data-issue="61"]'), 61) === null, 'the scored card has no button');
+    assert.equal(page.container.querySelector('[data-issue="61"] [aria-label="Save score"]'), null);
+    await page.unmount();
+  });
+  assert.deepEqual(posted, [{ path: '/api/score', body: { repo: 'acme/widgets', issue: 61, size: 'M', verifiable: false } }]);
+});
+
+test('the Ticket detail offers Score for an Unscored merged Ticket that is off the board', async () => {
+  posted.length = 0;
+  const path = '/api/ticket?repo=acme%2Fwidgets&issue=61';
+  const stubbed = STUB_API[path];
+  STUB_API[path] = { ...DETAIL_61, score: { size: null, verifiable: true, unscored: true } };
+  try {
+    const page = await renderTicket('/projects/acme/widgets/tickets/61', 61, 'Merged long ago');
+    await chooseAction(page, page.container, 61, 'Score');
+    assert.equal(control<HTMLSelectElement>(page.container, 'Verifiable').value, 'yes');
+    await page.act(() => choose(control(page.container, 'Size'), 'l'));
+    await page.act(() => control<HTMLButtonElement>(page.container, 'Save score').click());
+    await until(() => posted.length === 1, 'the score is sent');
+    assert.deepEqual(posted, [{ path: '/api/score', body: { repo: 'acme/widgets', issue: 61, size: 'L', verifiable: true } }]);
+    await page.unmount();
+  } finally {
+    STUB_API[path] = stubbed;
+  }
+});
+
+test('Open PR is a link to the PR, opened in a new tab', async () => {
+  const page = await renderProject();
+  const link = await button(page, page.container, 60, 'Open PR');
+  assert.equal(link.tagName, 'A');
+  assert.equal(link.getAttribute('href'), 'https://github.com/acme/widgets/pull/64');
+  assert.equal(link.getAttribute('target'), '_blank');
   await page.unmount();
 });
 
@@ -902,7 +1015,7 @@ test('the launch view asks for missing scores, follows the pick and launches', a
   posted.length = 0;
   const page = await renderProject();
 
-  await chooseAction(page, page.container, 6, 'Diagnose');
+  await chooseAction(page, page.container, 6, 'Implement');
   await waitForText('Starts on sonnet-high');
   assert.ok(!page.container.textContent?.includes('Headroom'), 'a Claude pick shows no Headroom');
   await page.act(() => choose(control(page.container, 'Size'), 's'));
@@ -914,7 +1027,7 @@ test('the launch view asks for missing scores, follows the pick and launches', a
   await page.act(() => control<HTMLButtonElement>(page.container, 'Launch').click());
   await waitForText('Opening in Orca');
   assert.deepEqual(posted, [
-    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'diagnose', size: 'S', verifiable: true, tier: null, route: null } },
+    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'implement', size: 'S', verifiable: true, tier: null, route: null } },
   ]);
   await page.unmount();
 });
@@ -1010,18 +1123,6 @@ function labelled(container: HTMLElement, label: string): HTMLButtonElement {
   return found;
 }
 
-/** Opens a Ticket's Plan menu and leaves it open, scoped to its card when there is one. */
-async function planMenu(page: Page, container: HTMLElement, issue: number): Promise<Element> {
-  const trigger = labelled(container, `Plan #${issue}`);
-  if (trigger.getAttribute('aria-expanded') !== 'true') await page.act(() => trigger.click());
-  return trigger.closest('[data-issue]') ?? container;
-}
-
-async function choosePlan(page: Page, container: HTMLElement, issue: number, label: string): Promise<void> {
-  const scope = await planMenu(page, container, issue);
-  await page.act(() => menuItem(scope, label).click());
-}
-
 test('the Planning buttons start Triage queue, Triage on an issue and Grill on a wayfinder ticket', async () => {
   posted.length = 0;
   const page = await renderProject();
@@ -1029,7 +1130,7 @@ test('the Planning buttons start Triage queue, Triage on an issue and Grill on a
 
   await page.act(() => labelled(page.container, 'Triage queue').click());
   await waitForText('Opening in Orca');
-  await choosePlan(page, page.container, 1, 'Triage #1');
+  await chooseAction(page, page.container, 1, 'Triage');
   await waitForText('Opening in Orca');
   await page.unmount();
 
@@ -1045,43 +1146,48 @@ test('the Planning buttons start Triage queue, Triage on an issue and Grill on a
   ]);
 });
 
-test('a Planning card and detail page offer Triage, Grill this issue and Send to wayfinder, disabled while a session is open', async () => {
+test('a Planning card and detail page Grill by default, and offer Triage, Diagnose and Send to wayfinder', async () => {
   posted.length = 0;
   const page = await renderProject();
   await waitForText('#2 Which colour?');
 
-  const one = found(page.container, '[data-issue="1"]') as HTMLElement;
-  assert.equal(labelled(one, 'Plan #1').disabled, false);
-  const scope = await planMenu(page, one, 1);
-  assert.deepEqual(menuItems(scope), ['Triage', 'Grill this issue', 'Send to wayfinder']);
-  assert.deepEqual([...scope.querySelectorAll('[role="menuitem"]')].map((item) => item.getAttribute('aria-label')), [
-    'Triage #1',
-    'Grill this issue #1',
-    'Send to wayfinder #1',
-  ]);
-  await page.act(() => menuItem(scope, 'Grill this issue #1').click());
+  await chooseAction(page, page.container, 1, 'Grill');
   await waitForText('/grill-with-docs 1');
-  await choosePlan(page, one, 1, 'Send to wayfinder #1');
+  await chooseAction(page, page.container, 1, 'Diagnose');
+  await waitForText('/diagnose-to-ticket 1');
+  await chooseAction(page, page.container, 1, 'Send to wayfinder');
   await waitForText('/wayfinder 1');
   assert.deepEqual(posted, [
     { path: '/api/planning', body: { button: 'grill-issue', repo: 'acme/widgets', issue: 1 } },
+    { path: '/api/planning', body: { button: 'diagnose', repo: 'acme/widgets', issue: 1 } },
     { path: '/api/planning', body: { button: 'wayfinder', repo: 'acme/widgets', issue: 1 } },
   ]);
-
-  const two = found(page.container, '[data-issue="2"]') as HTMLElement;
-  assert.equal(labelled(two, 'Plan #2').disabled, true, 'an open triage session disables the Plan menu');
-  assert.match(two.textContent ?? '', /a triage session is open/);
   await page.unmount();
 
   posted.length = 0;
   const detail = await renderTicket('/projects/acme/widgets/tickets/1', 1, 'Odd crash');
-  const detailScope = await planMenu(detail, detail.container, 1);
-  assert.deepEqual(menuItems(detailScope), ['Triage', 'Grill this issue', 'Send to wayfinder']);
-  await detail.act(() => menuItem(detailScope, 'Send to wayfinder #1').click());
-  await waitForText('/wayfinder 1');
-  assert.deepEqual(posted, [{ path: '/api/planning', body: { button: 'wayfinder', repo: 'acme/widgets', issue: 1 } }]);
+  await chooseAction(detail, detail.container, 1, 'Diagnose');
+  await waitForText('/diagnose-to-ticket 1');
+  assert.deepEqual(posted, [{ path: '/api/planning', body: { button: 'diagnose', repo: 'acme/widgets', issue: 1 } }]);
   await detail.unmount();
 });
+
+for (const [kind, shown] of [
+  ['triage', 'triaging'],
+  ['diagnose', 'diagnosing'],
+] as const) {
+  test(`while a ${kind} session is open the Planning button is disabled and the card says ${shown}`, async () => {
+    await withCard(2, { session: kind }, async () => {
+      const page = await renderProject();
+      const two = found(page.container, '[data-issue="2"]');
+      assert.equal((await button(page, page.container, 2, 'Grill')).disabled, true);
+      assert.equal(labelled(two as HTMLElement, 'More actions for #2').disabled, true);
+      assert.deepEqual(chips(two), [shown, 'needs info']);
+      assert.ok(two.textContent?.includes(`a ${kind} session is open`), two.textContent ?? '');
+      await page.unmount();
+    });
+  });
+}
 
 const NEW_IDEA = '/projects/acme/widgets/tickets/new';
 
@@ -1170,6 +1276,29 @@ test('a New idea is sent with its picked and pasted files, and the board reports
       },
     },
   ]);
+  await page.unmount();
+});
+
+test("the New idea page files the issue in the Project its dropdown names, and returns to that Project's board", async () => {
+  posted.length = 0;
+  ideaReply = { status: 200, body: { number: 12, url: 'https://github.com/acme/gadgets/issues/12', failed: [] } };
+  const page = await renderAt(NEW_IDEA, 'New idea');
+  const select = () => control<HTMLSelectElement>(page.container, 'File in Project');
+  await until(() => select().options.length === 2, 'the Projects are listed');
+  assert.deepEqual([...select().options].map((option) => [option.value, option.textContent]), [
+    ['acme/widgets', 'widgets'],
+    ['acme/gadgets', 'gadgets'],
+  ]);
+  assert.equal(select().value, 'acme/widgets', "it starts on the URL's Project");
+
+  await writeIdea(page, 'Lids');
+  await page.act(() => choose(select(), 'acme/gadgets'));
+  await page.act(() => createButton(page).click());
+  await waitForText('Created #12');
+
+  assert.equal(page.router.state.location.pathname, '/projects/acme/gadgets');
+  assert.ok(page.container.querySelector('a[href="/projects/acme/gadgets/tickets/12"]'), 'the notice links to the Ticket there');
+  assert.deepEqual(posted, [{ path: '/api/idea', body: { repo: 'acme/gadgets', title: 'Lids', description: '', attachments: [] } }]);
   await page.unmount();
 });
 
@@ -1344,7 +1473,7 @@ test('a board action reads the board again', async () => {
   const reads = () => fetched.filter((path) => path.startsWith('/api/board?')).length;
 
   for (const act of [
-    () => choosePlan(page, page.container, 1, 'Triage #1'),
+    () => chooseAction(page, page.container, 1, 'Triage'),
     () => chooseAttemptAction(page, page.container, 'att_1', 'Done'),
   ]) {
     const before = reads();
@@ -1533,7 +1662,6 @@ test('an Implementing card shows its Attempt on a Tier and Route with how long i
   for (const expected of ['#40 Still being built', 'haiku-high', 'claude-code:claude-haiku-5-5:high', 'in flight 2h 5m']) {
     assert.ok(forty.textContent?.includes(expected), `#40 shows "${expected}": ${forty.textContent ?? ''}`);
   }
-  assert.deepEqual(await rowButtons(page, page.container, 40), ['Done', 'Escalate', 'Abandon', 'Review', 'Mark']);
   const top = found(page.container, '[data-issue="41"]');
   for (const expected of ['Off-Ladder', 'claude-code:claude-opus-5-5:max', 'in flight under 1m']) {
     assert.ok(top.textContent?.includes(expected), `#41 shows "${expected}": ${top.textContent ?? ''}`);
@@ -1584,9 +1712,7 @@ test('an In review card offers Review for a done Attempt, and shows a Review in 
   const running = found(page.container, '[data-issue="51"]');
   assert.equal(running.getAttribute('data-ticket-stage'), 'in-review');
   assert.ok(running.textContent?.includes('Review in flight on opus-medium for 3d 4h'), running.textContent ?? '');
-  assert.deepEqual(await rowButtons(page, page.container, 51), []);
 
-  assert.deepEqual(await rowButtons(page, page.container, 50), ['Review']);
   assert.deepEqual(chips(found(page.container, '[data-issue="50"]')), ['haiku-high clean']);
   assert.equal((await button(page, page.container, 50, 'Review')).disabled, false);
   await chooseAction(page, page.container, 50, 'Review');
@@ -1604,14 +1730,13 @@ test('an unmarked Attempt asks to be marked first, and an unavailable Review say
   const unmarked = found(page.container, '[data-issue="52"]');
   assert.deepEqual(chips(unmarked), ['haiku-high', 'unmarked']);
   assert.ok(unmarked.textContent?.includes('the Attempt ended with no end reason; mark it done first'));
-  assert.deepEqual(await rowButtons(page, page.container, 52), ['Review', 'Mark']);
-  assert.equal((await button(page, page.container, 52, 'Review')).disabled, true);
 
   const unknown = found(page.container, '[data-issue="53"]');
   assert.deepEqual(chips(unknown), ['haiku-high', 'PR unknown']);
   assert.ok(unknown.textContent?.includes('the Attempt already has a Review'));
-  assert.deepEqual(await rowButtons(page, page.container, 53), ['Review']);
-  assert.equal((await button(page, page.container, 53, 'Review')).disabled, true);
+  const refused = await button(page, page.container, 53, 'Review');
+  assert.equal(refused.disabled, true);
+  assert.equal(refused.title, 'the Attempt already has a Review');
 
   await chooseAction(page, page.container, 52, 'Mark');
   await page.act(() => choose(control(unmarked, 'End reason'), 'done'));
@@ -1621,15 +1746,14 @@ test('an unmarked Attempt asks to be marked first, and an unavailable Review say
   await page.unmount();
 });
 
-test('a PR open card links to the PR and offers Mark, and a Merged card links to it with its merge time', async () => {
+test('a PR open card links to the PR, and a Merged card links to it with its merge time', async () => {
   const page = await renderProject();
 
   const sixty = found(page.container, '[data-issue="60"]');
   assert.equal(sixty.getAttribute('data-ticket-stage'), 'pr-open');
   assert.ok(sixty.textContent?.includes('#60 Ready to merge'), sixty.textContent ?? '');
-  const pr = found(sixty, 'a[href="https://github.com/acme/widgets/pull/64"]');
-  assert.equal(pr.textContent, 'PR #64');
-  assert.deepEqual(await rowButtons(page, page.container, 60), ['Mark']);
+  const links = [...sixty.querySelectorAll('a[href="https://github.com/acme/widgets/pull/64"]')].map((link) => link.textContent);
+  assert.deepEqual(links, ['Open PR', 'PR #64']);
 
   const sixtyOne = found(page.container, '[data-issue="61"]');
   assert.equal(sixtyOne.getAttribute('data-ticket-stage'), 'merged');
@@ -1639,7 +1763,6 @@ test('a PR open card links to the PR and offers Mark, and a Merged card links to
     sixtyOne.textContent?.includes(`merged ${new Date('2026-11-23T08:00:00.000Z').toLocaleString()}`),
     sixtyOne.textContent ?? '',
   );
-  assert.deepEqual(await rowButtons(page, page.container, 61), []);
   await page.unmount();
 });
 
@@ -2083,20 +2206,17 @@ test('a Ticket detail starts a Review of a reviewable Attempt', async () => {
 test('a Ready or Planning Ticket acts from its detail page', async () => {
   posted.length = 0;
   const ready = await renderTicket('/projects/acme/widgets/tickets/6', 6, 'Knob falls off');
-  const actions = [...found(ready.container, 'section[aria-label="Actions"]').querySelectorAll('button')].map((button) => button.textContent);
-  assert.deepEqual(actions, ['Diagnose', 'Implement']);
-
-  await ready.act(() => [...ready.container.querySelectorAll<HTMLButtonElement>('[aria-label="Actions"] button')].find((button) => button.textContent === 'Diagnose')!.click());
+  await chooseAction(ready, ready.container, 6, 'Implement');
   await waitForText('Starts on sonnet-high');
   await ready.act(() => control<HTMLButtonElement>(ready.container, 'Launch').click());
   await waitForText('Opening in Orca');
   await ready.unmount();
 
   const planning = await renderTicket('/projects/acme/widgets/tickets/1', 1, 'Odd crash');
-  await choosePlan(planning, planning.container, 1, 'Triage #1');
+  await chooseAction(planning, planning.container, 1, 'Triage');
   await waitForText('Opening in Orca');
   assert.deepEqual(posted, [
-    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'diagnose', size: null, verifiable: null, tier: null, route: null } },
+    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 6, kind: 'implement', size: null, verifiable: null, tier: null, route: null } },
     { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets', issue: 1 } },
   ]);
   await planning.unmount();

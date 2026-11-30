@@ -165,7 +165,6 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     labels: ['ready-for-agent', 'size:s', 'verifiable:yes'],
     stage: 'ready',
     score: { size: 'S', verifiable: true, unscored: false },
-    kinds: ['implement', 'diagnose'],
     startingTier: { name: 'flash-high', route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' } },
     blockers: { allClosed: false, open: [{ number: 3, title: 'Issue 3' }] },
     path: [],
@@ -181,7 +180,6 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     worktreeKept: null,
     worktreeRemovedAt: null,
   });
-  assert.deepEqual(card(board, 6)['kinds'], ['diagnose', 'implement'], 'Diagnose leads on a bug');
 });
 
 test('a Ready Ticket is scored for the Router, and its blockers are clear only when all are known to be closed', async (t) => {

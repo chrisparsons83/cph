@@ -1,11 +1,12 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { MAX_IDEA_BODY_BYTES, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from '../../src/idea-limits.ts';
-import { boardQuery, createIdea, type PageIdeaResult } from './api.ts';
+import { boardQuery, createIdea, projectsQuery, type PageIdeaResult } from './api.ts';
 import { Button, buttonVariants } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
+import { NativeSelect } from './components/ui/native-select.tsx';
 import { Textarea } from './components/ui/textarea.tsx';
 import { repoParams } from './display.ts';
 import { useInvalidateAfterAction } from './invalidate.ts';
@@ -19,30 +20,36 @@ declare module '@tanstack/react-router' {
 }
 
 interface NewIdea {
+  /** The `owner/repo` of the Project to file it in. */
+  into: string;
   title: string;
   description: string;
   files: File[];
 }
 
-/** The New idea page: writes up an idea, with any images or video, as a `needs-triage` issue. */
+/**
+ * The New idea page: writes up an idea, with any images or video, as a `needs-triage` issue in the
+ * Project chosen, which starts as the one the page's URL names.
+ */
 export function IdeaPage({ repo }: { repo: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const invalidate = useInvalidateAfterAction();
+  const [into, setInto] = useState(repo);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const { attached, refused, add, remove } = useAttachments();
   const create = useMutation({
-    mutationFn: async ({ title, description, files }: NewIdea) =>
+    mutationFn: async ({ into, title, description, files }: NewIdea) =>
       createIdea({
-        repo,
+        repo: into,
         title,
         description,
         attachments: await Promise.all(files.map(async (file) => ({ name: file.name, data: await base64(file) }))),
       }),
-    onSuccess: async () => {
+    onSuccess: async (_created, { into }) => {
       // A read still on its way was asked for before the issue existed, so it must not land after it.
-      await queryClient.cancelQueries({ queryKey: boardQuery(repo).queryKey });
+      await queryClient.cancelQueries({ queryKey: boardQuery(into).queryKey });
       invalidate();
     },
   });
@@ -59,12 +66,13 @@ export function IdeaPage({ repo }: { repo: string }) {
           event.preventDefault();
           if (title.trim() === '' || create.isPending) return;
           create.mutate(
-            { title, description, files: attached.map(({ file }) => file) },
+            { into, title, description, files: attached.map(({ file }) => file) },
             // Only while the page is still open, so a late answer never pulls the human back.
-            { onSuccess: (created) => void navigate({ to: '/projects/$owner/$repo', params: repoParams(repo), state: { created } }) },
+            { onSuccess: (created) => void navigate({ to: '/projects/$owner/$repo', params: repoParams(into), state: { created } }) },
           );
         }}
       >
+        <ProjectSelect value={into} onChange={setInto} />
         <Input aria-label="Title" placeholder="Title" required className="sm:w-full" value={title} onChange={(event) => setTitle(event.target.value)} />
         <Textarea
           aria-label="Description"
@@ -107,6 +115,25 @@ export function IdeaPage({ repo }: { repo: string }) {
         {create.error && <p className="danger text-sm">{create.error.message}</p>}
       </form>
     </section>
+  );
+}
+
+/** The Projects the home page lists. The chosen one shows even before, or without, the list. */
+function ProjectSelect({ value, onChange }: { value: string; onChange: (repo: string) => void }) {
+  const { data, error } = useQuery(projectsQuery);
+  const projects = data?.projects ?? [];
+  return (
+    <>
+      <NativeSelect aria-label="File in Project" value={value} onChange={(event) => onChange(event.target.value)}>
+        {!projects.some((project) => project.repo === value) && <option value={value}>{value}</option>}
+        {projects.map((project) => (
+          <option key={project.id} value={project.repo}>
+            {project.name}
+          </option>
+        ))}
+      </NativeSelect>
+      {error && <p className="danger text-sm">{error.message}</p>}
+    </>
   );
 }
 

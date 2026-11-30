@@ -23,6 +23,7 @@ import {
   isBuildRecord,
   isPlanningRecord,
   isRetroRecord,
+  ownsTicketWorktree,
   pendingAttemptKey,
   pendingLaunchKey,
   pendingReviewKey,
@@ -129,8 +130,8 @@ export interface ReviewEndedEvent {
 }
 
 /**
- * A Planning session starting: a grilling, a triage or a wayfinder session on the fixed
- * Planning Route. It is recorded for its usage only; it is never graded and is not an Attempt.
+ * A Planning session starting: a grilling, a diagnosis, a triage or a wayfinder session on the
+ * fixed Planning Route. It is recorded for its usage only; it is never graded and is not an Attempt.
  */
 type SessionStartedEvent = { type: 'session.started'; session: string; kind: PlanningKind } & SessionStart;
 
@@ -150,7 +151,8 @@ interface SessionStart {
 
 /**
  * A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu.
- * A grill still open when an Attempt starts in its worktree is also ended by it, `via: attempt`.
+ * A grill or diagnosis still open when an Attempt starts in its worktree is also ended by it,
+ * `via: attempt`.
  */
 type SessionEndedEvent = (
   | { type: 'session.ended'; session: string; via: MenulessEnd | 'attempt' }
@@ -202,7 +204,7 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
 
   const store = new EventStore({ env });
 
-  // A Review, an Attempt after a grill, and Triage all open in a worktree that already exists, so
+  // A Review, an Attempt after a grill or diagnosis, and Triage all open in a worktree that already exists, so
   // records keyed by the worktree are found before the Ticket's.
   const here = canonical(localPath(worktree.path ?? cwd));
   const launchContext = { store, worktree, env, cwd, argv, invokedHarness, realBinary };
@@ -287,9 +289,9 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
     headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
   };
 
-  // An Attempt that starts in a grill's worktree ends that grill's session, if its tab is still open.
+  // An Attempt that starts in a grill's or diagnosis's worktree ends that session, if its tab is still open.
   if (launch.worktree != null) {
-    endOpenGrillsIn(store, resolve(cwd));
+    endOpenSessionsHandingOver(store, resolve(cwd));
   }
   store.append(event);
   deletePendingLaunch(store, launch.key);
@@ -300,15 +302,15 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
 }
 
 /**
- * Ends every open grill session in this worktree with `via: attempt`, before the Attempt that
- * reuses it starts. Its handoff is what the Attempt starts on, so the grill is over. The grill's
- * own tab, if still open, appends a second `session.ended` when it exits or closes; the
+ * Ends every open grill or diagnose session in this worktree with `via: attempt`, before the
+ * Attempt that reuses it starts. Its handoff is what the Attempt starts on, so the session is over.
+ * Its own tab, if still open, appends a second `session.ended` when it exits or closes; the
  * projection keeps the first.
  */
-function endOpenGrillsIn(store: EventStore, worktree: string): void {
+function endOpenSessionsHandingOver(store: EventStore, worktree: string): void {
   const target = canonical(worktree);
   for (const session of project(store.readEvents()).sessions) {
-    if (session.kind === 'grill' && session.open && session.worktree !== null && canonical(session.worktree) === target) {
+    if (ownsTicketWorktree(session.kind) && session.open && session.worktree !== null && canonical(session.worktree) === target) {
       const end: SessionEndedEvent = { type: 'session.ended', session: session.id, via: 'attempt', exitCode: null };
       store.append(end);
     }
@@ -317,7 +319,7 @@ function endOpenGrillsIn(store: EventStore, worktree: string): void {
 
 /**
  * What `attempt.started` records instead for a reused worktree: the base is HEAD, so the commits
- * already on the branch (the grill's) fall outside the Attempt, and they are listed by name.
+ * already on the branch (the grill's or diagnosis's) fall outside the Attempt, and they are listed by name.
  */
 function readHandoffContext(
   cwd: string,
@@ -454,6 +456,8 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
       const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
       store.append(end);
     },
+    // The Review opens the PR, so the Attempt is collected now rather than at the next Refresh.
+    () => collectAfterEnd(store, review.attempt, env),
   );
 }
 
@@ -518,11 +522,13 @@ async function runRecordedSession(
 
 /**
  * Runs a Harness that has no end menu (a Review, a Planning session or a Retro session), recording its end once:
- * on exit, or on SIGHUP when the tab closes.
+ * on exit, or on SIGHUP when the tab closes. `afterEnd` then runs either way, once the Harness is
+ * gone or told to go.
  */
 async function runWithoutMenu(
   launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
   recordEnd: (via: MenulessEnd, exitCode: number | null) => void,
+  afterEnd: () => void = () => {},
 ): Promise<number> {
   let child: ChildProcess | null = null;
   let ended = false;
@@ -538,6 +544,7 @@ async function runWithoutMenu(
     if (child !== null && child.exitCode === null && child.signalCode === null) {
       child.kill('SIGHUP');
     }
+    afterEnd();
     process.exit(SIGHUP_EXIT);
   };
   const ignoreInterrupt = (): void => {};
@@ -549,6 +556,7 @@ async function runWithoutMenu(
       child = spawned;
     });
     end('exit', code);
+    afterEnd();
     return code;
   } finally {
     process.off('SIGHUP', hangUp);

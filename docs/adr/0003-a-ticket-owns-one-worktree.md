@@ -16,5 +16,6 @@ A grill writes its decision docs (ADR and glossary drafts) in its own worktree, 
 - One branch serves one Ticket: a grill that produces a spec with child Tickets gives those children their own worktrees.
 - The grill's branch name becomes the PR head. It must not be renamed after `attempt.started`, which the Review looks the Attempt up by.
 - Planning cost stays outside the Ticket's cost and the Attempt's Grade.
-- Diagnose, and a Ticket with no grill session or whose grill worktree is gone, still get a new worktree.
+- A diagnosis is a Planning session that owns the Ticket's worktree as a grill does, so everything said here of a grill holds for it too (#136). It replaced the Diagnose Build kind, which always took a new worktree.
+- A Ticket with no grill or diagnose session, or whose session's worktree is gone, still gets a new worktree.
 - Once the Ticket's PR merges, a Refresh ends any open Review of that Attempt, then removes the worktree and its local branch, unless it holds uncommitted changes, commits the PR doesn't have, or something else is in flight in it: an Attempt, a Review of another Attempt, or a Planning or Retro session. Each skip is recorded with a reason naming what is running, and that is shown on the Ticket. Remove anyway still refuses while something is in flight, and its refusal says what. Escalated, abandoned and closed-unmerged Attempts keep it, since the next Attempt starts there.

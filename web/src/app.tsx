@@ -17,11 +17,12 @@ import { inFlightQuery, projectsQuery, recentQuery, type AttemptRow } from './ap
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
 import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
+import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard, ProjectMaps } from './board.tsx';
 import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
-import { CardActions, type CardAction } from './ticket-parts.tsx';
+import { RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
 
 const rootRoute = createRootRoute({ component: Layout });
@@ -368,7 +369,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     }
   }, [hash, attempt.id]);
   const { inFlight } = attempt;
-  const actions: CardAction[] = [];
+  const actions: MenuAction[] = [];
   if (inFlight) {
     actions.push(
       { label: 'Done', onSelect: () => open('done') },
@@ -392,7 +393,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
         {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}
       </span>{' '}
       <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
-      <CardActions issue={attempt.issue} label={`Actions for ${attempt.ticket}`} actions={actions} />
+      <RowActions label={`Actions for ${attempt.ticket}`} actions={actions} />
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>

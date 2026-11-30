@@ -5,18 +5,18 @@ import type { CommandContext } from './end-commands.js';
 import { CphError } from './errors.js';
 import { planAndLaunch } from './launch.js';
 import { resolveRepo } from './orca.js';
-import { BUILD_KINDS, type BuildKind } from './pending.js';
+import { BUILD_KINDS, DIAGNOSE_NOT_A_BUILD_KIND, type BuildKind } from './pending.js';
 import type { Size } from './router.js';
 
 const USAGE =
-  'usage: cph start <issue> [--kind implement|diagnose] [--size s|m|l] ' +
+  'usage: cph start <issue> [--kind implement] [--size s|m|l] ' +
   '[--verifiable yes|no] [--tier <name>] [--route <harness:model:effort>] [--note <text>]';
 
 const SIZES: Record<string, Size> = { s: 'S', m: 'M', l: 'L' };
 const VERIFIABLE: Record<string, boolean> = { yes: true, no: false };
 
 /**
- * `cph start N --kind implement|diagnose`: the shell front for the launch planner. It picks or
+ * `cph start N [--kind implement]`: the shell front for the launch planner. It picks or
  * takes the Route, writes the pending-launch record and asks Orca for the Attempt's worktree
  * or tab.
  */
@@ -41,6 +41,9 @@ export function runStart(args: string[], context: CommandContext): number {
   }
   const issue = parseIssue(issueArg);
 
+  if (values.kind?.toLowerCase() === 'diagnose') {
+    throw new CphError(DIAGNOSE_NOT_A_BUILD_KIND);
+  }
   const kind: BuildKind =
     values.kind === undefined
       ? 'implement'
@@ -100,5 +103,6 @@ function parseChoice<T extends string>(value: string, choices: readonly T[], lab
   if ((choices as readonly string[]).includes(value)) {
     return value as T;
   }
-  throw new CphError(`${label} must be ${choices.slice(0, -1).join(', ')} or ${String(choices.at(-1))}, not "${value}"`);
+  const listed = choices.length > 1 ? `${choices.slice(0, -1).join(', ')} or ${String(choices.at(-1))}` : choices.join('');
+  throw new CphError(`${label} must be ${listed}, not "${value}"`);
 }

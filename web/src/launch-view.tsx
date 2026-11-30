@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   launch,
   pickQuery,
-  type BuildKind,
   type Harness,
   type PageLaunchResult,
   type RouteChoice,
@@ -14,25 +13,22 @@ import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
-
-export const KIND_LABELS: Record<BuildKind, string> = { implement: 'Implement', diagnose: 'Diagnose' };
+import { SizeSelect, VerifiableSelect } from './score-view.tsx';
 
 const OFF_LADDER = 'off-ladder';
 
 /**
- * Before a Build launch: asks for any missing score, shows the Router's pick and takes an
+ * Before an Implement launch: asks for any missing score, shows the Router's pick and takes an
  * Override, either another Tier or an Off-Ladder Route.
  */
 export function LaunchView({
   repo,
   issue,
-  kind,
   onCancel,
   onLaunched,
 }: {
   repo: string;
   issue: number;
-  kind: BuildKind;
   onCancel: () => void;
   onLaunched: (result: PageLaunchResult) => void;
 }) {
@@ -64,7 +60,7 @@ export function LaunchView({
         start.mutate({
           repo,
           issue,
-          kind,
+          kind: 'implement',
           size,
           verifiable,
           tier: selected === OFF_LADDER || selected === data.defaultTier.name ? null : selected,
@@ -73,27 +69,10 @@ export function LaunchView({
       }}
     >
       <strong>
-        {KIND_LABELS[kind]} #{issue}
+        Implement #{issue}
       </strong>
-      {data.missing.size && (
-        <NativeSelect aria-label="Size" value={size ?? ''} onChange={(event) => setSize((event.target.value.toUpperCase() || null) as Size | null)}>
-          <option value="">Size?</option>
-          <option value="s">S</option>
-          <option value="m">M</option>
-          <option value="l">L</option>
-        </NativeSelect>
-      )}
-      {data.missing.verifiable && (
-        <NativeSelect
-          aria-label="Verifiable"
-          value={verifiable === null ? '' : verifiable ? 'yes' : 'no'}
-          onChange={(event) => setVerifiable(event.target.value === '' ? null : event.target.value === 'yes')}
-        >
-          <option value="">Verifiable?</option>
-          <option value="yes">verifiable</option>
-          <option value="no">not verifiable</option>
-        </NativeSelect>
-      )}
+      {data.missing.size && <SizeSelect value={size} onChange={setSize} />}
+      {data.missing.verifiable && <VerifiableSelect value={verifiable} onChange={setVerifiable} />}
       <span>
         Starts on {data.defaultTier.name}
         {data.score.unscored && <span className="muted"> (unscored)</span>}

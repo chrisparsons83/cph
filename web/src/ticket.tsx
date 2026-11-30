@@ -5,7 +5,6 @@ import { useState } from 'react';
 import {
   launchPlanning,
   ticketQuery,
-  type BuildKind,
   type Cost,
   type TicketAttempt,
   type TicketDetail,
@@ -15,27 +14,18 @@ import {
 import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
+import type { MenuAction } from './components/ui/split-button.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { duration, repoParams, routeName } from './display.ts';
 import { IssueSections } from './issue-sections.tsx';
-import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { TicketPrList } from './ticket-prs.tsx';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
+import { useStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, quotaCell, usd } from '../../src/report-format.ts';
-import {
-  CardActions,
-  GradeText,
-  PlanMenu,
-  PrLine,
-  ScoreLine,
-  SessionNote,
-  StageMeter,
-  TicketChips,
-  type CardAction,
-} from './ticket-parts.tsx';
+import { GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -54,7 +44,6 @@ function TicketDetailView({ repo, issue }: { repo: string; issue: number }) {
 
 function TicketView({ ticket }: { ticket: TicketDetail }) {
   const invalidate = useInvalidateAfterAction();
-  const [launchKind, setLaunchKind] = useState<BuildKind | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const planning = useMutation({
     mutationFn: launchPlanning,
@@ -64,6 +53,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
       setNotice(`${result.prompt} on the Planning Route. Opening in Orca…`);
     },
   });
+  const plan: Plan = (request) => planning.mutate({ ...request, repo: ticket.repo });
   const { map } = ticket;
   return (
     <article className="space-y-5" data-ticket={ticket.issue}>
@@ -109,67 +99,17 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
 
       <section aria-label="Actions" className="space-y-2">
         <h3 className="text-sm font-semibold">Actions</h3>
-        {ticket.stage === 'planning' && map === null && (
-          <PlanMenu
-            issue={ticket.issue}
-            session={ticket.session}
-            onPlan={(action) => planning.mutate({ ...action, repo: ticket.repo })}
+        {map === null ? (
+          <StageActions
+            key={`${ticket.stage}-${ticket.attempt?.id}`}
+            ticket={ticket}
+            onPlan={plan}
+            onMessage={setNotice}
           />
-        )}
-        {ticket.stage === 'planning' && map !== null && (
-          <div className="actions">
-            <Button
-              type="button"
-              size="sm"
-              aria-label={`Triage #${ticket.issue}`}
-              disabled={ticket.session !== null}
-              onClick={() => planning.mutate({ button: 'triage', repo: ticket.repo, issue: ticket.issue })}
-            >
-              Triage now
-            </Button>
-            <SessionNote session={ticket.session} />
-          </div>
-        )}
-        {map !== null && (
-          <div className="actions">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`Grill #${ticket.issue}`}
-              disabled={ticket.session !== null}
-              onClick={() => planning.mutate({ button: 'grill', repo: ticket.repo, map, issue: ticket.issue })}
-            >
-              Grill
-            </Button>
-          </div>
-        )}
-        {ticket.stage === 'ready' && (
-          <div className="actions">
-            {ticket.kinds.map((kind, index) => (
-              <Button key={kind} type="button" variant={index === 0 ? 'default' : 'outline'} size="sm" onClick={() => setLaunchKind(kind)}>
-                {KIND_LABELS[kind]}
-              </Button>
-            ))}
-          </div>
-        )}
-        {launchKind !== null && (
-          <LaunchView
-            key={launchKind}
-            repo={ticket.repo}
-            issue={ticket.issue}
-            kind={launchKind}
-            onCancel={() => setLaunchKind(null)}
-            onLaunched={(result) => {
-              setLaunchKind(null);
-              setNotice(`${KIND_LABELS[result.kind]} ${result.key} on ${result.tier ?? routeName(result.route)}. Opening in Orca…`);
-            }}
-          />
+        ) : (
+          <WayfinderActions ticket={ticket} map={map} onPlan={plan} />
         )}
         {planning.error && <p className="danger text-xs">{planning.error.message}</p>}
-        {ticket.stage !== 'planning' && ticket.stage !== 'ready' && map === null && ticket.attempts.length === 0 && (
-          <p className="muted text-sm">No action applies to this Ticket right now.</p>
-        )}
       </section>
 
       <section aria-label="Attempts" className="space-y-2">
@@ -187,6 +127,51 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
 
       <TicketCostSection ticket={ticket} />
     </article>
+  );
+}
+
+/** The Ticket's stage button, as its board card has it, with the form it opens. */
+function StageActions({ ticket, onPlan, onMessage }: { ticket: TicketDetail; onPlan: Plan; onMessage: (message: string | null) => void }) {
+  const { button, panel } = useStageActions(ticket, { onPlan, onMessage });
+  return (
+    <>
+      {button === null ? <p className="muted text-sm">No action applies to this Ticket right now.</p> : <div className="flex">{button}</div>}
+      {panel}
+    </>
+  );
+}
+
+/** A Wayfinder ticket is not a Ticket, so it has no stage button: it is triaged, and Grilled for its map. */
+function WayfinderActions({ ticket, map, onPlan }: { ticket: TicketDetail; map: number; onPlan: Plan }) {
+  return (
+    <>
+      {ticket.stage === 'planning' && (
+        <div className="actions">
+          <Button
+            type="button"
+            size="sm"
+            aria-label={`Triage #${ticket.issue}`}
+            disabled={ticket.session !== null}
+            onClick={() => onPlan({ button: 'triage', issue: ticket.issue })}
+          >
+            Triage now
+          </Button>
+          <SessionNote session={ticket.session} />
+        </div>
+      )}
+      <div className="actions">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Grill #${ticket.issue}`}
+          disabled={ticket.session !== null}
+          onClick={() => onPlan({ button: 'grill', map, issue: ticket.issue })}
+        >
+          Grill
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -279,7 +264,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
   const { panel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { reason } = attempt.review;
   const refused = attempt.escalation?.refused ?? null;
-  const actions: CardAction[] = [];
+  const actions: MenuAction[] = [];
   if (attempt.inFlight) {
     actions.push(
       { label: 'Done', onSelect: () => open('done') },
@@ -310,7 +295,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
           {attempt.inFlight ? `in flight for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
         </span>
         <span className="ml-auto">
-          <CardActions issue={attempt.issue} label={`Actions for ${attempt.ticket}`} actions={actions} />
+          <RowActions label={`Actions for ${attempt.ticket}`} actions={actions} />
         </span>
       </div>
       <p className="muted flex flex-wrap gap-x-3 text-xs">

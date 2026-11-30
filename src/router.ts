@@ -37,6 +37,16 @@ export function isSize(value: unknown): value is Size {
   return value === 'S' || value === 'M' || value === 'L';
 }
 
+/** The label that writes a Size onto an issue. */
+export function sizeLabel(size: Size): string {
+  return `size:${size.toLowerCase()}`;
+}
+
+/** The label that writes a Verifiable value onto an issue. */
+export function verifiableLabel(verifiable: boolean): string {
+  return `verifiable:${verifiable ? 'yes' : 'no'}`;
+}
+
 /** Unscored: missing Size or Verifiable, so the rule table's default Tier is used. */
 export function isUnscored(score: Pick<TicketScore, 'size' | 'verifiable'>): boolean {
   return score.size === null || score.verifiable === null;

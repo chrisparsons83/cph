@@ -23,9 +23,9 @@ import { EventStore } from './store.js';
 export class NotPlannable extends CphError {}
 
 /** The page's Planning buttons. */
-export type PlanningButton = 'grill' | 'grill-issue' | 'triage' | 'wayfinder';
+export type PlanningButton = 'grill' | 'grill-issue' | 'triage' | 'diagnose' | 'wayfinder';
 
-export const PLANNING_BUTTONS: readonly PlanningButton[] = ['grill', 'grill-issue', 'triage', 'wayfinder'];
+export const PLANNING_BUTTONS: readonly PlanningButton[] = ['grill', 'grill-issue', 'triage', 'diagnose', 'wayfinder'];
 
 export interface PlanningRequest {
   button: PlanningButton;
@@ -55,6 +55,8 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
       return launchGrill(request, project, options);
     case 'grill-issue':
       return launchIssueSession(request, project, options, 'grill', '/grill-with-docs');
+    case 'diagnose':
+      return launchIssueSession(request, project, options, 'diagnose', '/diagnose-to-ticket');
     case 'wayfinder':
       return launchIssueSession(request, project, options, 'wayfinder', '/wayfinder');
     default:
@@ -80,7 +82,7 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
 }
 
 /**
- * Grill this issue and Send to wayfinder both shape one issue in a fresh worktree linked to it;
+ * Grill, Diagnose and Send to wayfinder each shape one issue in a fresh worktree linked to it;
  * they differ only in the skill they start and the kind they record.
  */
 function launchIssueSession(

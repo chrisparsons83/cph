@@ -11,11 +11,11 @@ One part of the workflow, either Planning or Build. A Route is chosen when a Pha
 _Avoid_: Stage, step
 
 **Planning**:
-The Phase that turns a problem into Tickets: grilling, spec writing, ticket writing and triage. A Planning session is not a Ticket.
+The Phase that turns a problem into Tickets: grilling, diagnosis, spec writing, ticket writing and triage. A Planning session is not a Ticket.
 _Avoid_: Design phase, spec phase
 
 **Planning session**:
-One conversation in the Planning Phase, such as a grilling, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt. An open grill ends when an Attempt starts in its worktree.
+One conversation in the Planning Phase, such as a grilling, a diagnosis, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt. An open grill ends when an Attempt starts in its worktree.
 _Avoid_: Planning attempt, grill run
 
 **Build**:

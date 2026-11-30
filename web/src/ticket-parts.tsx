@@ -1,9 +1,15 @@
-import type { BoardPrLink, BoardTicket, Grade, LastOutcome, PlanningButton, PlanningKind } from './api.ts';
+import type { BoardPrLink, BoardTicket, Grade, LastOutcome, PlanningKind } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { DropdownMenu, DropdownMenuItem } from './components/ui/dropdown-menu.tsx';
+import type { MenuAction } from './components/ui/split-button.tsx';
 import { cn } from './lib/utils.ts';
 
-const SESSION_LABELS: Record<PlanningKind, string> = { triage: 'triaging', grill: 'grilling', wayfinder: 'wayfinding' };
+const SESSION_LABELS: Record<PlanningKind, string> = {
+  triage: 'triaging',
+  grill: 'grilling',
+  diagnose: 'diagnosing',
+  wayfinder: 'wayfinding',
+};
 const OUTCOME_LABELS: Record<LastOutcome, string> = { escalated: 'escalated', abandoned: 'abandoned', 'pr-closed': 'PR closed' };
 
 export type NeedsYouFlag = keyof BoardTicket['needsYou'];
@@ -92,66 +98,10 @@ export function SessionNote({ session }: { session: PlanningKind | null }) {
   return session === null ? null : <span className="muted text-xs">a {session} session is open</span>;
 }
 
-/** The one action a Plan menu starts: Triage, Grill this issue or Send to wayfinder. */
-export interface PlanAction {
-  button: Extract<PlanningButton, 'triage' | 'grill-issue' | 'wayfinder'>;
-  issue: number;
-}
-
-/**
- * The Plan menu for one Ticket: Triage, Grill this issue and Send to wayfinder, kept behind one
- * dropdown so the card stays quiet. While a Planning session is open for the Ticket the menu is
- * disabled and the session's kind is shown, so a second session cannot be started from either
- * surface.
- */
-export function PlanMenu({
-  issue,
-  session,
-  onPlan,
-}: {
-  issue: number;
-  session: PlanningKind | null;
-  onPlan: (action: PlanAction) => void;
-}) {
-  const blocked = session !== null;
+/** One Attempt row's actions, behind one menu so a row never grows a row of buttons. */
+export function RowActions({ actions, label }: { actions: MenuAction[]; label: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <DropdownMenu
-        label={`Plan #${issue}`}
-        title={blocked ? 'a planning session is open' : 'Plan actions'}
-        disabled={blocked}
-      >
-        <DropdownMenuItem label={`Triage #${issue}`} onSelect={() => onPlan({ button: 'triage', issue })}>
-          Triage
-        </DropdownMenuItem>
-        <DropdownMenuItem label={`Grill this issue #${issue}`} onSelect={() => onPlan({ button: 'grill-issue', issue })}>
-          Grill this issue
-        </DropdownMenuItem>
-        <DropdownMenuItem label={`Send to wayfinder #${issue}`} onSelect={() => onPlan({ button: 'wayfinder', issue })}>
-          Send to wayfinder
-        </DropdownMenuItem>
-      </DropdownMenu>
-      <SessionNote session={session} />
-    </div>
-  );
-}
-
-/** One item in a card's actions dropdown; the card swaps these as its stage changes. */
-export interface CardAction {
-  label: string;
-  onSelect: () => void;
-  disabled?: boolean;
-  title?: string;
-  destructive?: boolean;
-}
-
-/** A card's actions, behind one menu so a row never grows a row of buttons. */
-export function CardActions({ issue, actions, label }: { issue: number | null; actions: CardAction[]; label?: string }) {
-  if (actions.length === 0) {
-    return null;
-  }
-  return (
-    <DropdownMenu label={label ?? (issue === null ? 'Actions' : `Actions for #${issue}`)} title="Actions">
+    <DropdownMenu label={label} title="Actions">
       {actions.map((action) => (
         <DropdownMenuItem
           key={action.label}

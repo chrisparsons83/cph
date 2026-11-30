@@ -13,7 +13,7 @@ import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './lau
 import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
-import { BUILD_KINDS, type BuildKind, type PlanningKind } from './pending.js';
+import { BUILD_KINDS, DIAGNOSE_NOT_A_BUILD_KIND, type BuildKind, type PlanningKind } from './pending.js';
 import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton, type PlanningRequest } from './planning.js';
 import { isUnscored, type ScoreSource, type Size } from './router.js';
 
@@ -38,7 +38,7 @@ export interface LaunchPick {
   headroom: HeadroomNote | null;
 }
 
-/** What the page sends to start an Implement or Diagnose Attempt. */
+/** What the page sends to start an Implement Attempt. */
 export interface PageLaunchRequest {
   repo: string;
   issue: number;
@@ -230,6 +230,9 @@ function parseLaunchBody(body: unknown, context: Context): PageLaunchRequest {
   const value = objectBody(body, 'the launch');
 
   const kind = value['kind'];
+  if (kind === 'diagnose') {
+    throw new BadRequest(DIAGNOSE_NOT_A_BUILD_KIND);
+  }
   if (typeof kind !== 'string' || !(BUILD_KINDS as readonly string[]).includes(kind)) {
     throw new BadRequest(`kind must be one of ${BUILD_KINDS.join(', ')}`);
   }
