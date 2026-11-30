@@ -22,17 +22,17 @@
   --destructive: #9a031e;
   --border: #e5e5e5;
   --input: #e5e5e5;
-  /* Gold, darkened to reach 3:1 on white. */
-  --ring: oklch(0.665 0.144 70);
+  /* Gold, darkened to reach 3:1 on white and on the grey of a selected Ticket stage. */
+  --ring: oklch(0.6 0.129 70);
   /* Burnt orange, darkened to reach 4.5:1 on white and grey. */
   --warning: oklch(0.522 0.147 45.7);
   --success: #0f4c5c;
   --stage-planning: #5f0f40;
   --stage-ready: #0f4c5c;
   /* The three warm Ticket stages step down in lightness, gold to burnt orange, so they read apart. */
-  --stage-implementing: oklch(0.665 0.144 70);
-  --stage-in-review: oklch(0.565 0.137 56.3);
-  --stage-pr-open: oklch(0.465 0.131 45.7);
+  --stage-implementing: oklch(0.6 0.129 70);
+  --stage-in-review: oklch(0.51 0.124 56.3);
+  --stage-pr-open: oklch(0.42 0.118 45.7);
   --stage-merged: #14213d;
 }
 
