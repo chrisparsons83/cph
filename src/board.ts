@@ -23,7 +23,6 @@ import type { PlanningKind } from './pending.js';
 import {
   awaitsGrading,
   breakdownTotal,
-  newestEnded,
   openDisagreement,
   openRetroCandidate,
   prState,
@@ -40,7 +39,7 @@ import {
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
-import { cleanUpMergedWorktrees } from './worktree-cleanup.js';
+import { cleanUpMergedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -428,7 +427,7 @@ function ticketFields(
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
   const newest = history.at(-1);
-  const cleanedUp = newestEnded(history);
+  const cleanup = cleanupAttempt(history);
   return {
     key: `${repo}#${issue.number}`,
     repo,
@@ -460,8 +459,8 @@ function ticketFields(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
-    worktreeKept: cleanedUp?.worktreeKept ?? null,
-    worktreeRemovedAt: cleanedUp?.worktreeRemoved?.ts ?? null,
+    worktreeKept: cleanup?.worktreeKept ?? null,
+    worktreeRemovedAt: cleanup?.worktreeRemoved?.ts ?? null,
   };
 }
 

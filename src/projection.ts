@@ -748,20 +748,6 @@ function isSettled(attempt: ProjectedAttempt): boolean {
   return attempt.endReason === 'done' && (state === 'merged' || state === 'closed');
 }
 
-/**
- * The newest Attempt that has ended, by start time. A Ticket's worktree is cleaned up by it, even
- * while a newer Attempt in it is still open.
- */
-export function newestEnded(attempts: readonly ProjectedAttempt[]): ProjectedAttempt | undefined {
-  let newest: ProjectedAttempt | undefined;
-  for (const attempt of attempts) {
-    if (!attempt.open && (newest === undefined || attempt.started.ts >= newest.started.ts)) {
-      newest = attempt;
-    }
-  }
-  return newest;
-}
-
 export function prState(attempt: ProjectedAttempt): string | null {
   const pr = attempt.observed?.['pr'];
   const state = typeof pr === 'object' && pr !== null ? (pr as { state?: unknown }).state : null;

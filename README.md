@@ -28,14 +28,16 @@ stays quiet. The six stages are:
   it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
 - **PR open**, linking to the PR, with **Mark**; and
 - **Merged**, for seven days after the PR merged, linking to it and showing when it merged. A
-  Refresh removes a merged Ticket's worktree: Orca closes its tabs and terminals and removes the
-  git worktree, cph deletes the local branch and stops any process still running inside it
-  (SIGTERM, then SIGKILL; never cph itself), and appends `worktree.removed`. It keeps the
-  worktree when it holds uncommitted changes or commits the PR doesn't have, or when Orca can't
-  remove it, and appends `worktree.kept` with the reason. The card then shows a **Worktree kept:
+  Refresh first ends any open Review of the merged Attempt (`review.ended`, `via: merged`), then
+  removes the Ticket's worktree: Orca closes its tabs and terminals and removes the git worktree,
+  cph deletes the local branch and stops any process still running inside it (SIGTERM, then
+  SIGKILL; never cph itself), and appends `worktree.removed`. It keeps the worktree when it holds
+  uncommitted changes or commits the PR doesn't have, when an Attempt, another Attempt's Review, or
+  a Planning or Retro session is in flight in it, or when Orca can't remove it, and appends
+  `worktree.kept` with the reason. The card, in whatever stage, then shows a **Worktree kept:
   <reason>** chip (not a Needs-you flag) with **Remove anyway**, which asks once and then forces it
-  out. A later Refresh tries again, so committing or cleaning up the worktree by hand also clears
-  the chip.
+  out, but refuses while something is in flight there. A later Refresh tries again, so committing
+  or cleaning up the worktree by hand, or ending what is in flight, also clears the chip.
 
 Wayfinder maps and specs are not Tickets, so they live on their own **Maps and specs** section
 (`/projects/<owner>/<repo>/maps`), in the nav beside Board, with each open sub-issue.
@@ -62,9 +64,9 @@ kept one shows the same **Worktree kept** chip and **Remove anyway** as its card
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** (the
 circular-arrow button) collects the Project's Attempts, Reviews and Planning sessions and nothing of
-other Projects, then cleans up that Project's merged Tickets' worktrees (see **Merged** above). A
-worktree with anything in flight, and the repo's main worktree, are left alone; escalated,
-abandoned and closed-unmerged Attempts keep theirs for the next Attempt. Loading or focusing the
+other Projects, then cleans up that Project's merged Tickets' worktrees (see **Merged** above). The
+repo's main worktree is left alone; escalated, abandoned and closed-unmerged Attempts keep theirs
+for the next Attempt. Loading or focusing the
 page only reads. **Updated** says how long ago any of them
 was last observed, so it stays put when a Refresh finds nothing new.
 
@@ -264,7 +266,8 @@ capped.
 In a worktree with a waiting Review record, the wrapper appends `review.started` instead (the
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
-(`via: exit`) or the tab closes (`via: sighup`). A Review has no end menu and is not an Attempt.
+(`via: exit`) or the tab closes (`via: sighup`); a Refresh appends it once the Attempt's PR merged
+(`via: merged`), and the first end counts. A Review has no end menu and is not an Attempt.
 If the Attempt it reviews is still in flight (the tab started before the launch had ended it), the
 wrapper ends it as done (`via: review`) before `review.started`.
 

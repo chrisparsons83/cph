@@ -630,3 +630,15 @@ test("a merged Attempt's Review ends even when its worktree is already gone, or 
   );
   assert.deepEqual(orcaRemoves(env), []);
 });
+
+test('a newer Attempt in flight in another worktree leaves the merged one alone', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  attempt(fixture, 1);
+  attempt(fixture, 1, { id: 'att_1b', reason: null, prState: null, startedDaysAgo: 0.2, worktree: join(env.root, 'wt-1b') });
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(keptReasons(env), []);
+});
