@@ -8,12 +8,15 @@ import {
   launchPlanning,
   refreshBoard,
   type AttemptRow,
+  type BoardCard,
+  type BoardChild,
   type BoardContainer,
   type BoardTicket,
   type PageIdeaResult,
 } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
+import { boardGroups, inRail, isBlocked, onFrontier, type BoardGroup, type GroupEntry } from './board-groups.ts';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
@@ -43,9 +46,10 @@ function cardKey(ticket: BoardTicket): string {
 }
 
 /**
- * One Project's Tickets as a single list in workflow order, each carrying its stage meter. The
- * stage rail counts the whole flow and can narrow the list to one stage. Refresh is what sweeps
- * the Project; reading it collects nothing.
+ * One Project's open work: each map and spec as a group of its children, Frontier first, then the
+ * Other Tickets. Each Ticket is one card carrying its stage meter. The stage rail counts the whole
+ * flow and can narrow the board to one stage. Refresh is what sweeps the Project; reading it
+ * collects nothing.
  */
 export function ProjectBoard({ repo }: { repo: string }) {
   const { data, error } = useQuery(boardQuery(repo));
@@ -66,8 +70,9 @@ export function ProjectBoard({ repo }: { repo: string }) {
   const plan: Plan = (request) => planning.mutate({ ...request, repo });
 
   if (data === undefined) return error ? <p className="danger">{error.message}</p> : <p className="muted">Loading the board…</p>;
-  const shown = stage === null ? data.tickets : data.tickets.filter((ticket) => ticket.stage === stage);
+  const shown = data.tickets.filter((ticket) => inRail(ticket, stage));
   const needsYou = shown.filter(flagged).length;
+  const groups = boardGroups(data.tickets, data.containers, stage);
   return (
     <div className="space-y-4">
       <BoardToolbar repo={repo} asOf={data.asOf} onPlan={plan} />
@@ -78,30 +83,124 @@ export function ProjectBoard({ repo }: { repo: string }) {
       <section aria-label="Tickets" className="space-y-2">
         <header className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto">
-            {stage === null ? 'All Tickets' : STAGE_LABELS[stage]} <span className="muted font-normal">{shown.length}</span>
+            {stage === null ? 'All Tickets' : STAGE_LABELS[stage]} <span className="muted font-normal">{shown.filter((ticket) => !ticket.wayfinder).length}</span>
           </h2>
           <Badge className={needsYou === 0 ? 'muted' : 'border-warning'}>{needsYou} needs you</Badge>
         </header>
-        <Cards empty={stage === null ? 'No Tickets on the board.' : `No Tickets in ${STAGE_LABELS[stage].toLowerCase()}.`}>
-          {shown.map((ticket) => (
-            <TicketCard key={cardKey(ticket)} ticket={ticket} onPlan={plan} onMessage={setNotice} />
-          ))}
-        </Cards>
+        {groups.length === 0 ? (
+          <p className="muted text-sm">{stage === null ? 'No Tickets on the board.' : `No Tickets in ${STAGE_LABELS[stage].toLowerCase()}.`}</p>
+        ) : (
+          groups.map((group) => (
+            <Group key={group.container?.number ?? 'other'} repo={repo} group={group} onPlan={plan} onMessage={setNotice} />
+          ))
+        )}
       </section>
     </div>
   );
 }
 
-/** One Ticket's card: its stage's button and forms, and what that stage has to say. */
-function TicketCard({
-  ticket,
+/** One map's or spec's children, or the Other Tickets, under a header. */
+function Group({
+  repo,
+  group,
   onPlan,
   onMessage,
 }: {
-  ticket: BoardTicket;
+  repo: string;
+  group: BoardGroup;
   onPlan: Plan;
   onMessage: (message: string | null) => void;
 }) {
+  const { container, entries } = group;
+  return (
+    <section data-group={container?.number ?? 'other'} className="space-y-1.5">
+      {container === null ? <h3 className="text-sm">Other Tickets</h3> : <GroupHeader container={container} />}
+      {entries.length > 0 && (
+        <ul className="space-y-1.5">
+          {entries.map((entry) =>
+            entry.kind === 'card' ? (
+              <TicketCard key={cardKey(entry.ticket)} entry={entry} onPlan={onPlan} onMessage={onMessage} />
+            ) : (
+              <WayfinderRow key={entry.child.number} repo={repo} container={container!} entry={entry} onPlan={onPlan} />
+            ),
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A map's or spec's issue on GitHub, with its kind, its open Planning session and how many of its children are closed. */
+function GroupHeader({ container }: { container: BoardContainer }) {
+  return (
+    <h3 className="flex flex-wrap items-center gap-2 text-sm">
+      <IssueLink number={container.number} title={container.title} url={container.url} />
+      <Badge>{container.kind}</Badge>
+      <SessionChip session={container.session} />
+      <span className="muted text-xs font-normal">{container.closed} closed</span>
+    </h3>
+  );
+}
+
+/** A Wayfinder ticket: not a Ticket, so no stage meter. A map's can be Grilled once nothing blocks it. */
+function WayfinderRow({
+  repo,
+  container,
+  entry,
+  onPlan,
+}: {
+  repo: string;
+  container: BoardContainer;
+  entry: Extract<GroupEntry, { kind: 'row' }>;
+  onPlan: Plan;
+}) {
+  const { child } = entry;
+  const blocked = isBlocked(entry);
+  return (
+    <li
+      data-child={child.number}
+      data-frontier={onFrontier(entry) || undefined}
+      className={cn('card-row flex flex-wrap items-center gap-2 text-sm', blocked && 'opacity-60')}
+    >
+      <TicketLink repo={repo} issue={child.number} title={child.title} />
+      <SessionChip session={child.session} />
+      {blocked && <BlockedBy blockers={child.blockers} />}
+      {container.kind === 'map' && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Grill #${child.number}`}
+          disabled={blocked || child.session !== null}
+          onClick={() => onPlan({ button: 'grill', map: container.number, issue: child.number })}
+        >
+          Grill
+        </Button>
+      )}
+    </li>
+  );
+}
+
+/** Which open issues a child waits on; just "blocked" when GitHub gave too many to list. */
+function BlockedBy({ blockers }: { blockers: BoardChild['blockers'] }) {
+  return (
+    <span className="danger text-xs">
+      blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
+    </span>
+  );
+}
+
+/** One Ticket's card: its stage's button and forms, and what that stage has to say. */
+function TicketCard({
+  entry,
+  onPlan,
+  onMessage,
+}: {
+  entry: Extract<GroupEntry, { kind: 'card' }>;
+  onPlan: Plan;
+  onMessage: (message: string | null) => void;
+}) {
+  const { ticket } = entry;
   const { button, panel } = useTicketStageActions(ticket, { onPlan, onMessage });
   const { stage, attempt, review, pr, elapsedMs } = ticket;
   const reviewing = stage === 'in-review' && review?.open === true ? review : null;
@@ -113,10 +212,13 @@ function TicketCard({
   return (
     <CardFrame
       ticket={ticket}
+      frontier={onFrontier(entry)}
+      blocked={isBlocked(entry)}
       actions={button}
       body={
         <>
           {stage === 'ready' && <ScoreLine ticket={ticket} className="flex flex-wrap gap-x-3 gap-y-1 text-xs" />}
+          {stage === 'planning' && isBlocked(entry) && <BlockedBy blockers={ticket.blockers} />}
           {stage === 'implementing' && attempt !== null && <AttemptLine attempt={attempt} elapsedMs={elapsedMs} />}
           {reviewing !== null && (
             <p className="text-xs">
@@ -274,14 +376,16 @@ function StageRail({
   selected,
   onSelect,
 }: {
-  tickets: BoardTicket[];
+  tickets: BoardCard[];
   selected: BoardTicket['stage'] | null;
   onSelect: (stage: BoardTicket['stage'] | null) => void;
 }) {
-  const count = (stage: BoardTicket['stage']) => tickets.filter((ticket) => ticket.stage === stage).length;
+  // Wayfinder work is never counted: it is not a Ticket, whatever its card says.
+  const counted = tickets.filter((ticket) => !ticket.wayfinder);
+  const count = (stage: BoardTicket['stage']) => counted.filter((ticket) => ticket.stage === stage).length;
   return (
     <div role="group" aria-label="Ticket stages" className="flex flex-wrap gap-1 rounded-md border border-border bg-card p-1">
-      <RailButton label="All" count={tickets.length} selected={selected === null} onClick={() => onSelect(null)} />
+      <RailButton label="All" count={counted.length - count('merged')} selected={selected === null} onClick={() => onSelect(null)} />
       {TICKET_STAGES.map((stage) => (
         <RailButton
           key={stage}
@@ -323,102 +427,31 @@ function RailButton({
   );
 }
 
-function Cards({ empty, children }: { empty: string; children: ReactNode[] }) {
-  return children.length === 0 ? <p className="muted text-sm">{empty}</p> : <ul className="space-y-1.5">{children}</ul>;
-}
-
-/** The page's Maps and specs: the Wayfinder maps and specs with their open sub-issues, on their own. */
-export function ProjectMaps({ repo }: { repo: string }) {
-  const { data, error } = useQuery(boardQuery(repo));
-  const invalidate = useInvalidateAfterAction();
-  const [notice, setNotice] = useState<string | null>(null);
-  const planning = useMutation({
-    mutationFn: launchPlanning,
-    onMutate: () => setNotice(null),
-    onSuccess: (result) => {
-      invalidate();
-      setNotice(`${result.prompt} on the Planning Route. Opening in Orca…`);
-    },
-  });
-  const plan: Plan = (request) => planning.mutate({ ...request, repo });
-
-  if (data === undefined) return error ? <p className="danger">{error.message}</p> : <p className="muted">Loading maps and specs…</p>;
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link to="/projects/$owner/$repo" params={repoParams(repo)} className="mr-auto text-sm">
-          ← {repo}
-        </Link>
-        <RefreshBar repo={repo} asOf={data.asOf} />
-      </div>
-      <header className="space-y-1">
-        <h2 className="text-lg">Maps and specs</h2>
-        <p className="muted text-sm">Wayfinder maps and specs, with their open sub-issues. Grill a map ticket from here.</p>
-      </header>
-      {error && <p className="danger text-sm">{error.message}</p>}
-      {planning.error && <p className="danger text-sm">{planning.error.message}</p>}
-      {notice !== null && <Notice>{notice}</Notice>}
-      <Cards empty="No open maps or specs.">
-        {data.containers.map((container) => (
-          <ContainerItem key={container.number} repo={repo} container={container} onPlan={plan} />
-        ))}
-      </Cards>
-    </div>
-  );
-}
-
-/** A Wayfinder map or spec with its open sub-issues, each linking to its detail page. A map's own Wayfinder tickets can each be Grilled from here. */
-function ContainerItem({ repo, container, onPlan }: { repo: string; container: BoardContainer; onPlan: Plan }) {
-  const grillable = container.kind === 'map';
-  return (
-    <li data-container={container.number} className="card-row text-sm">
-      <span className="flex flex-wrap items-center gap-2">
-        <IssueLink number={container.number} title={container.title} url={container.url} />
-        <Badge>{container.kind}</Badge>
-        <SessionChip session={container.session} />
-      </span>
-      {container.children.length > 0 && (
-        <ul className="space-y-1.5">
-          {container.children.map((child) => (
-            <li key={child.number} data-child={child.number} className="flex flex-wrap items-center gap-2">
-              <TicketLink repo={repo} issue={child.number} title={child.title} />
-              <SessionChip session={child.session} />
-              {grillable && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Grill #${child.number}`}
-                  disabled={child.session !== null}
-                  onClick={() => onPlan({ button: 'grill', map: container.number, issue: child.number })}
-                >
-                  Grill
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
 /** A card's frame: its title and actions, its stage meter with the stage's own line, its chips and form. */
 function CardFrame({
   ticket,
+  frontier,
+  blocked,
   actions,
   body,
   chips,
   footer,
 }: {
   ticket: BoardTicket;
+  frontier: boolean;
+  blocked: boolean;
   actions?: ReactNode;
   body?: ReactNode;
   chips?: ReactNode;
   footer?: ReactNode;
 }) {
   return (
-    <li data-issue={ticket.issue} data-ticket-stage={ticket.stage} className={cn('card-row space-y-1.5 border-l-2 py-2 text-sm', STAGE_EDGE[ticket.stage])}>
+    <li
+      data-issue={ticket.issue}
+      data-ticket-stage={ticket.stage}
+      data-frontier={frontier || undefined}
+      className={cn('card-row space-y-1.5 border-l-2 py-2 text-sm', STAGE_EDGE[ticket.stage], blocked && 'opacity-60')}
+    >
       <div className="flex items-start gap-1">
         <TicketLink repo={ticket.repo} issue={ticket.issue} title={ticket.title} />
         {actions}
@@ -471,7 +504,7 @@ function TicketLink({ repo, issue, title }: { repo: string; issue: number; title
   );
 }
 
-/** A container's or a container child's issue, linking to GitHub: it is not a Ticket. */
+/** A map's or spec's issue, linking to GitHub: it is not a Ticket. */
 function IssueLink({ number, title, url }: { number: number; title: string; url: string }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" className="mr-auto min-w-0 break-words">

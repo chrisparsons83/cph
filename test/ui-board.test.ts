@@ -107,7 +107,13 @@ interface BoardBody {
   repo: string;
   asOf: string | null;
   tickets: Card[];
-  containers: Array<{ kind: string; number: number; session: string | null; children: Array<{ number: number; session: string | null }> }>;
+  containers: Array<{
+    kind: string;
+    number: number;
+    session: string | null;
+    closed: number;
+    children: Array<{ number: number; session: string | null; blockers: unknown }>;
+  }>;
 }
 
 async function readBoard(ui: UiServer, repo = 'acme/widgets'): Promise<BoardBody> {
@@ -179,6 +185,8 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     attempt: null,
     worktreeKept: null,
     worktreeRemovedAt: null,
+    container: null,
+    wayfinder: false,
   });
 });
 
@@ -217,18 +225,18 @@ test('the board reads open issues with one gh issue list call and refuses a miss
   assert.equal((await ui.getJson('api/board?repo=--help')).status, 400);
 });
 
-test('containers are never Tickets: specs, Wayfinder maps and issues with open sub-issues are listed with their children', async (t) => {
+test('containers are never Tickets: maps and specs, newest first, hold their Wayfinder tickets, and each Ticket names its container', async (t) => {
   const env = setup(t);
   const under = (parent: number) => ({ parent: { number: parent } });
   env.setIssues([
-    ghIssue(5, ['wayfinder:map']),
+    ghIssue(5, ['wayfinder:map'], { subIssuesSummary: { total: 4, completed: 2, percentCompleted: 50 } }),
     ghIssue(6, ['spec', 'ready-for-agent']),
     ghIssue(7, ['ready-for-agent']),
     ghIssue(8, ['ready-for-agent'], under(6)),
-    ghIssue(9, ['wayfinder:grilling'], under(5)),
+    ghIssue(9, ['wayfinder:grilling'], { ...under(5), ...blockedBy([3, 'OPEN'], [4, 'CLOSED']) }),
     ghIssue(10, ['needs-triage'], under(7)),
     ghIssue(12, ['spec']),
-    // Nested under a map: still Planning, whatever its own labels say.
+    // Under a Wayfinder ticket, but with no wayfinder label of its own: a Ticket like any other.
     ghIssue(14, ['ready-for-agent'], under(9)),
     // A wayfinder ticket whose map is not open has no container to sit under.
     ghIssue(15, ['wayfinder:research', 'ready-for-agent'], under(99)),
@@ -240,28 +248,71 @@ test('containers are never Tickets: specs, Wayfinder maps and issues with open s
     [10, 'planning'],
     [15, 'planning'],
     [8, 'ready'],
+    [14, 'ready'],
   ]);
+  assert.deepEqual(
+    board.tickets.map((ticket) => [ticket.issue, ticket['container'], ticket['wayfinder']]),
+    [
+      [10, 7, false],
+      [15, null, true],
+      [8, 6, false],
+      [14, 9, false],
+    ],
+  );
   assert.deepEqual(
     board.containers.map((container) => [container.kind, container.number, container.children.map((child) => child.number)]),
     [
-      ['map', 5, [9]],
-      ['spec', 6, [8]],
-      ['spec', 7, [10]],
-      ['map', 9, [14]],
       ['spec', 12, []],
+      ['map', 9, []],
+      ['spec', 7, []],
+      ['spec', 6, []],
+      ['map', 5, [9]],
     ],
   );
-  assert.deepEqual(board.containers[0], {
+  assert.deepEqual(board.containers.at(-1), {
     kind: 'map',
     number: 5,
     title: 'Issue 5',
     url: 'https://github.com/acme/widgets/issues/5',
     labels: ['wayfinder:map'],
     session: null,
+    closed: 2,
     children: [
-      { number: 9, title: 'Issue 9', url: 'https://github.com/acme/widgets/issues/9', labels: ['wayfinder:grilling'], session: null },
+      {
+        number: 9,
+        title: 'Issue 9',
+        url: 'https://github.com/acme/widgets/issues/9',
+        labels: ['wayfinder:grilling'],
+        session: null,
+        blockers: { allClosed: false, open: [{ number: 3, title: 'Issue 3' }] },
+      },
     ],
   });
+  assert.equal(board.containers[0]!.closed, 0, 'no sub-issue summary reads as none closed');
+});
+
+test('an unlabelled sub-issue of a map is a Ticket: Ready by its labels, under its map, never Wayfinder work', async (t) => {
+  const env = setup(t);
+  env.setIssues([
+    ghIssue(5, ['wayfinder:map']),
+    ghIssue(20, ['ready-for-agent', 'size:S', 'verifiable:yes'], { parent: { number: 5 } }),
+    ghIssue(21, ['wayfinder:decision'], { parent: { number: 5 } }),
+    ghIssue(22, ['ready-for-agent'], { parent: { number: 5 } }),
+  ]);
+  // The ladder reads it like any Ticket: an ended Attempt puts it In review, not back in Planning.
+  started(env, 'att_22', 22, ago(1));
+  ended(env, 'att_22', ago(0.9));
+
+  const board = await readBoard(await env.startUi());
+
+  assert.deepEqual(
+    board.tickets.map((ticket) => [ticket.issue, ticket.stage, ticket['container'], ticket['wayfinder']]),
+    [
+      [20, 'ready', 5, false],
+      [22, 'in-review', 5, false],
+    ],
+  );
+  assert.deepEqual(board.containers[0]!.children.map((child) => child.number), [21]);
 });
 
 test('wontfix and ready-for-human issues are off the board, whatever else they are labelled', async (t) => {

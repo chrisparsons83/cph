@@ -31,7 +31,7 @@ An issue that maps a larger problem out into Tickets and is worked through Plann
 _Avoid_: Epic, roadmap, parent issue
 
 **Wayfinder ticket**:
-A child issue of a Wayfinder map that holds one decision to resolve. It is worked by a Grill, a Planning session, and never by Build, so it is not a Ticket despite the name.
+A child issue of a Wayfinder map labelled `wayfinder:*`, which holds one decision to resolve. It is worked by a Grill, a Planning session, and never by Build, so it is not a Ticket despite the name. A child of a map without that label is a Ticket.
 _Avoid_: Map child, sub-issue
 
 **Ticket**:
@@ -43,8 +43,12 @@ An issue that states a feature's problem, solution and decisions, whose open sub
 _Avoid_: Design doc, RFC
 
 **Project board**:
-The Project page's single view of its Tickets, one card each, grouped by Ticket stage.
-_Avoid_: Kanban, pipeline, dashboard
+The Project page's single view of its open work: each Wayfinder map and Spec as a group of its children, then the Tickets with neither, each Ticket shown as one card at its Ticket stage. Merged Tickets show only when asked for.
+_Avoid_: Kanban, pipeline, dashboard, Maps page
+
+**Frontier**:
+The children of a Wayfinder map or Spec that can be started now: open, with every blocker closed and no Planning session open, and for a Ticket, Ready.
+_Avoid_: Next up, unblocked list
 
 **Ticket detail page**:
 The page for one Ticket at `/projects/:owner/:repo/tickets/:number`, holding its issue's description and comments,

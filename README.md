@@ -14,9 +14,10 @@ by default) and opens it in the browser (`$BROWSER` if set; `explorer.exe` under
 `xdg-open` or `open`). It runs until Ctrl-C. Pass `--host` to also bind a Tailscale address and reach
 the page from a phone (see [Phone access over Tailscale](#phone-access-over-tailscale)); `--dev`
 serves a checkout's front end through Vite with hot reload. Pick a project (an Orca repo with a
-GitHub remote; others are hidden) to see its **Project board**: every Ticket on one list in
-workflow order, each with a six-step meter showing how far it has come and a stage rail above the
-list that counts and filters the six stages. Each card has at most one button, for its stage's main
+GitHub remote; others are hidden) to see its **Project board**: one group per open Wayfinder map or
+spec (newest first), then **Other Tickets** for the rest, every Ticket as one card in workflow
+order with a six-step meter showing how far it has come, and a stage rail above that counts and
+filters the six stages. Each card has at most one button, for its stage's main
 action; where there is more to do, a chevron beside it opens the rest. The six stages are:
 
 - **Planning**: everything not ready for Build, whether it has no triage label, `needs-triage` or
@@ -47,8 +48,15 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   out, but refuses while something is in flight there. A later Refresh tries again, so committing
   or cleaning up the worktree by hand, or ending what is in flight, also clears the chip.
 
-Wayfinder maps and specs are not Tickets, so they live on their own **Maps and specs** section
-(`/projects/<owner>/<repo>/maps`), in the nav beside Board, with each open sub-issue.
+Wayfinder maps and specs are not Tickets, so each heads a group instead: a link to its issue on
+GitHub, its `map`/`spec` badge, its open Planning session and how many of its sub-issues are
+closed. In the group, each Ticket under it has its full card and each Wayfinder ticket (a sub-issue
+labelled `wayfinder:*` itself; an unlabelled sub-issue of a map is an ordinary Ticket) a slim row
+with **Grill**. The group's **Frontier** comes first: Wayfinder tickets and Ready Tickets with every
+blocker closed and no Planning session open. A child with an open blocker is dimmed, says
+`blocked by #n`, and can't be Grilled or Implemented. **All** leaves out Merged Tickets; select
+**Merged** on the rail to see them. The rail never counts Wayfinder tickets, and narrowing it to a
+stage hides them and every group with no Ticket in that stage.
 
 A card's button opens the same forms as the In flight list and the **Recent** page. Where
 Escalate or Review is refused, the action is disabled and the card says why. The board header
@@ -200,8 +208,7 @@ installed outside this repo, and ends with the issue labelled `ready-for-agent` 
 linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder N`; it is recorded as a
 `wayfinder` session, and changes no labels and no issue body, leaving the skill to chart the map
 and link the issue. **Triage queue** on the board's toolbar opens `/triage` for the whole queue.
-**Grill**, on each open Wayfinder ticket on the **Maps and specs** page (a sub-issue of a
-`wayfinder:map` issue), is the wayfinder skill's own grill: it creates a worktree for the ticket
+**Grill**, on each open Wayfinder ticket's row under its map on the board, is the wayfinder skill's own grill: it creates a worktree for the ticket
 with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
 
 The pending launch is keyed `owner/repo#<issue>` for a session about one issue (a Ticket or a

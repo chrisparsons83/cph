@@ -790,7 +790,9 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   t.after(() => env.cleanup());
   env.setClosedIssues([
     { number: 500, title: 'Big map', url: 'https://github.com/acme/widgets/issues/500', labels: ['wayfinder:map'], parent: null },
-    { number: 501, title: 'Chart the route', url: 'https://github.com/acme/widgets/issues/501', labels: ['wayfinder'], parent: { number: 500 } },
+    { number: 501, title: 'Chart the route', url: 'https://github.com/acme/widgets/issues/501', labels: ['wayfinder:grilling'], parent: { number: 500 } },
+    // Under the map, but with no wayfinder label of its own: a Ticket, so its sessions are Ticket cost.
+    { number: 502, title: 'Build the route', url: 'https://github.com/acme/widgets/issues/502', labels: ['ready-for-agent'], parent: { number: 500 } },
     { number: 7, title: 'Ticket 7', url: 'https://github.com/acme/widgets/issues/7', labels: ['ready-for-agent'], parent: null },
   ]);
 
@@ -830,6 +832,10 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   planning('ses_wayfinder', 'wayfinder', 7, 8);
   // A Triage on the Ticket is Ticket Planning cost.
   planning('ses_ticket_triage', 'triage', 7, 0.5);
+  // A Grill on a Ticket under the map is that Ticket's cost, never Map cost.
+  planning('ses_ticket_grill', 'grill', 502, 0.25);
+  start(env, 'att_502', 502, ago(1.2));
+  end(env, 'att_502', ago(1.1));
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as CostReport;
 
@@ -845,6 +851,8 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   const mapTicket = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#501')!;
   assert.equal(mapTicket.parts.planning.notionalCostUSD, 0, 'Map cost is never part of a Ticket cost');
   assert.equal(mapTicket.cost.notionalCostUSD, 3);
+  const underMap = report.tickets.find((ticket) => ticket.ticket === 'acme/widgets#502')!;
+  assert.equal(underMap.parts.planning.notionalCostUSD, 0.25, 'a Ticket under a map keeps its own Planning cost');
 
   const text = (await env.runCli(['report'])).output;
   assert.match(text, /^Map cost/m);

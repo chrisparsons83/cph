@@ -513,6 +513,8 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     worktreeKept: null,
     worktreeRemovedAt: null,
     prLink: cardPrLink(patch['pr']),
+    container: null,
+    wayfinder: false,
     ...patch,
   };
 }
@@ -572,14 +574,22 @@ function board(asOf: string | null) {
     tickets: [
       ticket(1, 'Odd crash', 'planning'),
       ticket(2, 'Which colour?', 'planning', { ...link(2, 'Which colour?', ['needs-info']), session: 'triage' }),
+      ticket(16, 'Orphaned question', 'planning', { ...link(16, 'Orphaned question', ['wayfinder:research']), wayfinder: true }),
       ticket(4, 'Add the knob', 'ready', {
+        container: 30,
         score: { size: 'S', verifiable: true, unscored: false },
         startingTier: { name: 'flash-high', route: FLASH },
-        blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
         // A hand-opened Linked PR: the card links it, and it stays Ready.
         prLink: { number: 80, url: 'https://github.com/acme/widgets/pull/80' },
       }),
+      ticket(8, 'Paint the knob', 'ready', {
+        container: 30,
+        score: { size: 'S', verifiable: true, unscored: false },
+        startingTier: { name: 'flash-high', route: FLASH },
+        blockers: { allClosed: false, open: [{ number: 3, title: 'Wiring' }] },
+      }),
       ticket(6, 'Knob falls off', 'ready', {
+        container: 5,
         path: [{ attempt: 'att_k', rowName: 'haiku-high', grade: 'failed', endReason: 'escalated', open: false, needsMark: false }],
         lastOutcome: 'escalated',
         needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
@@ -633,6 +643,7 @@ function board(asOf: string | null) {
         attempt: over(60, 'done', 'the Attempt already has a Review'),
       }),
       ticket(61, 'Merged yesterday', 'merged', {
+        container: 31,
         score: { size: 'S', verifiable: true, unscored: false },
         path: [step(61, { grade: 'clean' })],
         pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-23T08:00:00.000Z' },
@@ -643,22 +654,24 @@ function board(asOf: string | null) {
       }),
     ],
     containers: [
+      { kind: 'spec', number: 31, ...link(31, 'Shipped spec', ['spec']), session: null, closed: 4, children: [] },
+      { kind: 'spec', number: 30, ...link(30, 'Knobs spec', ['spec']), session: null, closed: 0, children: [] },
       {
         kind: 'map',
         number: 5,
         ...link(5, 'Widget roadmap', ['wayfinder:map']),
-        session: null,
+        session: 'grill',
+        closed: 3,
         children: [
-          { number: 9, ...link(9, 'Which knob shape?', ['wayfinder:grilling']), session: 'grill' },
-          { number: 14, ...link(14, 'Which dial?', ['wayfinder:research']), session: null },
+          { number: 9, ...link(9, 'Which knob shape?', ['wayfinder:grilling']), session: 'grill', blockers: { allClosed: true, open: [] } },
+          { number: 14, ...link(14, 'Which dial?', ['wayfinder:research']), session: null, blockers: { allClosed: true, open: [] } },
+          {
+            number: 15,
+            ...link(15, 'Which finish?', ['wayfinder:research']),
+            session: null,
+            blockers: { allClosed: false, open: [{ number: 9, title: 'Which knob shape?' }] },
+          },
         ],
-      },
-      {
-        kind: 'spec',
-        number: 30,
-        ...link(30, 'Knobs spec', ['spec']),
-        session: null,
-        children: [{ number: 4, ...link(4, 'Add the knob', ['ready-for-agent']), session: null }],
       },
     ],
   };
@@ -800,7 +813,7 @@ test('the page renders the project picker, the board and the in-flight list from
 
   await waitForText('#4 Add the knob');
   const text = document.body.textContent ?? '';
-  for (const expected of ['Planning', 'Ready', 'flash-high', 'blocked by #3', 'All Tickets', '#1 Odd crash', 'Maps & specs', 'In flight', 'acme/widgets#7']) {
+  for (const expected of ['Planning', 'Ready', 'flash-high', 'blocked by #3', 'All Tickets', '#1 Odd crash', 'Other Tickets', 'In flight', 'acme/widgets#7']) {
     assert.ok(text.includes(expected), `page shows "${expected}"; page text: ${text}`);
   }
   const options = [...document.querySelectorAll('select[aria-label="Project"] option')].map((option) => option.textContent);
@@ -921,6 +934,8 @@ const STAGE_BUTTONS: Array<[number, string, { main: string; more: string[] | nul
 test("each Ticket stage's card shows exactly its main action and chevron items", async () => {
   const page = await renderProject();
   for (const [issue, stage, expected] of STAGE_BUTTONS) {
+    // All leaves out Merged, so the rail is narrowed to it for the Merged card.
+    if (stage.startsWith('Merged')) await pickStage(page, 'Merged');
     const card = found(page.container, `[data-issue="${issue}"]`);
     assert.deepEqual(await offered(page, card, issue), expected, `#${issue}, ${stage}`);
     assert.equal(card.querySelectorAll('[aria-haspopup="menu"]').length, expected?.more == null ? 0 : 1, `#${issue} has one menu at most`);
@@ -963,6 +978,7 @@ test('Score on an Unscored Merged card writes both scores, pre-filled with what 
   posted.length = 0;
   await withCard(61, { score: { size: 'M', verifiable: null, unscored: true } }, async () => {
     const page = await renderProject();
+    await pickStage(page, 'Merged');
     const card = found(page.container, '[data-issue="61"]');
     assert.deepEqual(await offered(page, card, 61), { main: 'Score', more: null });
 
@@ -1167,10 +1183,10 @@ test('the Planning buttons start Triage queue, Triage on an issue and Grill on a
   await waitForText('Opening in Orca');
   await page.unmount();
 
-  const maps = await renderAt('/projects/acme/widgets/maps', '#14 Which dial?');
-  await maps.act(() => labelled(maps.container, 'Grill #14').click());
+  const board = await renderProject();
+  await board.act(() => labelled(board.container, 'Grill #14').click());
   await waitForText('Opening in Orca');
-  await maps.unmount();
+  await board.unmount();
 
   assert.deepEqual(posted, [
     { path: '/api/planning', body: { button: 'triage', repo: 'acme/widgets' } },
@@ -1407,64 +1423,122 @@ function issues(container: Element): number[] {
   return [...container.querySelectorAll('[data-issue]')].map((card) => Number(card.getAttribute('data-issue')));
 }
 
-test('the board is one list in workflow order with a stage meter on every card and a stage rail above it', async () => {
+/** The groups the board shows, in order, each with its cards and rows: `#n` for a card, `wn` for a Wayfinder row. */
+function groups(container: Element): Array<[string, string[]]> {
+  return [...container.querySelectorAll('[data-group]')].map((group) => [
+    group.getAttribute('data-group') ?? '',
+    [...group.querySelectorAll('[data-issue], [data-child]')].map((entry) =>
+      entry.hasAttribute('data-issue') ? `#${entry.getAttribute('data-issue')}` : `w${entry.getAttribute('data-child')}`,
+    ),
+  ]);
+}
+
+function pickStage(page: { container: HTMLElement; act: (fn: () => void) => Promise<void> }, label: string): Promise<void> {
+  const rail = found(page.container, '[aria-label="Ticket stages"]');
+  return page.act(() => [...rail.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.startsWith(label))!.click());
+}
+
+test('the board groups each map and spec, newest first, then Other Tickets, with each Ticket once and a stage meter on every card', async () => {
   const page = await renderProject();
 
   const rail = found(page.container, '[aria-label="Ticket stages"]');
   const railButtons = [...rail.querySelectorAll('button')].map((button) => button.textContent ?? '');
-  assert.deepEqual(railButtons, ['All12', 'Planning2', 'Ready2', 'Implementing2', 'In review4', 'PR open1', 'Merged1']);
+  assert.deepEqual(railButtons, ['All12', 'Planning2', 'Ready3', 'Implementing2', 'In review4', 'PR open1', 'Merged1'], 'Wayfinder work is never counted');
   assert.equal(rail.querySelector('[aria-pressed="true"]')?.textContent?.startsWith('All'), true);
+  assert.match(found(page.container, '[aria-label="Tickets"] h2').textContent ?? '', /^All Tickets\s*12$/, 'the heading counts as the rail does');
 
-  assert.deepEqual(issues(page.container), [1, 2, 4, 6, 40, 41, 50, 51, 52, 53, 60, 61]);
-  assert.deepEqual(
-    [...page.container.querySelectorAll('[data-stage-meter]')].map((meter) => meter.getAttribute('data-stage-meter')),
-    ['planning', 'planning', 'ready', 'ready', 'implementing', 'implementing', 'in-review', 'in-review', 'in-review', 'in-review', 'pr-open', 'merged'],
-  );
+  assert.deepEqual(groups(page.container), [
+    ['31', []],
+    ['30', ['#4', '#8']],
+    ['5', ['w14', '#6', 'w9', 'w15']],
+    ['other', ['#1', '#2', '#16', '#40', '#41', '#50', '#51', '#52', '#53', '#60']],
+  ]);
+  const cards = issues(page.container);
+  assert.equal(new Set(cards).size, cards.length, 'no Ticket is listed twice');
+  assert.equal(cards.includes(61), false, 'All leaves out Merged');
+  assert.equal(page.container.querySelectorAll('[data-stage-meter]').length, cards.length);
   assert.deepEqual(chips(found(page.container, '[data-issue="1"]')), []);
   assert.deepEqual(chips(found(page.container, '[data-issue="2"]')), ['triaging', 'needs info']);
 
-  await page.act(() => [...rail.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.startsWith('Ready'))!.click());
-  assert.deepEqual(issues(page.container), [4, 6]);
-  assert.match(found(page.container, '[aria-label="Tickets"] h2').textContent ?? '', /^Ready\s*2$/);
-  assert.equal(rail.querySelector('[aria-pressed="true"]')?.textContent?.startsWith('Ready'), true);
+  await pickStage(page, 'Ready');
+  assert.deepEqual(groups(page.container), [
+    ['30', ['#4', '#8']],
+    ['5', ['#6']],
+  ]);
+  assert.match(found(page.container, '[aria-label="Tickets"] h2').textContent ?? '', /^Ready\s*3$/);
 
-  await page.act(() => [...rail.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.startsWith('Ready'))!.click());
-  assert.deepEqual(issues(page.container), [1, 2, 4, 6, 40, 41, 50, 51, 52, 53, 60, 61]);
+  await pickStage(page, 'Planning');
+  assert.deepEqual(groups(page.container), [['other', ['#1', '#2']]], 'a stage hides Wayfinder work and the groups with nothing in it');
+
+  await pickStage(page, 'Merged');
+  assert.deepEqual(groups(page.container), [['31', ['#61']]]);
+
+  await pickStage(page, 'Merged');
+  assert.equal(groups(page.container).length, 4);
   await page.unmount();
 });
 
-test('Maps and specs are their own Project page, reached from the nav', async () => {
+test('a group header links to its issue on GitHub with its kind, its session and how many children are closed', async () => {
+  const page = await renderProject();
+  const header = found(page.container, '[data-group="5"] h3');
+  const link = found(header, 'a[href="https://github.com/acme/widgets/issues/5"]');
+  assert.equal(link.textContent, '#5 Widget roadmap');
+  assert.deepEqual(chips(header), ['map', 'grilling']);
+  assert.match(header.textContent ?? '', /3 closed/);
+  assert.equal(header.querySelector('button'), null, 'a group has no map-level action');
+  assert.match(found(page.container, '[data-group="31"] h3').textContent ?? '', /#31 Shipped spec.*spec.*4 closed/);
+  await page.unmount();
+});
+
+test('the Frontier leads each group, and a child with an open blocker is dimmed, says what blocks it and cannot start', async () => {
+  const page = await renderProject();
+  const map = found(page.container, '[data-group="5"]');
+  assert.ok(found(map, '[data-child="14"]').hasAttribute('data-frontier'));
+  assert.ok(found(map, '[data-issue="6"]').hasAttribute('data-frontier'));
+  assert.equal(found(map, '[data-child="9"]').hasAttribute('data-frontier'), false, 'an open session keeps it off the Frontier');
+
+  const blockedRow = found(map, '[data-child="15"]') as HTMLElement;
+  assert.match(blockedRow.className, /opacity-60/);
+  assert.match(blockedRow.textContent ?? '', /blocked by #9/);
+  assert.equal(labelled(blockedRow, 'Grill #15').disabled, true);
+  assert.equal(labelled(found(map, '[data-child="9"]') as HTMLElement, 'Grill #9').disabled, true, 'an open grill disables Grill');
+  assert.equal(labelled(found(map, '[data-child="14"]') as HTMLElement, 'Grill #14').disabled, false);
+  assert.deepEqual(chips(found(map, '[data-child="9"]')), ['grilling']);
+
+  assert.ok(found(page.container, '[data-issue="4"]').hasAttribute('data-frontier'));
+  const blockedCard = found(page.container, '[data-issue="8"]') as HTMLElement;
+  assert.equal(blockedCard.hasAttribute('data-frontier'), false);
+  assert.match(blockedCard.className, /opacity-60/);
+  assert.match(blockedCard.textContent ?? '', /blocked by #3/);
+  assert.equal(labelled(blockedCard, 'Implement #8').disabled, true, 'a blocked Ready Ticket cannot be Implemented');
+  assert.equal(labelled(blockedCard, 'Implement #8').title, 'blocked by #3');
+  assert.equal(labelled(found(page.container, '[data-issue="6"]') as HTMLElement, 'Implement #6').disabled, false);
+  await page.unmount();
+});
+
+test('the Maps and specs page is gone: no route serves it and the nav does not link it', async () => {
   const page = await renderProject();
   const nav = found(page.container, 'nav[aria-label="Primary"]');
-  const link = found(nav, 'a[href="/projects/acme/widgets/maps"]');
-  assert.equal(link.textContent, 'Maps & specs');
-  await page.act(() => link.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
-
-  await waitForText('#5 Widget roadmap');
-  assert.equal(nav.querySelector('a[data-status="active"]')?.textContent, 'Maps & specs', 'the nav marks Maps as the section');
-  assert.equal(page.container.querySelector('[aria-label="Tickets"]'), null, 'the board is not on the Maps page');
-  const map = found(page.container, '[data-container="5"]');
-  assert.ok(map.textContent?.includes('#5 Widget roadmap'));
-  assert.deepEqual(chips(map), ['map', 'grilling']);
-  assert.deepEqual(chips(found(map, '[data-child="9"]')), ['grilling']);
-  assert.equal(labelled(found(map, '[data-child="9"]') as HTMLElement, 'Grill #9').disabled, true, 'an open grill disables the map child Grill');
-  assert.equal(labelled(found(map, '[data-child="14"]') as HTMLElement, 'Grill #14').disabled, false);
-  const spec = found(page.container, '[data-container="30"]');
-  assert.deepEqual(chips(spec), ['spec']);
-  assert.ok(found(spec, '[data-child="4"]').textContent?.includes('#4 Add the knob'));
-  assert.equal(spec.querySelector('button'), null, 'a spec child is worked from its own card');
+  assert.equal(nav.querySelector('a[href="/projects/acme/widgets/maps"]'), null);
+  assert.equal(nav.textContent?.includes('Maps'), false);
   await page.unmount();
+
+  const { createMemoryHistory } = await import('@tanstack/react-router');
+  const { createAppRouter } = await import('../src/app.tsx');
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/'] }));
+  assert.equal(Object.keys(router.routesByPath).some((path) => path.endsWith('/maps')), false);
 });
 
 test('the Ready cards show each Ticket\'s score, Starting Tier, blockers and way here', async () => {
   const page = await renderProject();
 
-  const ready = issues(page.container).filter((issue) => issue === 4 || issue === 6);
-  assert.deepEqual(ready, [4, 6]);
-
   const four = found(page.container, '[data-issue="4"]');
-  for (const expected of ['#4 Add the knob', 'S · verifiable', 'Starting Tier flash-high', 'blocked by #3']) {
+  for (const expected of ['#4 Add the knob', 'S · verifiable', 'Starting Tier flash-high', 'no open blockers']) {
     assert.ok(four.textContent?.includes(expected), `#4 shows "${expected}": ${four.textContent ?? ''}`);
+  }
+  const eight = found(page.container, '[data-issue="8"]');
+  for (const expected of ['#8 Paint the knob', 'blocked by #3']) {
+    assert.ok(eight.textContent?.includes(expected), `#8 shows "${expected}": ${eight.textContent ?? ''}`);
   }
   const six = found(page.container, '[data-issue="6"]');
   for (const expected of ['unscored', 'Starting Tier sonnet-high', 'no open blockers']) {
@@ -1543,7 +1617,7 @@ test('Recent is its own page, linked from the nav beside Board and Report', asyn
   assert.equal(page.container.querySelector('[data-attempt="att_2"]'), null, 'Recent is not on the board');
 
   const nav = found(page.container, 'nav[aria-label="Primary"]');
-  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Maps & specs', 'Recent', 'Report']);
+  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Recent', 'Report']);
   const recent = [...nav.querySelectorAll<HTMLAnchorElement>('a')].find((link) => link.textContent === 'Recent');
   assert.ok(recent, 'the nav has Recent');
   await page.act(() => recent.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
@@ -1793,6 +1867,7 @@ test('a PR open card links to the PR, and a Merged card links to it with its mer
   const links = [...sixty.querySelectorAll('a[href="https://github.com/acme/widgets/pull/64"]')].map((link) => link.textContent);
   assert.deepEqual(links, ['Open PR', 'PR #64']);
 
+  await pickStage(page, 'Merged');
   const sixtyOne = found(page.container, '[data-issue="61"]');
   assert.equal(sixtyOne.getAttribute('data-ticket-stage'), 'merged');
   assert.ok(sixtyOne.textContent?.includes('#61 Merged yesterday'), sixtyOne.textContent ?? '');
@@ -1809,9 +1884,11 @@ test('every card carries its Needs-you chips, and the board counts them', async 
 
   // #6 in Ready and #52 in In review carry theirs too; their own tests check them.
   assert.deepEqual(chips(found(page.container, '[data-issue="60"]')), ['haiku-high clean', 'grader disagreement']);
+  assert.match(found(page.container, '[aria-label="Tickets"] header').textContent ?? '', /3 needs you/, 'counted over the cards shown');
   // A kept worktree is shown beside them, but is not a Needs-you flag and is not counted.
+  await pickStage(page, 'Merged');
   assert.deepEqual(chips(found(page.container, '[data-issue="61"]')), ['haiku-high clean', 'unmarked', 'Worktree kept: uncommitted changes']);
-  assert.match(found(page.container, '[aria-label="Tickets"] header').textContent ?? '', /4 needs you/);
+  assert.match(found(page.container, '[aria-label="Tickets"] header').textContent ?? '', /1 needs you/);
   await page.unmount();
 });
 
@@ -2063,7 +2140,7 @@ test('the Report says when no quota figure could be made for the window', async 
   await page.unmount();
 });
 
-test('a board card, and a sub-issue under a map or spec, links to its Ticket detail page', async () => {
+test('a board card, and a Wayfinder ticket under a map, links to its Ticket detail page', async () => {
   const page = await renderProject();
   const link = found(page.container, 'a[href="/projects/acme/widgets/tickets/40"]');
   assert.match(link.textContent ?? '', /#40 Still being built/);
@@ -2072,12 +2149,12 @@ test('a board card, and a sub-issue under a map or spec, links to its Ticket det
   await until(() => page.container.querySelector('[data-ticket="40"]') !== null, 'the detail route rendered');
   await page.unmount();
 
-  const maps = await renderAt('/projects/acme/widgets/maps', '#14 Which dial?');
-  const child = found(maps.container, '[data-child="14"] a[href="/projects/acme/widgets/tickets/14"]');
-  await maps.act(() => child.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+  const board = await renderProject();
+  const child = found(board.container, '[data-child="14"] a[href="/projects/acme/widgets/tickets/14"]');
+  await board.act(() => child.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
   await waitForText('Pick a storage format');
-  assert.ok(maps.container.querySelector('[data-ticket="14"]'), 'a map sub-issue links to its detail');
-  await maps.unmount();
+  assert.ok(board.container.querySelector('[data-ticket="14"]'), 'a Wayfinder ticket links to its detail');
+  await board.unmount();
 });
 
 test('the Ticket detail shows its stage, score, blockers, labels and the whole Attempt and Review history', async () => {
@@ -2150,6 +2227,7 @@ test('a Ticket the board has dropped still renders its detail with an off the bo
 test('a kept worktree shows why on its card, and Remove anyway asks once before it forces it out', async () => {
   posted.length = 0;
   const page = await renderProject();
+  await pickStage(page, 'Merged');
   const card = () => found(page.container, '[data-issue="61"]');
   const press = async (label: string) => {
     const target = [...card().querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === label);

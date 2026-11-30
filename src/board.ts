@@ -129,13 +129,26 @@ export interface BoardTicket extends TicketBuild {
   worktreeRemovedAt: string | null;
 }
 
-/** A Wayfinder map or spec, or one of its open sub-issues. */
-export interface BoardChild extends IssueSummary {
-  session: PlanningKind | null;
+/** A Ticket as the board lists it: its card, plus the group it shows in. */
+export interface BoardCard extends BoardTicket {
+  /** The shown map or spec it sits directly under, whose group it shows in; null for Other Tickets. */
+  container: number | null;
+  /** Labelled `wayfinder:*` with no shown map to sit under: a card, but no stage the rail counts. */
+  wayfinder: boolean;
 }
 
-export interface BoardContainer extends BoardChild {
+/** One open Wayfinder ticket under a map or spec: a slim row, never a Ticket card. */
+export interface BoardChild extends IssueSummary {
+  session: PlanningKind | null;
+  blockers: TicketBuild['blockers'];
+}
+
+/** A Wayfinder map or spec: a group's header and its Wayfinder tickets. Its Tickets name it from their cards. */
+export interface BoardContainer extends IssueSummary {
   kind: ContainerKind;
+  session: PlanningKind | null;
+  /** How many of its sub-issues are closed. */
+  closed: number;
   children: BoardChild[];
 }
 
@@ -143,8 +156,9 @@ export interface Board {
   repo: string;
   /** The newest observation of the Project's work, or null before anything was collected. */
   asOf: string | null;
-  /** In stage order, each stage in its own order. */
-  tickets: BoardTicket[];
+  /** In stage order, each stage in its own order. Each Ticket is here once. */
+  tickets: BoardCard[];
+  /** Newest issue first. */
   containers: BoardContainer[];
 }
 
@@ -210,9 +224,9 @@ export interface TicketAttempt extends AttemptRow {
 export interface TicketDetail extends Omit<BoardTicket, 'stage'> {
   /** Its Ticket stage, or null when the board would not give it one. */
   stage: TicketStage | null;
-  /** Whether the board shows the Ticket: as its own card, or as a sub-issue under a map or spec. */
+  /** Whether the board shows the Ticket: as its own card, or as a Wayfinder ticket under a map or spec. */
   onBoard: boolean;
-  /** The Wayfinder map the board lists this issue under, which a Grill on it names; else null. */
+  /** For a Wayfinder ticket, the map the board lists it under, which a Grill on it names; else null. */
   map: number | null;
   /** What the Ticket took, part by part, and in total. */
   cost: TicketCost;
@@ -260,7 +274,7 @@ interface BoardState {
   sessions: Map<number, PlanningKind>;
   /** The open issues, and the closed ones that may still be shown. */
   issues: ClassifiedIssue[];
-  tickets: BoardTicket[];
+  tickets: BoardCard[];
   containers: BoardContainer[];
   asOf: string | null;
 }
@@ -287,6 +301,7 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
     throw new NotFound(`#${issue} in ${repo} is a ${entry.container}, not a Ticket`);
   }
   const onCard = state.tickets.some((ticket) => ticket.issue === issue);
+  // Only a Wayfinder ticket is a container's child, so only one names a map.
   const parent = state.containers.find((shown) => shown.children.some((child) => child.number === issue)) ?? null;
   const placement = placementOf(entry, history, now);
   // A Planning-only Ticket has no Attempt yet, so its sessions are found by issue, not by the
@@ -348,7 +363,7 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
   const issues = classifyIssues(open);
   const shown = (entry: ClassifiedIssue): boolean =>
     !entry.hidden || historyOf(histories, entry.issue.number).some((attempt) => attempt.open);
-  const child = ({ issue }: ClassifiedIssue): BoardChild => ({
+  const summary = ({ issue }: ClassifiedIssue): IssueSummary & { session: PlanningKind | null } => ({
     number: issue.number,
     title: issue.title,
     url: issue.url,
@@ -360,16 +375,21 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
     .filter((entry) => entry.container !== null && shown(entry))
     .map((entry) => ({
       kind: entry.container!,
-      ...child(entry),
-      children: issues.filter((other) => other.issue.parent === entry.issue.number && shown(other)).map(child),
-    }));
+      ...summary(entry),
+      closed: entry.issue.closedSubIssues,
+      children: issues
+        .filter((other) => other.wayfinder && other.issue.parent === entry.issue.number && shown(other))
+        .map((other) => ({ ...summary(other), blockers: ticketBuild(other.issue, config).blockers })),
+    }))
+    .sort((left, right) => right.number - left.number);
+  const containerOf = new Map(containers.map((container) => [container.number, container]));
   const contained = new Set(containers.flatMap((container) => container.children.map((entry) => entry.number)));
 
   const allIssues = [...issues, ...classifyIssues(closed)];
-  const tickets = allIssues.flatMap((entry) => {
+  const tickets = allIssues.flatMap((entry): BoardCard[] => {
     const { issue } = entry;
-    // A Wayfinder map's own tickets are shown under it; one with no container shown gets a card.
-    if (entry.container !== null || !shown(entry) || (entry.wayfinder && contained.has(issue.number))) {
+    // A Wayfinder ticket is a row under its container; one with no container shown gets a card.
+    if (entry.container !== null || !shown(entry) || contained.has(issue.number)) {
       return [];
     }
     const history = historyOf(histories, issue.number);
@@ -377,7 +397,14 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
     if (placement === null) {
       return [];
     }
-    return [boardTicket(repo, issue, history, placement, { config, events, session: sessions.get(issue.number) ?? null, now })];
+    const container = issue.parent !== null && containerOf.has(issue.parent) ? issue.parent : null;
+    return [
+      {
+        ...boardTicket(repo, issue, history, placement, { config, events, session: sessions.get(issue.number) ?? null, now }),
+        container,
+        wayfinder: entry.wayfinder,
+      },
+    ];
   });
 
   return {
@@ -670,6 +697,7 @@ function recordedIssue(repo: string, number: number, history: readonly Projected
     parent: null,
     blockedBy: { nodes: [], totalCount: 0 },
     linkedPrs: [],
+    closedSubIssues: 0,
   };
 }
 

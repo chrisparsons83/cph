@@ -822,6 +822,9 @@ if (name === 'claude') {
               ...(asked('closedByPullRequestsReferences')
                 ? { closedByPullRequestsReferences: { nodes: issue.closedByPullRequestsReferences || [] } }
                 : {}),
+              ...(asked('subIssuesSummary')
+                ? { subIssuesSummary: issue.subIssuesSummary || { total: 0, completed: 0 } }
+                : {}),
             };
     }
     for (const match of query.matchAll(/(\\w+): pullRequest\\(number: (\\d+)\\)/g)) {
