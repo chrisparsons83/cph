@@ -83,10 +83,7 @@ export interface BoardPr {
 }
 
 /** The one PR a card links: the newest Attempt's PR, else the newest Linked PR. */
-export interface BoardPrLink {
-  number: number | null;
-  url: string | null;
-}
+export type BoardPrLink = Pick<BoardPr, 'number' | 'url'>;
 
 /** Looked at over all a Ticket's Attempts. They decorate a card and never move it. */
 export interface NeedsYouFlags {
@@ -656,7 +653,7 @@ function prLinkOf(attemptPr: BoardPr | null, issue: Issue): BoardPrLink | null {
     (newest, pr) => (newest === null || pr.number > newest.number ? pr : newest),
     null,
   );
-  return linked === null ? null : { number: linked.number, url: linked.url === '' ? null : linked.url };
+  return linked === null ? null : { number: linked.number, url: linked.url };
 }
 
 /** What the event log knows of an issue `gh` can't give: the title its newest Attempt started with. */

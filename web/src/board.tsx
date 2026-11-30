@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import {
   boardQuery,
+  ISSUE_CONTENT_KEY,
   launchPlanning,
   refreshBoard,
   type AttemptRow,
@@ -219,7 +220,7 @@ function RefreshBar({ repo, asOf }: { repo: string; asOf: string | null }) {
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, board);
       invalidateAttempts();
-      void queryClient.invalidateQueries({ queryKey: ['ticket-issue', board.repo] });
+      void queryClient.invalidateQueries({ queryKey: [...ISSUE_CONTENT_KEY, board.repo] });
     },
   });
   const now = useNow(asOf === null ? 0 : 30_000);

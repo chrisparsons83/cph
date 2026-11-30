@@ -127,14 +127,17 @@ export function ticketQuery(repo: string, issue: number) {
   };
 }
 
+/** The prefix of every Ticket's issue read, to invalidate them all, or one Project's with its repo after it. */
+export const ISSUE_CONTENT_KEY = ['ticket-issue'] as const;
+
 /**
- * A Ticket's issue as GitHub has it now: description, newest comments and Linked PRs. Kept apart
+ * A Ticket's issue as GitHub has it now: description, newest comments, Linked PRs and Attempt PRs. Kept apart
  * from the Ticket's own read so a failure here costs only this section. It refetches on window
- * focus, react-query's default, and after a board Refresh.
+ * focus, react-query's default, after a board Refresh, and after an action on the page.
  */
 export function issueContentQuery(repo: string, issue: number) {
   return {
-    queryKey: ['ticket-issue', repo, issue],
+    queryKey: [...ISSUE_CONTENT_KEY, repo, issue],
     queryFn: () => getJson<IssueContent>(`/api/ticket/issue?repo=${encodeURIComponent(repo)}&issue=${String(issue)}`),
   };
 }

@@ -516,13 +516,13 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     attempt: null,
     worktreeKept: null,
     worktreeRemovedAt: null,
-    prLink: prLinkOf(patch['pr']),
+    prLink: cardPrLink(patch['pr']),
     ...patch,
   };
 }
 
 /** The card's PR link a board read derives from the Attempt's PR, when a test gives one. */
-function prLinkOf(pr: unknown): { number: number | null; url: string | null } | null {
+function cardPrLink(pr: unknown): { number: number | null; url: string | null } | null {
   if (typeof pr !== 'object' || pr === null) return null;
   const { number, url } = pr as { number: number | null; url: string | null };
   return { number, url };
@@ -2155,5 +2155,22 @@ test('when the issue cannot be read, the Ticket detail still shows the rest, wit
   const sections = [...page.container.querySelectorAll('article > section')].map((section) => section.getAttribute('aria-label'));
   assert.deepEqual(sections, ['Issue', 'Actions', 'Attempts', 'Cost']);
   assert.ok(page.container.textContent?.includes('#40 Still being built'));
+  await page.unmount();
+});
+
+test("the Ticket detail rereads the issue from GitHub when the tab regains focus", async () => {
+  fetched.length = 0;
+  const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+  await waitForText('First thought');
+  const reads = () => fetched.filter((path) => path === '/api/ticket/issue?repo=acme%2Fwidgets&issue=50').length;
+  assert.equal(reads(), 1, 'the description, comments and PR list share one read');
+
+  await page.act(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until(() => reads() === 2, 'focus reads the issue again');
   await page.unmount();
 });

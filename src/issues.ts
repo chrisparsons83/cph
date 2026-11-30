@@ -1,7 +1,7 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError, NotFound } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
-import { parseJsonOutput, record } from './json.js';
+import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { labelNames } from './orca.js';
 import type { BuildKind } from './pending.js';
 import { isUnscored, pickTier, scoreFromLabels, type Size } from './router.js';
@@ -25,11 +25,13 @@ export interface Issue extends IssueSummary {
 /** A PR as GitHub has it. Title and state only where the read asked for them. */
 export interface PrSummary {
   number: number;
-  url: string;
+  url: string | null;
   title: string | null;
-  /** `OPEN`, `MERGED` or `CLOSED`, as GitHub spells it. */
-  state: string | null;
+  state: PrState | null;
 }
+
+/** A PR's state as GitHub spells it. */
+export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
 
 /** A Linked PR: one GitHub links to an issue as closing it. */
 export type LinkedPr = PrSummary;
@@ -348,8 +350,12 @@ export function readIssueContent(
   const issue = repository['issue'];
   if (typeof issue !== 'object' || issue === null) {
     const errors = record(parsed)['errors'];
-    if (Array.isArray(errors) && errors.some((error) => record(error)['type'] === 'NOT_FOUND')) {
-      throw new NotFound(`no issue #${number} in ${repo}`);
+    const notFound = Array.isArray(errors) ? errors.map(record).find((error) => error['type'] === 'NOT_FOUND') : undefined;
+    if (notFound !== undefined) {
+      // GitHub answers NOT_FOUND for a missing repo too; its path then stops at `repository`.
+      const path = notFound['path'];
+      const repoMissing = Array.isArray(path) && path.length === 1;
+      throw new NotFound(repoMissing ? `no repo ${repo} on GitHub` : `no issue #${number} in ${repo}`);
     }
     const detail = (result.stderr || result.stdout).trim().split('\n')[0] ?? '';
     throw new CphError(`gh api graphql for ${repo}#${number} failed${detail === '' ? '' : `: ${detail}`}`);
@@ -364,9 +370,8 @@ export function readIssueContent(
     bodyHTML: stringOr(content['bodyHTML'], ''),
     comments: nodes.map((node) => {
       const entry = record(node);
-      const login = record(entry['author'])['login'];
       return {
-        author: typeof login === 'string' ? login : null,
+        author: stringOrNull(record(entry['author'])['login']),
         createdAt: stringOr(entry['createdAt'], ''),
         url: stringOr(entry['url'], ''),
         bodyHTML: stringOr(entry['bodyHTML'], ''),
@@ -380,6 +385,10 @@ export function readIssueContent(
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback;
+}
+
+function prStateOf(value: unknown): PrState | null {
+  return value === 'OPEN' || value === 'MERGED' || value === 'CLOSED' ? value : null;
 }
 
 /** One query asking for every number at once, each aliased so its answer can be told apart. */
@@ -456,9 +465,9 @@ export function linkedPrsOf(value: unknown): PrSummary[] {
     return [
       {
         number,
-        url: typeof pr['url'] === 'string' ? pr['url'] : '',
-        title: typeof pr['title'] === 'string' ? pr['title'] : null,
-        state: typeof pr['state'] === 'string' ? pr['state'] : null,
+        url: stringOrNull(pr['url']),
+        title: stringOrNull(pr['title']),
+        state: prStateOf(pr['state']),
       },
     ];
   });
