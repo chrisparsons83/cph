@@ -195,7 +195,15 @@ test('escalated, abandoned and closed-unmerged Attempts keep their worktree for 
   }
 });
 
-test('a worktree with anything in flight is kept until that ends', async (t) => {
+/** The reason each `worktree.kept` event gave, by issue, in the order they were written. */
+function keptReasons(env: TestEnv): Array<[unknown, unknown]> {
+  return env
+    .events()
+    .filter((event) => event['type'] === 'worktree.kept')
+    .map((event) => [event['issue'], event['reason']]);
+}
+
+test('a worktree with anything in flight is kept until that ends, and the card says what is running', async (t) => {
   const fixture = setup(t, [1, 2, 3, 4]);
   const { env } = fixture;
   const path = (issue: number): string => fixture.worktrees.get(issue)!;
@@ -229,11 +237,32 @@ test('a worktree with anything in flight is kept until that ends', async (t) => 
   });
   const ui = await env.startUi();
 
+  const board = await refresh(ui);
+
+  assert.deepEqual(
+    removals(env).map((event) => event['issue']),
+    [2],
+    'the merged Review of 2 ends with its merge, so 2 goes at once',
+  );
+  assert.deepEqual(keptReasons(env), [
+    [1, 'an Attempt is still running here'],
+    [3, 'a Planning session is still running here'],
+    [4, 'a Retro session is still running here'],
+  ]);
+  const kept = new Map(
+    (board['tickets'] as Array<Record<string, unknown>>).map((card) => [card['issue'], card['worktreeKept']]),
+  );
+  assert.deepEqual([kept.get(1), kept.get(3), kept.get(4)], [
+    'an Attempt is still running here',
+    'a Planning session is still running here',
+    'a Retro session is still running here',
+  ]);
+
   await refresh(ui);
 
-  assert.deepEqual(orcaRemoves(env), []);
+  assert.equal(keptReasons(env).length, 3, 'an unchanged reason is not written again');
+  assert.deepEqual(removals(env).map((event) => event['issue']), [2]);
 
-  append(env, 'review.ended', ago(0.1), { review: 'rev_2', via: 'exit' });
   append(env, 'session.ended', ago(0.1), { session: 'ses_3', via: 'exit' });
   append(env, 'retro.ended', ago(0.1), { retro: 'ret_4', via: 'exit' });
   await refresh(ui);
@@ -243,6 +272,34 @@ test('a worktree with anything in flight is kept until that ends', async (t) => 
     [2, 3, 4],
     'each is removed once what ran in it ended; the running Attempt still holds 1',
   );
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], 'an Attempt is still running here');
+});
+
+test('Remove anyway refuses while a Review of another Attempt runs there, and says so', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  attempt(fixture, 1);
+  append(env, 'review.started', ago(1), {
+    review: 'rev_other',
+    attempt: 'att_other',
+    ticket: { repo: 'acme/widgets', issue: 1, key: 'acme/widgets#1' },
+    worktree: path,
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+  const ui = await env.startUi();
+  await refresh(ui);
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], 'a Review is still running here');
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 1 });
+
+  assert.equal(response.status, 400, JSON.stringify(response.body));
+  assert.match(JSON.stringify(response.body), /a Review is still running in /);
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.equal(existsSync(path), true);
 });
 
 test('the main worktree is never removed, even when an Attempt recorded it', async (t) => {
@@ -433,4 +490,155 @@ test("a worktree on a detached HEAD still has its Attempt's branch checked and d
   assert.equal(branches(env).includes('issue-2-work'), true);
   const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=2')).body as Record<string, unknown>;
   assert.equal(ticket['worktreeKept'], "commits the PR doesn't have");
+});
+
+test('a merged Ticket ends the open Review of its Attempt before its worktree is removed', async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(42)!;
+  attempt(fixture, 42);
+  append(env, 'review.started', ago(1), {
+    review: 'rev_42',
+    attempt: 'att_42',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: path,
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+
+  await refresh(await env.startUi());
+
+  const events = env.events();
+  const ended = events.filter((event) => event['type'] === 'review.ended');
+  assert.equal(ended.length, 1);
+  assert.deepEqual(
+    { review: ended[0]!['review'], via: ended[0]!['via'], exitCode: ended[0]!['exitCode'] },
+    { review: 'rev_42', via: 'merged', exitCode: null },
+  );
+  const endedAt = events.indexOf(ended[0]!);
+  const removedAt = events.findIndex((event) => event['type'] === 'worktree.removed');
+  assert.ok(endedAt >= 0 && removedAt > endedAt, 'the Review ends before the worktree is removed');
+  assert.equal(existsSync(path), false);
+});
+
+test("a Review's Harness exiting after its merge end does not change the Review's end or Grade", async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  attempt(fixture, 42);
+  append(env, 'review.started', ago(1), {
+    review: 'rev_42',
+    attempt: 'att_42',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: fixture.worktrees.get(42)!,
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+  const ui = await env.startUi();
+  await refresh(ui);
+  const reviewRun = async (): Promise<unknown> => {
+    const detail = await ui.getJson('api/ticket?repo=acme/widgets&issue=42');
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    return (detail.body as { attempts: Array<{ reviewRun: unknown }> }).attempts[0]!.reviewRun;
+  };
+  const merged = await reviewRun();
+  assert.equal((merged as { open: boolean }).open, false);
+
+  append(env, 'review.ended', new Date(Date.now() + 1000).toISOString(), { review: 'rev_42', via: 'sighup', exitCode: null });
+  await refresh(ui);
+
+  assert.deepEqual(await reviewRun(), merged);
+});
+
+test('a merged Ticket with uncommitted changes ends its open Review, and its worktree is still kept', async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(42)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  attempt(fixture, 42);
+  append(env, 'review.started', ago(1), {
+    review: 'rev_42',
+    attempt: 'att_42',
+    ticket: { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' },
+    worktree: path,
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(
+    env.events().filter((event) => event['type'] === 'review.ended').map((event) => [event['review'], event['via']]),
+    [['rev_42', 'merged']],
+  );
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.equal(existsSync(path), true);
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=42')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], 'uncommitted changes');
+});
+
+test('two merged Tickets sharing a worktree both end their Reviews, and neither is kept for them', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  for (const issue of [1, 2]) {
+    attempt(fixture, issue, { worktree: path, branch: 'issue-1-work' });
+    append(env, 'review.started', ago(1), {
+      review: `rev_${issue}`,
+      attempt: `att_${issue}`,
+      ticket: { repo: 'acme/widgets', issue, key: `acme/widgets#${issue}` },
+      worktree: path,
+      route: SONNET,
+      tier: 'sonnet-high',
+    });
+  }
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(keptReasons(env), [
+    [1, 'uncommitted changes'],
+    [2, 'uncommitted changes'],
+  ]);
+});
+
+test("a merged Attempt's Review ends even when its worktree is already gone, or is the main one", async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const gone = join(env.root, 'wt-gone');
+  attempt(fixture, 1, { worktree: gone });
+  attempt(fixture, 2, { worktree: env.worktree, branch: 'main' });
+  for (const [issue, worktree] of [[1, gone], [2, env.worktree]] as const) {
+    append(env, 'review.started', ago(1), {
+      review: `rev_${issue}`,
+      attempt: `att_${issue}`,
+      ticket: { repo: 'acme/widgets', issue, key: `acme/widgets#${issue}` },
+      worktree,
+      route: SONNET,
+      tier: 'sonnet-high',
+    });
+  }
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(
+    env.events().filter((event) => event['type'] === 'review.ended').map((event) => [event['review'], event['via']]),
+    [
+      ['rev_1', 'merged'],
+      ['rev_2', 'merged'],
+    ],
+  );
+  assert.deepEqual(orcaRemoves(env), []);
+});
+
+test('a newer Attempt in flight in another worktree leaves the merged one alone', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  attempt(fixture, 1);
+  attempt(fixture, 1, { id: 'att_1b', reason: null, prState: null, startedDaysAgo: 0.2, worktree: join(env.root, 'wt-1b') });
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(keptReasons(env), []);
 });

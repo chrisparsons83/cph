@@ -117,11 +117,14 @@ interface ReviewStartedEvent {
 /** How a launch with no end menu ended: its Harness exited, or its tab closed. */
 type MenulessEnd = 'exit' | 'sighup';
 
-/** A Review ends when its Harness exits or its tab closes; there is no end menu to answer. */
-interface ReviewEndedEvent {
+/**
+ * A Review ends when its Harness exits or its tab closes; there is no end menu to answer. A Refresh
+ * also ends it, `via: merged`, once its Attempt's PR merged. The projection keeps the first end.
+ */
+export interface ReviewEndedEvent {
   type: 'review.ended';
   review: string;
-  via: MenulessEnd;
+  via: MenulessEnd | 'merged';
   exitCode: number | null;
 }
 
