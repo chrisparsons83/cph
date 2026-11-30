@@ -42,7 +42,7 @@ export type {
   ReviewPick,
 };
 export type { Blame, EndReason } from '../../src/attempt.ts';
-export type { IssueComment, IssueContent, LinkedPr } from '../../src/issues.ts';
+export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
 export type { BoardContainer, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
 export type { Grade, OpenDisagreement, OpenRetroCandidate } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';

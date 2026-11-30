@@ -163,10 +163,9 @@ const ISSUE_50 = {
     { author: null, createdAt: '2026-11-21T10:00:00Z', url: 'https://github.com/acme/widgets/issues/50#issuecomment-2', bodyHTML: '<p>Second thought</p>' },
   ],
   commentCount: 150,
-  linkedPrs: [
-    { number: 60, title: 'Review the widget', url: 'https://github.com/acme/widgets/pull/60', state: 'OPEN' },
-    { number: 62, title: 'Hand-made fix', url: 'https://github.com/acme/widgets/pull/62', state: 'MERGED' },
-  ],
+  linkedPrs: [{ number: 62, title: 'Hand-made fix', url: 'https://github.com/acme/widgets/pull/62', state: 'MERGED' }],
+  // #60 is the Attempt's PR, not linked as closing: its title still comes from GitHub.
+  attemptPrs: [{ number: 60, title: 'Review the widget', url: 'https://github.com/acme/widgets/pull/60', state: 'OPEN' }],
 };
 
 /** Issue #6 with a long description and no comments. */
@@ -178,6 +177,7 @@ const ISSUE_6 = {
   comments: [],
   commentCount: 0,
   linkedPrs: [],
+  attemptPrs: [],
 };
 
 /** A Ticket whose older Attempt was reviewed and whose newer one is still waiting for its Review. */

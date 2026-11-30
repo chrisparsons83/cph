@@ -806,6 +806,14 @@ if (name === 'claude') {
                 : {}),
             };
     }
+    for (const match of query.matchAll(/(\\w+): pullRequest\\(number: (\\d+)\\)/g)) {
+      const pr = JSON.parse(read('prs.json')).find((entry) => entry.number === Number(match[2]));
+      if (pr === undefined) {
+        errors.push({ type: 'NOT_FOUND', path: ['repository', match[1]], message: 'Could not resolve to a PullRequest with the number of ' + match[2] + '.' });
+      }
+      repository[match[1]] =
+        pr === undefined ? null : { number: pr.number, title: pr.title || null, url: pr.url, state: pr.state || null };
+    }
     // As gh does: any error still prints the partial data, but exits non-zero.
     if (errors.length > 0) {
       process.stdout.write(JSON.stringify({ data: { repository }, errors }));

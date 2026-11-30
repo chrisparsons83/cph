@@ -673,6 +673,16 @@ function recordedIssue(repo: string, number: number, history: readonly Projected
   };
 }
 
+/** The PR numbers a Ticket's Attempts saw, oldest Attempt first, each once. Read from the event log alone. */
+export function attemptPrNumbers(repo: string, issue: number, env: NodeJS.ProcessEnv): number[] {
+  const history = historyOf(attemptsByIssue(repo, project(new EventStore({ env }).readEvents())), issue);
+  const numbers = history.flatMap((attempt) => {
+    const number = boardPr(attempt)?.number;
+    return typeof number === 'number' ? [number] : [];
+  });
+  return [...new Set(numbers)];
+}
+
 /** The Project's Attempts for each issue, oldest start first. */
 function attemptsByIssue(repo: string, projection: Projection): Map<number, ProjectedAttempt[]> {
   const result = new Map<number, ProjectedAttempt[]>();

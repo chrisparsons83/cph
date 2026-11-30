@@ -22,14 +22,17 @@ export interface Issue extends IssueSummary {
   linkedPrs: LinkedPr[];
 }
 
-/** A Linked PR: one GitHub links to an issue as closing it. Title and state only where the read asked for them. */
-export interface LinkedPr {
+/** A PR as GitHub has it. Title and state only where the read asked for them. */
+export interface PrSummary {
   number: number;
   url: string;
   title: string | null;
   /** `OPEN`, `MERGED` or `CLOSED`, as GitHub spells it. */
   state: string | null;
 }
+
+/** A Linked PR: one GitHub links to an issue as closing it. */
+export type LinkedPr = PrSummary;
 
 /** An issue that holds other work: a Wayfinder map or a spec. It is never a Ticket. */
 export type ContainerKind = 'map' | 'spec';
@@ -305,30 +308,44 @@ export interface IssueContent {
   commentCount: number;
   /** Every Linked PR, closed ones included. */
   linkedPrs: LinkedPr[];
+  /** The PRs asked for by number (the Ticket's Attempts' PRs), as GitHub has them now; any GitHub can't find is left out. */
+  attemptPrs: PrSummary[];
 }
 
 /**
- * One issue's description, newest comments and Linked PRs, in one `gh api graphql` call.
- * NotFound when GitHub has no such issue; a CphError when `gh` fails otherwise.
+ * One issue's description, newest comments and Linked PRs, plus the title and state of each PR in
+ * `prNumbers`, in one `gh api graphql` call. NotFound when GitHub has no such issue; a CphError
+ * when `gh` fails otherwise.
  */
-export function readIssueContent(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string): IssueContent {
+export function readIssueContent(
+  repo: string,
+  number: number,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  prNumbers: readonly number[] = [],
+): IssueContent {
   const [owner = '', name = ''] = repo.split('/');
   const query = [
     'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {',
     `issue: issue(number: ${number}) { number url state bodyHTML`,
     `comments(last: ${COMMENT_LIMIT}) { totalCount nodes { author { login } createdAt url bodyHTML } }`,
     'closedByPullRequestsReferences(first: 100, includeClosedPrs: true) { nodes { number title url state } }',
-    '} } }',
+    '}',
+    ...prNumbers.map((pr) => `pr${pr}: pullRequest(number: ${pr}) { number title url state }`),
+    '} }',
   ].join(' ');
   const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`];
   const result = captureCommand('gh', args, { cwd, env, timeoutMs: 60_000 });
   let parsed: unknown = null;
+  // Parsed by hand, not with parseJsonOutput: gh exits non-zero on any GraphQL error, yet a
+  // NOT_FOUND for the issue (a 404) or for one asked-for PR (left out) still prints its data.
   try {
     parsed = JSON.parse(result.stdout);
   } catch {
     // gh printed no JSON: it failed before GitHub answered, which the status check reports.
   }
-  const issue = record(record(record(parsed)['data'])['repository'])['issue'];
+  const repository = record(record(record(parsed)['data'])['repository']);
+  const issue = repository['issue'];
   if (typeof issue !== 'object' || issue === null) {
     const errors = record(parsed)['errors'];
     if (Array.isArray(errors) && errors.some((error) => record(error)['type'] === 'NOT_FOUND')) {
@@ -357,6 +374,7 @@ export function readIssueContent(repo: string, number: number, env: NodeJS.Proce
     }),
     commentCount: typeof comments['totalCount'] === 'number' ? comments['totalCount'] : nodes.length,
     linkedPrs: linkedPrsOf(content['closedByPullRequestsReferences']),
+    attemptPrs: linkedPrsOf(prNumbers.map((pr) => repository[`pr${pr}`])),
   };
 }
 
@@ -423,8 +441,8 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
   };
 }
 
-/** Linked PRs from `closedByPullRequestsReferences`, as a list or as GraphQL's nodes; any without a number are dropped. */
-export function linkedPrsOf(value: unknown): LinkedPr[] {
+/** PRs from a list, or from GraphQL's nodes (as `closedByPullRequestsReferences` gives them); any without a number are dropped. */
+export function linkedPrsOf(value: unknown): PrSummary[] {
   const entries = Array.isArray(value) ? value : record(value)['nodes'];
   if (!Array.isArray(entries)) {
     return [];

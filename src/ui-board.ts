@@ -1,4 +1,4 @@
-import { readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
+import { attemptPrNumbers, readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
 import { readIssueContent, type IssueContent } from './issues.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
@@ -30,14 +30,11 @@ export function ticketForPage(url: URL, context: Context): TicketDetail {
   );
 }
 
-/** `GET /api/ticket/issue?repo=&issue=`: the issue's description, comments and Linked PRs, live from GitHub. */
+/** `GET /api/ticket/issue?repo=&issue=`: the issue's description, comments, Linked PRs and Attempt PRs, live from GitHub. */
 export function issueContentForPage(url: URL, context: Context): IssueContent {
-  return readIssueContent(
-    parseRepo(url.searchParams.get('repo')),
-    parseIssue(url.searchParams.get('issue')),
-    context.env,
-    context.cwd,
-  );
+  const repo = parseRepo(url.searchParams.get('repo'));
+  const issue = parseIssue(url.searchParams.get('issue'));
+  return readIssueContent(repo, issue, context.env, context.cwd, attemptPrNumbers(repo, issue, context.env));
 }
 
 /** What the page's Remove anyway sends, once confirmed: one Ticket whose worktree a Refresh kept. */

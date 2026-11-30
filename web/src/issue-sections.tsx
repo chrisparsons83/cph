@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { issueContentQuery, type IssueComment, type LinkedPr, type TicketAttempt } from './api.ts';
+import { issueContentQuery, type IssueComment, type IssueContent, type TicketAttempt } from './api.ts';
 import { Button } from './components/ui/button.tsx';
 import { relativeTime } from './display.ts';
 import { cn } from './lib/utils.ts';
@@ -109,15 +109,18 @@ export interface TicketPr {
 
 /**
  * Every PR the Ticket has: its Attempts' PRs plus its Linked PRs, once each by number, newest
- * first. GitHub's live title and state beat an Attempt's older snapshot.
+ * first. GitHub's live title and state (`live`, once read) beat an Attempt's older snapshot.
  */
-export function ticketPrs(attempts: readonly TicketAttempt[], linked: readonly LinkedPr[]): TicketPr[] {
+export function ticketPrs(
+  attempts: readonly TicketAttempt[],
+  live: Pick<IssueContent, 'linkedPrs' | 'attemptPrs'> | undefined,
+): TicketPr[] {
   const byNumber = new Map<number, TicketPr>();
   for (const { pr } of attempts) {
     if (pr?.number == null) continue;
     byNumber.set(pr.number, { number: pr.number, url: pr.url, title: null, state: prStateOf(pr.state), mergedAt: pr.mergedAt });
   }
-  for (const pr of linked) {
+  for (const pr of [...(live?.attemptPrs ?? []), ...(live?.linkedPrs ?? [])]) {
     const known = byNumber.get(pr.number);
     byNumber.set(pr.number, {
       number: pr.number,
@@ -139,7 +142,7 @@ function prStateOf(state: string | null): TicketPr['state'] {
 export function TicketPrList({ repo, issue, attempts }: { repo: string; issue: number; attempts: readonly TicketAttempt[] }) {
   // Shares the issue sections' read; until it lands, or when it fails, the Attempts' PRs still show.
   const { data } = useQuery(issueContentQuery(repo, issue));
-  const prs = ticketPrs(attempts, data?.linkedPrs ?? []);
+  const prs = ticketPrs(attempts, data);
   if (prs.length === 0) {
     return null;
   }

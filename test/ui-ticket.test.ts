@@ -385,6 +385,7 @@ interface IssueContentBody {
   comments: Array<{ author: string | null; createdAt: string; url: string; bodyHTML: string }>;
   commentCount: number;
   linkedPrs: Array<{ number: number; title: string | null; url: string; state: string | null }>;
+  attemptPrs: Array<{ number: number; title: string | null; url: string; state: string | null }>;
 }
 
 function comment(n: number, author: string | null = 'octocat'): Record<string, unknown> {
@@ -430,6 +431,7 @@ test("the issue endpoint gives the issue's rendered description, its newest comm
       { number: 80, title: 'Fix the lid', url: 'https://github.com/acme/widgets/pull/80', state: 'MERGED' },
       { number: 81, title: 'Try again', url: 'https://github.com/acme/widgets/pull/81', state: 'CLOSED' },
     ],
+    attemptPrs: [],
   });
   const calls = env.logs('gh');
   assert.deepEqual(calls.map((call) => call.argv.slice(0, 2)), [['api', 'graphql']], 'one gh call, and no board read');
@@ -450,4 +452,23 @@ test('the issue endpoint answers 404 for an issue gh cannot find, 502 when gh fa
   const failed = await failing.getJson('api/ticket/issue?repo=acme/widgets&issue=9');
   assert.equal(failed.status, 502);
   assert.match((failed.body as { error: string }).error, /graphql lookup failed/);
+});
+
+test("the issue endpoint gives each Attempt PR's live title and state, in the same gh call, leaving out one GitHub can't find", async (t) => {
+  const env = setup(t);
+  env.setClosedIssues([{ ...ghIssue(7, []), state: 'CLOSED' }]);
+  env.setPrs([{ number: 54, title: 'Bolt the lid', url: 'https://github.com/acme/widgets/pull/54', state: 'CLOSED' }]);
+  started(env, 'att_1', 7, ago(3));
+  observed(env, 'att_1', ago(2.9), { state: 'closed', number: 54 });
+  started(env, 'att_2', 7, ago(2));
+  observed(env, 'att_2', ago(1.9), { state: 'open', number: 55 });
+  const ui = await env.startUi();
+
+  const response = await ui.getJson('api/ticket/issue?repo=acme/widgets&issue=7');
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual((response.body as IssueContentBody).attemptPrs, [
+    { number: 54, title: 'Bolt the lid', url: 'https://github.com/acme/widgets/pull/54', state: 'CLOSED' },
+  ]);
+  assert.equal(env.logs('gh').length, 1, 'the Attempt PRs ride along in the issue read');
 });
