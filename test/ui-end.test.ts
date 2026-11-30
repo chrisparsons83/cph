@@ -3,6 +3,11 @@ import { test } from 'node:test';
 
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
 
+/** A timestamp a few minutes back, so an Attempt ended now stays inside the Recent window whatever the date. */
+function minutesAgo(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
 interface Event {
   type: string;
   attempt?: string;
@@ -26,7 +31,7 @@ function seedStarted(env: TestEnv, attempt: string, tier: string | null = 'haiku
   env.appendEvent({
     v: 1,
     id: `evt_${attempt}`,
-    ts: '2026-11-22T09:30:00Z',
+    ts: minutesAgo(120),
     type: 'attempt.started',
     attempt,
     phase: 'build',
@@ -42,7 +47,7 @@ function seedEnded(env: TestEnv, attempt: string, via: string, reason: string | 
   env.appendEvent({
     v: 1,
     id: `evt_end_${attempt}`,
-    ts: '2026-11-22T10:00:00Z',
+    ts: minutesAgo(90),
     type: 'attempt.ended',
     attempt,
     via,

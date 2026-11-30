@@ -512,11 +512,12 @@ function placeTicket(history: readonly ProjectedAttempt[], labels: readonly stri
   if (running !== undefined) {
     return place('implementing', running.started.ts);
   }
+  const newest = history.at(-1);
+  // A Review still running keeps the Ticket In review, unless the newest Attempt's PR is already open.
   const review = openReview(history)?.review;
-  if (review != null) {
+  if (review != null && (newest === undefined || prState(newest) !== 'open')) {
     return place('in-review', review.started.ts);
   }
-  const newest = history.at(-1);
   if (newest === undefined) {
     return place(labelStage, null);
   }

@@ -322,8 +322,8 @@ test('an open Attempt puts a Ticket in Implementing, whatever its labels, and an
     open: false,
     tier: null,
     route: null,
-    available: false,
-    reason: 'the Attempt is still in flight',
+    available: true,
+    reason: null,
   });
 
   const three = card(board, 3);
@@ -388,6 +388,30 @@ test('a done Attempt is In review until it has a Review, then PR open; with no P
     mergedAt: null,
   });
   assert.equal((card(board, 5)['pr'] as { state: unknown }).state, null);
+});
+
+test('a Review still running on a Ticket whose PR is open is PR open; without a known open PR it stays In review', async (t) => {
+  const env = setup(t);
+  env.setIssues([1, 2].map((number) => ghIssue(number, ['ready-for-agent'])));
+  for (const [attempt, issue, days] of [['att_1', 1, 2], ['att_2', 2, 3]] as const) {
+    started(env, attempt, issue, ago(days + 0.1));
+    ended(env, attempt, ago(days));
+    reviewStarted(env, `rev_${issue}`, attempt, issue, ago(days - 0.1));
+  }
+  observed(env, 'att_1', ago(1.5), { state: 'open', number: 61 });
+
+  const board = await readBoard(await env.startUi());
+
+  assert.deepEqual(stages(board), [
+    [2, 'in-review'],
+    [1, 'pr-open'],
+  ]);
+  const review = card(board, 1)['review'] as { attempt: string; open: boolean; tier: string | null; available: boolean; reason: string | null };
+  assert.equal(review.attempt, 'att_1');
+  assert.equal(review.open, true, 'the Review is still running');
+  assert.equal(review.tier, 'opus-medium');
+  assert.equal(review.available, false);
+  assert.equal(review.reason, 'the Attempt already has a Review');
 });
 
 test('a merged Ticket shows for seven days, then drops off without returning to Ready', async (t) => {
@@ -836,7 +860,7 @@ test('a card carries the Attempt its actions are about: the one in flight, else 
     endedAt: null,
     inFlight: true,
     endReason: null,
-    review: { available: false, reason: 'the Attempt is still in flight' },
+    review: { available: true, reason: null },
     escalation: { refused: null, tiers: ['opus-medium', 'opus-high'] },
     needsMark: false,
     routeAgain: null,

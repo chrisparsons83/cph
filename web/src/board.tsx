@@ -540,6 +540,7 @@ function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
     return null;
   }
   const refused = attempt.escalation?.refused ?? null;
+  const { available, reason } = attempt.review;
   return (
     <AttemptCard
       ticket={ticket}
@@ -551,6 +552,7 @@ function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
         { label: 'Done', onSelect: () => open('done') },
         { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
         { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+        { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined },
         { label: 'Mark', onSelect: () => open('mark') },
       ]}
       footer={refused !== null && <p className="muted text-xs">{refused}</p>}

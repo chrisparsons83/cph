@@ -277,9 +277,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
     );
   }
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
-  if (!attempt.inFlight) {
-    actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined });
-  }
+  actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined });
   return (
     <li
       data-attempt={attempt.id}

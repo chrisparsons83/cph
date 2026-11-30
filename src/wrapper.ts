@@ -35,6 +35,7 @@ import {
   type PendingSession,
   type PlanningKind,
 } from './pending.js';
+import { project } from './projection.js';
 import { quotaAtStart, readSamples, spendsClaudeQuota, type QuotaAtStart } from './quota.js';
 import { EventStore } from './store.js';
 
@@ -149,6 +150,14 @@ type SessionEndedEvent = ({ type: 'session.ended'; session: string } | { type: '
   via: MenulessEnd;
   exitCode: number | null;
 };
+
+/** A grill session still open when an Attempt starts in its worktree: the Attempt ends it. */
+interface GrillEndedByAttemptEvent {
+  type: 'session.ended';
+  session: string;
+  via: 'attempt';
+  exitCode: null;
+}
 
 /** The binary Orca asks for when it launches each agent. */
 const HARNESS_BINARY: Record<Harness, string> = {
@@ -280,12 +289,31 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
     headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
   };
 
+  // An Attempt that starts in a grill's worktree ends that grill's session, if its tab is still open.
+  if (launch.worktree != null) {
+    endOpenGrillsIn(store, resolve(cwd));
+  }
   store.append(event);
   deletePendingLaunch(store, launch.key);
 
   return runAttempt(store, event.attempt, env, cwd, (onSpawn) =>
     spawnHarness({ ...prepared, route: launch.route, argv, invokedHarness, cwd, onSpawn }),
   );
+}
+
+/**
+ * Ends every open grill session in this worktree with `via: attempt`, before the Attempt that
+ * reuses it starts. Its handoff is what the Attempt starts on, so the grill is over. The grill's
+ * own tab, if still open, later records nothing: the first end wins.
+ */
+function endOpenGrillsIn(store: EventStore, worktree: string): void {
+  const target = canonical(worktree);
+  for (const session of project(store.readEvents()).sessions) {
+    if (session.kind === 'grill' && session.open && session.worktree !== null && canonical(session.worktree) === target) {
+      const end: GrillEndedByAttemptEvent = { type: 'session.ended', session: session.id, via: 'attempt', exitCode: null };
+      store.append(end);
+    }
+  }
 }
 
 /**
@@ -416,6 +444,9 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
     tags: review.tags,
     override: review.override,
   };
+  // A Review launched on an Attempt still in flight ends that Attempt as done before the Review
+  // starts. recordEnd does nothing when the Attempt has already ended.
+  recordEnd(store, review.attempt, 'review', { reason: 'done', routeAgain: null, blame: null });
   store.append(event);
   deletePendingLaunch(store, review.key);
 

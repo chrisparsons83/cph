@@ -1483,7 +1483,7 @@ test('an Implementing card shows its Attempt on a Tier and Route with how long i
   for (const expected of ['#40 Still being built', 'haiku-high', 'claude-code:claude-haiku-5-5:high', 'in flight 2h 5m']) {
     assert.ok(forty.textContent?.includes(expected), `#40 shows "${expected}": ${forty.textContent ?? ''}`);
   }
-  assert.deepEqual(await rowButtons(page, page.container, 40), ['Done', 'Escalate', 'Abandon', 'Mark']);
+  assert.deepEqual(await rowButtons(page, page.container, 40), ['Done', 'Escalate', 'Abandon', 'Review', 'Mark']);
   const top = found(page.container, '[data-issue="41"]');
   for (const expected of ['Off-Ladder', 'claude-code:claude-opus-5-5:max', 'in flight under 1m']) {
     assert.ok(top.textContent?.includes(expected), `#41 shows "${expected}": ${top.textContent ?? ''}`);

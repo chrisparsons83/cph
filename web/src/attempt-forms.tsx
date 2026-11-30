@@ -223,6 +223,8 @@ export interface ReviewTarget {
   id: string;
   ticket: string;
   issue: number | null;
+  /** A Review on an Attempt still in flight ends that Attempt as done first. */
+  inFlight?: boolean;
 }
 
 /** Before a Review launch: shows the Router's Review pick and takes an Override Tier. */
@@ -259,6 +261,7 @@ export function ReviewView({
       }}
     >
       <strong>Review {attempt.issue === null ? attempt.ticket : `#${attempt.issue}`}</strong>
+      {attempt.inFlight === true && <span className="muted text-xs">Ends Attempt {attempt.id} as done</span>}
       <span>
         Router picks {data.pick.name}
         {data.score.unscored && <span className="muted"> (unscored)</span>}

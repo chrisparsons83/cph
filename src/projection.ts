@@ -446,7 +446,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     }
   }
   for (const attempt of attempts.values()) {
-    attempt.reviewable = reviewBlocker(attempt) === null;
+    attempt.reviewable = !attempt.open && reviewBlocker(attempt) === null;
   }
 
   for (const ticket of tickets.values()) {
@@ -532,13 +532,16 @@ export function carriedTierName(
   return last.tier;
 }
 
-/** Why a Review can't start on this Attempt, or null when it can. */
+/**
+ * Why a Review can't start on this Attempt, or null when it can. An Attempt still in flight can
+ * be reviewed: launching the Review ends it as done first.
+ */
 export function reviewBlocker(attempt: ProjectedAttempt): string | null {
-  if (attempt.open) {
-    return 'the Attempt is still in flight';
-  }
   if (attempt.review !== null) {
     return 'the Attempt already has a Review';
+  }
+  if (attempt.open) {
+    return null;
   }
   if (attempt.endReason === null) {
     return 'the Attempt ended with no end reason; mark it done first';

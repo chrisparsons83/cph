@@ -161,7 +161,6 @@ test("the launch API reuses the grill's worktree, and answers a dirty one with a
 
 for (const [name, arrange] of [
   ['no Planning session', () => {}],
-  ['only a grill still open', (env: TestEnv) => addSession(env, { open: true })],
   ['only a triage session', (env: TestEnv) => addSession(env, { kind: 'triage' })],
   ['only a wayfinder session', (env: TestEnv) => addSession(env, { kind: 'wayfinder' })],
   ["only another issue's grill", (env: TestEnv) => addSession(env, { issue: 7 })],
@@ -196,6 +195,32 @@ for (const [name, arrange] of [
     assert.equal(launch?.['worktree'], null);
   });
 }
+
+test("Implement after a grill still open starts in its worktree, and the Attempt ends that grill session", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addSession(env, { open: true });
+
+  const planned = await env.runCli(['start', '42']);
+  assert.equal(planned.code, 0, planned.output);
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create'), []);
+  assert.equal(orcaCalls(env, 'agent', 'launch').length, 1);
+
+  const result = await env.runWrapper({ args: ['--prefill', '/implement 42'] });
+  assert.equal(result.code, 0, result.output);
+
+  const events = env.events();
+  const started = events.findIndex((event) => event['type'] === 'attempt.started');
+  const ended = events.filter((event) => event['type'] === 'session.ended');
+  assert.deepEqual(
+    ended.map((event) => ({ session: event['session'], via: event['via'] })),
+    [{ session: 'ses_grill', via: 'attempt' }],
+  );
+  assert.ok(started >= 0, 'attempt.started was written');
+  assert.ok(events.indexOf(ended[0]!) < started, 'the grill ends before the Attempt starts');
+  assert.equal(events[started]!['worktree'], env.worktree);
+  assert.deepEqual(env.readPendingLaunches(), []);
+});
 
 test('Diagnose creates its own worktree even after a grill', async (t) => {
   const env = createTestEnv();
