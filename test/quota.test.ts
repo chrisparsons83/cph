@@ -125,3 +125,17 @@ test('samples from before the cost was recorded give no ticks', () => {
   assert.equal(fitQuota(old).rate('sevenDay', at(3)), null);
   assert.equal(fitQuota([...old, ...ticked(10, 'a', 4)]).rate('sevenDay', at(13)), 0.5);
 });
+
+test('a window already at 100% is never estimated above it', () => {
+  const samples = [
+    week(0, 'a', 96, 0),
+    week(1, 'a', 97, 1),
+    week(2, 'a', 98, 3),
+    week(3, 'a', 99, 5),
+    week(4, 'a', 100, 5),
+    week(5, 'a', 100, 9), // spent since the last tick, which cannot lift 100% any higher
+  ];
+
+  const fitted = fitQuota(samples);
+  assert.equal(fitted.usedNow('sevenDay', { usedPct: 100, resetsAt: RESET_7D }, at(6)), 100);
+});

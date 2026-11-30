@@ -54,6 +54,9 @@ export interface QuotaAtStart extends PerWindow<WindowReading> {
 /** A sample at or above this is taken as a rate limit hit when the transcript names none. */
 const NEAR_LIMIT_PCT = 99;
 
+/** A quota window is fully used at 100%; an estimate never runs past it. */
+const MAX_QUOTA_PCT = 100;
+
 /**
  * Turns the JSON Claude Code pipes to a status-line command into a sample, or null when it
  * carries no subscription quota (an API-key session, or before the first response).
@@ -131,8 +134,9 @@ export interface QuotaRates {
   estimate(notionalCostUSD: number, at: Date): number | null;
   /**
    * How much of a window is used at `at`, given `reading`: the highest reading of that reset,
-   * plus what every session has spent since it was first seen, and never reaching the next whole
-   * point before Anthropic reports it. Null with no rate, or once the window has reset.
+   * plus what every session has spent since it was first seen, never reaching the next whole
+   * point (or past 100%) before Anthropic reports it. Null with no rate, or once the window has
+   * reset.
    */
   usedNow(window: QuotaWindow, reading: WindowReading, at: Date): number | null;
 }
@@ -167,7 +171,7 @@ export function fitQuota(samples: readonly QuotaSample[]): QuotaRates {
       const reached = instances[window].find((instance) => sameReset(instance.resetsAt, resetsAt))?.reached;
       // A higher reading than any sampled with a cost has had nothing spent since.
       const latest = reached !== undefined && reached.usedPct >= reading.usedPct ? reached : { usedPct: reading.usedPct, spentUSD };
-      return Math.min(latest.usedPct + (spentUSD - latest.spentUSD) * perDollar, latest.usedPct + 0.9);
+      return Math.min(latest.usedPct + (spentUSD - latest.spentUSD) * perDollar, latest.usedPct + 0.9, MAX_QUOTA_PCT);
     },
   };
 }
