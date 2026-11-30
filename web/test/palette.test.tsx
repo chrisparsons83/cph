@@ -4,12 +4,12 @@ import { test } from 'node:test';
 
 // The colour tokens in web/src/styles.css, read for both themes and checked against the contrast
 // thresholds of #130: text at WCAG AA 4.5:1, fills and the focus ring at 3:1, and every colour
-// either a palette colour or one of its hues with only the lightness changed.
+// either the palette colour #130 maps it to, or that colour's hue with only its lightness changed.
 
 const CSS = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
 /** The two palettes in #130, by name. */
-const PALETTE: Record<string, string> = {
+const PALETTE = {
   black: '#000000',
   navy: '#14213d',
   gold: '#fca311',
@@ -20,6 +20,33 @@ const PALETTE: Record<string, string> = {
   orange: '#fb8b24',
   burntOrange: '#e36414',
   teal: '#0f4c5c',
+} as const;
+
+type PaletteName = keyof typeof PALETTE;
+
+/** The palette colour #130 maps each token to, in the light theme and the dark. */
+const MAPPING: Record<string, { light: PaletteName; dark: PaletteName }> = {
+  background: { light: 'white', dark: 'black' },
+  foreground: { light: 'navy', dark: 'white' },
+  card: { light: 'white', dark: 'navy' },
+  'card-foreground': { light: 'navy', dark: 'white' },
+  muted: { light: 'lightGrey', dark: 'navy' },
+  'muted-foreground': { light: 'navy', dark: 'lightGrey' },
+  primary: { light: 'navy', dark: 'gold' },
+  'primary-foreground': { light: 'white', dark: 'black' },
+  highlight: { light: 'navy', dark: 'gold' },
+  destructive: { light: 'crimson', dark: 'crimson' },
+  border: { light: 'lightGrey', dark: 'lightGrey' },
+  input: { light: 'lightGrey', dark: 'lightGrey' },
+  ring: { light: 'gold', dark: 'gold' },
+  warning: { light: 'burntOrange', dark: 'burntOrange' },
+  success: { light: 'teal', dark: 'teal' },
+  'stage-planning': { light: 'plum', dark: 'plum' },
+  'stage-ready': { light: 'teal', dark: 'teal' },
+  'stage-implementing': { light: 'gold', dark: 'gold' },
+  'stage-in-review': { light: 'orange', dark: 'orange' },
+  'stage-pr-open': { light: 'burntOrange', dark: 'burntOrange' },
+  'stage-merged': { light: 'navy', dark: 'navy' },
 };
 
 /** Hue differences under this many degrees count as the same palette hue. */
@@ -27,6 +54,12 @@ const HUE_TOLERANCE = 1.5;
 
 /** Below this chroma a colour is a neutral, which has no hue to match. */
 const NEUTRAL_CHROMA = 0.01;
+
+/** Chroma differences under this are rounding in the stylesheet's values. */
+const CHROMA_TOLERANCE = 0.002;
+
+/** A muted fill must reach this contrast with the surface it sits on, or it cannot be seen. */
+const MUTED_FILL_CONTRAST = 1.1;
 
 /** The three warm Ticket stages must differ in OKLCH lightness by at least this much. */
 const STAGE_LIGHTNESS_GAP = 0.08;
@@ -44,30 +77,6 @@ const FILL_TOKENS = [
 ];
 const FILL_SURFACES = ['background', 'card'];
 const WARM_STAGES = ['stage-implementing', 'stage-in-review', 'stage-pr-open'];
-const COLOUR_TOKENS = [
-  'background',
-  'foreground',
-  'card',
-  'card-foreground',
-  'muted',
-  'muted-foreground',
-  'primary',
-  'primary-foreground',
-  'highlight',
-  'destructive',
-  'border',
-  'input',
-  'ring',
-  'warning',
-  'success',
-  'stage-planning',
-  'stage-ready',
-  'stage-implementing',
-  'stage-in-review',
-  'stage-pr-open',
-  'stage-merged',
-];
-
 type Linear = [number, number, number];
 interface Oklch {
   L: number;
@@ -116,23 +125,23 @@ function linearToOklch([r, g, b]: Linear): Oklch {
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-  let H = (Math.atan2(bb, a) * 180) / Math.PI;
+  const labA = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const labB = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  let H = (Math.atan2(labB, labA) * 180) / Math.PI;
   if (H < 0) H += 360;
   return {
     L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    C: Math.hypot(a, bb),
+    C: Math.hypot(labA, labB),
     H,
   };
 }
 
 function oklchToLinear({ L, C, H }: Oklch): Linear {
-  const a = C * Math.cos((H * Math.PI) / 180);
-  const b = C * Math.sin((H * Math.PI) / 180);
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const labA = C * Math.cos((H * Math.PI) / 180);
+  const labB = C * Math.sin((H * Math.PI) / 180);
+  const l = (L + 0.3963377774 * labA + 0.2158037573 * labB) ** 3;
+  const m = (L - 0.1055613458 * labA - 0.0638541728 * labB) ** 3;
+  const s = (L - 0.0894841775 * labA - 1.291485548 * labB) ** 3;
   return [
     4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
     -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
@@ -147,11 +156,10 @@ function parseColour(value: string): Colour {
     const alpha = hex[2] === undefined ? 1 : Number.parseInt(hex[2], 16) / 255;
     return { linear, oklch: linearToOklch(linear), alpha };
   }
-  const oklch = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/.exec(value);
-  if (oklch) {
-    const color = { L: Number(oklch[1]), C: Number(oklch[2]), H: Number(oklch[3]) };
-    const alpha = oklch[4] === undefined ? 1 : Number(oklch[4]) / (oklch[5] === '%' ? 100 : 1);
-    return { linear: oklchToLinear(color), oklch: color, alpha };
+  const match = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(value);
+  if (match) {
+    const oklch = { L: Number(match[1]), C: Number(match[2]), H: Number(match[3]) };
+    return { linear: oklchToLinear(oklch), oklch, alpha: 1 };
   }
   assert.fail(`${value} is a colour this test can read`);
 }
@@ -163,6 +171,7 @@ function luminance(colour: Colour): number {
 }
 
 function contrast(a: Colour, b: Colour): number {
+  assert.ok(a.alpha === 1 && b.alpha === 1, 'contrast is only measured between opaque colours');
   const [la, lb] = [luminance(a), luminance(b)];
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
@@ -170,6 +179,17 @@ function contrast(a: Colour, b: Colour): number {
 function hueDistance(a: number, b: number): number {
   const d = Math.abs(a - b) % 360;
   return Math.min(d, 360 - d);
+}
+
+/** The most chroma sRGB can show at a lightness and hue. */
+function maxChroma(L: number, H: number): number {
+  let [low, high] = [0, 0.4];
+  for (let i = 0; i < 30; i++) {
+    const C = (low + high) / 2;
+    if (oklchToLinear({ L, C, H }).every((v) => v >= -1e-4 && v <= 1 + 1e-4)) low = C;
+    else high = C;
+  }
+  return low;
 }
 
 const THEMES = [
@@ -214,15 +234,28 @@ for (const [theme, raw] of THEMES) {
     }
   });
 
-  test(`${theme}: every colour token is a palette colour, or a palette hue with only its lightness changed`, () => {
-    const paletteHues = Object.entries(PALETTE)
-      .map(([name, hex]) => ({ name, ...linearToOklch(hexToLinear(hex)) }))
-      .filter((hue) => hue.C >= NEUTRAL_CHROMA);
-    for (const token of COLOUR_TOKENS) {
-      const { oklch, alpha } = colourOf(raw, token);
-      if (oklch.C < NEUTRAL_CHROMA) continue;
-      const match = paletteHues.find((hue) => hueDistance(hue.H, oklch.H) <= HUE_TOLERANCE);
-      assert.ok(match, `${token} (${resolve(raw, token)}, alpha ${alpha.toFixed(2)}) has no palette hue`);
+  test(`${theme}: muted fills show on the background and card`, () => {
+    for (const surface of FILL_SURFACES) {
+      const ratio = contrast(colourOf(raw, 'muted'), colourOf(raw, surface));
+      assert.ok(ratio >= MUTED_FILL_CONTRAST, `muted on ${surface} is ${ratio.toFixed(2)}:1, needs ${MUTED_FILL_CONTRAST}:1`);
+    }
+  });
+
+  test(`${theme}: every colour token is its mapped palette colour, with at most its lightness changed`, () => {
+    for (const token of [...raw.keys()].filter((name) => name !== 'radius')) {
+      const name = MAPPING[token]?.[theme];
+      assert.ok(name, `--${token} is mapped to a palette colour`);
+      const source = linearToOklch(hexToLinear(PALETTE[name]));
+      const { oklch } = colourOf(raw, token);
+      const described = `${token} (${resolve(raw, token)}) against ${name}`;
+      if (source.C < NEUTRAL_CHROMA) {
+        assert.ok(oklch.C < NEUTRAL_CHROMA && Math.abs(oklch.L - source.L) < 0.001, `${described} is that neutral exactly`);
+        continue;
+      }
+      assert.ok(hueDistance(source.H, oklch.H) <= HUE_TOLERANCE, `${described} keeps the hue`);
+      // A new lightness may leave less chroma than the palette's within sRGB.
+      const chroma = Math.min(source.C, maxChroma(oklch.L, source.H));
+      assert.ok(Math.abs(oklch.C - chroma) <= CHROMA_TOLERANCE, `${described} has chroma ${oklch.C.toFixed(3)}, needs ${chroma.toFixed(3)}`);
     }
   });
 }
