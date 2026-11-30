@@ -36,7 +36,7 @@ function started(env: TestEnv, attempt: string, issue: number, ts: string, patch
 }
 
 function ended(env: TestEnv, attempt: string, ts: string, reason: string | null = 'done'): void {
-  append(env, 'attempt.ended', ts, { attempt, via: reason === null ? 'sighup' : 'menu', reason, routeAgain: null, blame: null });
+  append(env, 'attempt.ended', ts, { attempt, via: reason === null ? 'sighup' : 'menu', reason, blame: null });
 }
 
 /** A collected snapshot whose PR is in `state`; a null state is a PR GitHub could not describe. */
@@ -864,7 +864,6 @@ test('a card carries the Attempt its actions are about: the one in flight, else 
     review: { available: true, reason: null },
     escalation: { refused: null, tiers: ['opus-medium', 'opus-high'] },
     needsMark: false,
-    routeAgain: null,
     blame: null,
     note: null,
   });

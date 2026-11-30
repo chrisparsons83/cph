@@ -44,7 +44,6 @@ function addAttempt(
       attempt: id,
       via: 'menu',
       reason: options.reason === undefined ? 'done' : options.reason,
-      routeAgain: null,
       blame: null,
     });
   }

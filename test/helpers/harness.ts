@@ -141,7 +141,7 @@ export interface RunOptions {
   wrapperInstalledAsDsh?: boolean;
   /** Text written to the process's stdin, as `runCli` pipes it (Claude Code's status-line JSON). */
   input?: string;
-  /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to done, then skips. */
+  /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to Enter, which is done. */
   endMenuKeys?: string[];
 }
 
@@ -156,8 +156,8 @@ export interface PtySession {
   exited: Promise<ProcessResult>;
 }
 
-/** The questions the end menu asks, in order. */
-export const END_MENU_PROMPTS = [/\[d\]one/, /Route again\?/, /Blame\?/];
+/** The questions the end menu asks, in order: the end reason, then (on abandon) Blame. */
+export const END_MENU_PROMPTS = [/\[Enter\] done/, /Blame\?/];
 
 export function createTestEnv(): TestEnv {
   if (!existsSync(WRAPPER_PATH) || !existsSync(WRAPPER_DSH_PATH) || !existsSync(CLI_PATH)) {
@@ -307,7 +307,7 @@ export function createTestEnv(): TestEnv {
 
     // Routed launches end at the end menu; answer it so the run can finish.
     const session = startPty(script, args, cwd, env);
-    const keys = options.endMenuKeys ?? ['d', 'x', 'x'];
+    const keys = options.endMenuKeys ?? ['\r'];
     void (async () => {
       for (const [index, key] of keys.entries()) {
         await session.waitFor(END_MENU_PROMPTS[index] ?? /$^/);

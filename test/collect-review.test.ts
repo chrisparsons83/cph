@@ -36,7 +36,7 @@ function start(env: TestEnv, attempt: string, ts: string, patch: Record<string, 
 }
 
 function end(env: TestEnv, attempt: string, ts: string): void {
-  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', routeAgain: null, blame: null });
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', blame: null });
 }
 
 /** A Review starting where the branch's HEAD is now, as the wrapper records it. */

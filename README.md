@@ -1,7 +1,9 @@
 # cph
 
-A model router for an AI coding workflow. It picks which Harness and model should handle a
-piece of coding work, launches it, and logs the Attempt so routing can be backtested later.
+Runs a Project's issues through the agent-skills workflow, from Planning to Build to Review to a
+merged PR, from one page. Along the way it picks which Harness and model handles each piece of
+work, launches it, and logs the Attempt so routing can be backtested later. Most Tickets take one
+Attempt; Escalation and Override are there for the rest.
 
 Vocabulary follows [`GLOSSARY.md`](./GLOSSARY.md).
 
@@ -21,7 +23,8 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   `needs-info`. **Grill**, with **Triage**, **Diagnose** and **Send to wayfinder** behind the
   chevron;
 - **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
-  Starting Tier and its open blockers, and **Implement**;
+  Starting Tier and its open blockers, and **Implement**, with **Implement on…** behind the
+  chevron;
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
   the board was read, with **Review**, and **Done**, **Escalate**, **Abandon** and **Mark** behind
   the chevron;
@@ -106,15 +109,16 @@ an Attempt is in flight or for the seven days after its merge. Labels in rule 6 
 rule 8.
 
 Each in-flight Attempt has **Done**, **Escalate** and **Abandon** buttons, which take over from
-`cph done`, `cph escalate` and `cph abandon` (the terminal end menu stays). Done and abandon ask
-the optional "route again?" and Blame, then write `attempt.ended` with `via: page`. Escalate offers
+`cph done`, `cph escalate` and `cph abandon` (the terminal end menu stays). Done asks nothing and
+writes `attempt.ended` (reason `done`, `via: page`) at once. Abandon asks only the optional Blame,
+then writes `attempt.ended` with `via: page`. Escalate offers
 the next rung or any higher Tier and an optional note, and goes the same path as `cph escalate`:
 the next Attempt is started in the project's Orca repo (`--repo id:<orca repo> --activate`)
 before this one is ended as escalated, `via: page`. Where escalating is refused (the top Tier, an
 Off-Ladder Route) the page shows why instead. **Review** works on an in-flight Attempt too, and
 ends it as done (see below). Every listed Attempt has a **Mark** button: a form
 that starts from the recorded end and appends `attempt.annotated` with only the fields changed
-(end reason, route again, Blame, note), as `cph mark` does. An Attempt ended by closing the tab
+(end reason, Blame, note), as `cph mark` does. An Attempt ended by closing the tab
 and still without an end reason is highlighted, with its mark form already open.
 
 **Report** (`/report`) shows the same report model as `cph report`, read from `GET
@@ -158,11 +162,14 @@ Attempt's worktree (`review:<path>`, so it never collides with an Attempt's key)
 calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
 --prompt "/review N" --focus`: a new tab in the Attempt's existing worktree, never a new one.
 
-A Ready card's **Implement** button opens a launch view showing the Router's pick, with a Tier
-dropdown for an Override and an
-Off-Ladder option that takes a harness, model and effort. A missing Size or Verifiable is asked
-for there; values entered are recorded with source `flag` and written back to the issue as
-`size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left blank launches unscored on the default Tier.
+A Ready card's **Implement** button launches at once on the Router's Starting Tier when the Ticket
+has both Size and Verifiable, the same launch the form sends with no Override. **Implement on…**,
+behind the chevron, opens a launch view showing the Router's pick, with a Tier dropdown for an
+Override and an Off-Ladder option that takes a harness, model and effort. On an Unscored Ticket,
+**Implement** itself opens that view (there is no **Implement on…**), and asks there for the
+missing Size or Verifiable; values entered are recorded with source `flag` and written back to the
+issue as `size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left
+blank launches unscored on the default Tier.
 Launching goes through the launch planner, which asks Orca to create the worktree in that
 project's repo (`--repo id:<orca repo> --activate`), or, after a grill or a diagnosis, to open a
 tab in that session's worktree.
@@ -223,9 +230,9 @@ sits under; a map or spec answers 404),
 `POST /api/score` (`{ repo, issue, size: S|M|L, verifiable }`: writes the issue's score labels),
 `POST /api/idea` (`{ repo, title, description?, attachments?: [{ name, data }] }`, `data` in
 base64),
-`POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
+`POST /api/end` (`{ attempt, reason: done|abandoned, blame? }`),
 `POST /api/escalate` (`{ attempt, to?, note? }`),
-`POST /api/mark` (`{ attempt, endReason?, routeAgain?, blame?, note? }`),
+`POST /api/mark` (`{ attempt, endReason?, blame?, note? }`),
 `POST /api/retro` and `POST /api/retro/skip` (`{ attempt }`),
 `POST /api/ruling` (`{ attempt, run, right: v1|grader }`),
 `POST /api/grade` (`{ attempt? }`: starts the run and answers at once) and
@@ -326,8 +333,9 @@ drops Orca's Claude-only arguments, and starts `dsh-tui . -- <skill command>`.
   tag `off-ladder`;
 - `--note <text>` is logged on the Attempt.
 
-When Claude exits, a one-key end menu asks done / escalate / abandon, then for done or abandon the
-optional "route again?" and Blame questions (any other key skips), and appends `attempt.ended`. Escalating asks
+When Claude exits, a one-key end menu asks `End of Attempt: [Enter] done  [e]scalate  [a]bandon`.
+Enter (or `d`) records done at once with no more questions. Abandon asks only the optional Blame
+question (any other key skips). Either way it appends `attempt.ended`. Escalating asks
 only for an optional note (Enter skips), then starts the next Attempt one Tier up with the same
 kind; at the top Tier it is refused with a message. If the next Attempt can't be started, the
 Attempt stays open, so `cph escalate` can try again. Closing the tab records the end with no reason.
@@ -338,7 +346,7 @@ From a worktree's shell:
 - `cph escalate [--to <tier>] [--note <text>]` ends it as escalated and starts the next Attempt
   on the next Tier up, or on the named higher one. The note is logged and added to the next
   Attempt's prompt. Escalating an Off-Ladder Attempt is refused;
-- `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]` appends a
+- `cph mark <id> [--reason …] [--blame …] [--note …]` appends a
   correction (`attempt.annotated`) afterwards.
 
 A spec gap is not an Escalation: after an Attempt is abandoned with Blame = spec, the next launch

@@ -77,7 +77,6 @@ export interface ProjectedAttempt {
    */
   gradable: boolean;
   endReason: EndReason | null;
-  routeAgain: boolean | null;
   blame: Blame | null;
   note: string | null;
   /** What the Attempt cost: quota, DeepSeek dollars and notional dollars, priced from its newest snapshot. */
@@ -227,7 +226,7 @@ export interface ProjectedGraderRun {
   cost: Cost;
 }
 
-const ANNOTATED_FIELDS = ['endReason', 'routeAgain', 'blame', 'note'] as const;
+const ANNOTATED_FIELDS = ['endReason', 'blame', 'note'] as const;
 
 /** `rates` turns each notional cost into a Quota estimate; without it quota figures are the measured ones. */
 export function project(events: readonly StoredEvent[], rates: QuotaRates | null = null): Projection {
@@ -341,7 +340,6 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         effectiveBlame: { blame: null, inferred: false },
         gradable: false,
         endReason: null,
-        routeAgain: null,
         blame: null,
         note: null,
         cost: emptyCost(),
@@ -415,8 +413,6 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     const { annotations } = attempt;
     const end: Record<string, unknown> = attempt.ended ?? {};
     attempt.endReason = annotations.endReason ?? (end['reason'] as EndReason | null | undefined) ?? null;
-    attempt.routeAgain =
-      annotations.routeAgain ?? (end['routeAgain'] as boolean | null | undefined) ?? null;
     attempt.blame = annotations.blame ?? (end['blame'] as Blame | null | undefined) ?? null;
     attempt.note = annotations.note ?? null;
     attempt.open = attempt.ended === null && attempt.endReason === null;

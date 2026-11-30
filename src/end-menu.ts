@@ -17,9 +17,9 @@ export interface EndMenuOptions {
 }
 
 /**
- * The one-key end menu: done / escalate / abandon. Done and abandon go on to the optional "route
- * again?" and Blame questions, where any other key skips; escalate asks only for an optional
- * note, ended by Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
+ * The one-key end menu: done (the default, Enter or `d`) / escalate / abandon. Done records at
+ * once; abandon goes on to the optional Blame question, where any other key skips; escalate asks
+ * only for an optional note, ended by Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
  */
 export async function askEndMenu(
   options: EndMenuOptions = { escalationRefusal: null },
@@ -30,7 +30,7 @@ export async function askEndMenu(
 
   try {
     const askReason = (): void => {
-      output.write('\r\nEnd of Attempt: [d]one  [e]scalate  [a]bandon ');
+      output.write('\r\nEnd of Attempt: [Enter] done  [e]scalate  [a]bandon ');
     };
     askReason();
     for (;;) {
@@ -54,22 +54,13 @@ export async function askEndMenu(
       answers.reason = reason;
       output.write(`${reason}\r\n`);
       if (reason === 'escalated') {
-        // The next Attempt already answers "route again?", so the follow-up questions are skipped.
         const note = await askNote(keys, output);
         return note === HANGUP ? HANGUP : { ...answers, escalationNote: note };
       }
+      if (reason === 'done') {
+        return { ...answers, escalationNote: null };
+      }
       break;
-    }
-
-    output.write('Route again? [y]es  [n]o  (other key skips) ');
-    const again = await keys.next();
-    if (again === HANGUP) {
-      return HANGUP;
-    }
-    answers.routeAgain = again.toLowerCase() === 'y' ? true : again.toLowerCase() === 'n' ? false : null;
-    output.write(`${answers.routeAgain === null ? 'skipped' : answers.routeAgain ? 'yes' : 'no'}\r\n`);
-    if (again === CTRL_C || again === CTRL_D) {
-      return { ...answers, escalationNote: null };
     }
 
     output.write('Blame? [r]oute  [s]pec  [e]nvironment  (other key skips) ');
@@ -115,7 +106,7 @@ async function askNote(keys: KeyReader, output: NodeJS.WritableStream): Promise<
   }
 }
 
-const REASON_KEYS: Record<string, EndReason> = { d: 'done', e: 'escalated', a: 'abandoned' };
+const REASON_KEYS: Record<string, EndReason> = { '\r': 'done', '\n': 'done', d: 'done', e: 'escalated', a: 'abandoned' };
 const BLAME_KEYS: Record<string, Blame> = { r: 'route', s: 'spec', e: 'environment' };
 
 /** Reads single keypresses in raw mode; keys typed ahead are queued, one per question. */

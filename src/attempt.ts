@@ -14,12 +14,11 @@ export const END_REASONS: readonly EndReason[] = ['done', 'escalated', 'abandone
 
 export interface EndAnswers {
   reason: EndReason | null;
-  routeAgain: boolean | null;
   blame: Blame | null;
 }
 
 /** Every optional question skipped and no reason given, as a closed tab records it. */
-export const NO_ANSWERS: EndAnswers = { reason: null, routeAgain: null, blame: null };
+export const NO_ANSWERS: EndAnswers = { reason: null, blame: null };
 
 export interface EndedEvent extends EndAnswers {
   type: 'attempt.ended';
@@ -32,7 +31,6 @@ export interface AnnotatedEvent {
   type: 'attempt.annotated';
   attempt: string;
   endReason?: EndReason;
-  routeAgain?: boolean;
   blame?: Blame;
   note?: string;
 }
@@ -51,7 +49,7 @@ export function recordEnd(store: EventStore, attempt: string, via: EndVia, answe
  * calls it, and so does the Review's wrapper, whose tab can start before the planner gets there.
  */
 export function endForReview(store: EventStore, attempt: string): void {
-  recordEnd(store, attempt, 'review', { reason: 'done', routeAgain: null, blame: null });
+  recordEnd(store, attempt, 'review', { reason: 'done', blame: null });
 }
 
 /**
@@ -60,7 +58,7 @@ export function endForReview(store: EventStore, attempt: string): void {
  */
 export function recordAnnotation(store: EventStore, event: AnnotatedEvent): void {
   if (Object.keys(event).length === 2) {
-    throw new CphError('nothing to record; give an end reason, route again, Blame or a note');
+    throw new CphError('nothing to record; give an end reason, Blame or a note');
   }
   if (findStarted(store.readEvents(), event.attempt) === null) {
     throw new CphError(`no Attempt ${event.attempt} in the event log`);

@@ -23,7 +23,6 @@ export type PageEndReason = Exclude<EndReason, 'escalated'>;
 export interface PageEndRequest {
   attempt: string;
   reason: PageEndReason;
-  routeAgain?: boolean | null;
   blame?: Blame | null;
 }
 
@@ -40,12 +39,11 @@ export function endFromPage(body: unknown, context: Context): PageEndResult {
   if (reason !== 'done' && reason !== 'abandoned') {
     throw new BadRequest('reason must be done or abandoned; escalate through /api/escalate');
   }
-  const routeAgain = parseRouteAgain(value['routeAgain']);
   const blame = parseBlame(value['blame']);
 
   const store = new EventStore({ env: context.env });
   requireInFlight(store, attempt);
-  recordEnd(store, attempt, 'page', { reason, routeAgain, blame });
+  recordEnd(store, attempt, 'page', { reason, blame });
   return { attempt, reason };
 }
 
@@ -112,7 +110,6 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
 export interface PageMarkRequest {
   attempt: string;
   endReason?: EndReason | null;
-  routeAgain?: boolean | null;
   blame?: Blame | null;
   note?: string | null;
 }
@@ -137,8 +134,6 @@ export function markFromPage(body: unknown, context: Context): PageMarkResult {
     }
     event.endReason = endReason as EndReason;
   }
-  const routeAgain = parseRouteAgain(value['routeAgain']);
-  if (routeAgain !== null) event.routeAgain = routeAgain;
   const blame = parseBlame(value['blame']);
   if (blame !== null) event.blame = blame;
   const note = value['note'];
@@ -170,14 +165,6 @@ function requireInFlight(store: EventStore, attempt: string): void {
 function parseAttempt(value: unknown): string {
   if (typeof value !== 'string' || value === '') {
     throw new BadRequest('attempt must name an Attempt');
-  }
-  return value;
-}
-
-function parseRouteAgain(value: unknown): boolean | null {
-  if (value == null) return null;
-  if (typeof value !== 'boolean') {
-    throw new BadRequest('routeAgain must be true, false or null');
   }
   return value;
 }

@@ -1,9 +1,11 @@
+import { useMutation } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
-import type { BoardTicket, PagePlanningRequest } from './api.ts';
+import { launch, type BoardTicket, type PageLaunchResult, type PagePlanningRequest } from './api.ts';
 import { AttemptPanel, endActions, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { SplitButton, type MainAction, type MenuAction } from './components/ui/split-button.tsx';
 import { routeName } from './display.ts';
+import { useInvalidateAfterAction } from './invalidate.ts';
 import { LaunchView } from './launch-view.tsx';
 import { ScoreView } from './score-view.tsx';
 import { SessionNote } from './ticket-parts.tsx';
@@ -26,7 +28,10 @@ interface TicketStageButton {
 interface Openers {
   plan: Plan;
   attempt: (panel: Panel) => void;
+  done: (attempt: string) => void;
   form: (form: TicketForm) => void;
+  /** Implement on the Router's Starting Tier, with no form; `pending` while that launch runs. */
+  implement: { start: () => void; pending: boolean };
 }
 
 /** Only an old merged Ticket leaves the board without a stage, and it is still Merged. */
@@ -49,13 +54,20 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
         ],
         blocked: ticket.session === null ? undefined : 'a planning session is open',
       };
-    case 'ready':
-      return { main: { label: 'Implement', onSelect: () => open.form('launch') } };
+    case 'ready': {
+      // An Unscored Ticket's launch form asks for the missing Size or Verifiable, so its main
+      // action already opens the form and needs no Implement on….
+      if (ticket.score.unscored) return { main: { label: 'Implement', onSelect: () => open.form('launch') } };
+      return {
+        main: { label: 'Implement', onSelect: open.implement.start, disabled: open.implement.pending },
+        more: [{ label: 'Implement on…', onSelect: () => open.form('launch') }],
+      };
+    }
     case 'implementing': {
       if (attempt === null) return null;
       return {
         main: reviewAction(attempt.review, open.attempt),
-        more: [...endActions(attempt, open.attempt), mark],
+        more: [...endActions(attempt, open.attempt, open.done), mark],
       };
     }
     case 'in-review':
@@ -87,15 +99,35 @@ export function useTicketStageActions(
   ticket: TicketWithStage,
   { onPlan, onMessage }: { onPlan: Plan; onMessage: (message: string | null) => void },
 ): { button: ReactNode; panel: ReactNode } {
-  const { panel, open, close } = useAttemptPanel(onMessage);
+  const { panel, open, close, done, doneError } = useAttemptPanel(onMessage);
   const [form, setForm] = useState<TicketForm | null>(null);
+  const invalidate = useInvalidateAfterAction();
+  const launched = (result: PageLaunchResult) =>
+    onMessage(`Implement ${result.key} on ${result.tier ?? routeName(result.route)}. Opening in Orca…`);
+  const implement = useMutation({
+    mutationFn: launch,
+    onSuccess: (result) => {
+      invalidate();
+      launched(result);
+    },
+  });
   const stage = ticketStageOf(ticket);
   const offered = ticketStageButton(ticket, {
     plan: onPlan,
     attempt: open,
+    done,
     form: (next) => {
       onMessage(null);
+      implement.reset();
       setForm(form === next ? null : next);
+    },
+    implement: {
+      start: () => {
+        onMessage(null);
+        setForm(null);
+        implement.mutate({ repo: ticket.repo, issue: ticket.issue, kind: 'implement', size: null, verifiable: null, tier: null, route: null });
+      },
+      pending: implement.isPending,
     },
   });
   const closeForm = () => setForm(null);
@@ -116,14 +148,15 @@ export function useTicketStageActions(
             onCancel={closeForm}
             onLaunched={(result) => {
               closeForm();
-              onMessage(`Implement ${result.key} on ${result.tier ?? routeName(result.route)}. Opening in Orca…`);
+              launched(result);
             }}
           />
         )}
+        {implement.error && stage === 'ready' && <p className="danger text-xs">{implement.error.message}</p>}
         {form === 'score' && stage === 'merged' && ticket.score.unscored && (
           <ScoreView ticket={ticket} onCancel={closeForm} onScored={closeForm} />
         )}
-        {ticket.attempt !== null && <AttemptPanel attempt={ticket.attempt} panel={panel} onClose={close} />}
+        {ticket.attempt !== null && <AttemptPanel attempt={ticket.attempt} panel={panel} onClose={close} doneError={doneError} />}
       </>
     ),
   };

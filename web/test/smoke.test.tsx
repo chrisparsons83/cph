@@ -286,6 +286,9 @@ let grading: { running: { attempt: string | null; attempts: number } | null; fai
   failed: null,
 };
 
+/** The error POST /api/launch answers with, or null to launch. */
+let launchError: string | null = null;
+
 /** What POST /api/idea answers. */
 let ideaReply: { status: number; body: unknown } = { status: 200, body: {} };
 
@@ -296,6 +299,7 @@ const STUB_API: Record<string, unknown> = {
   '/api/pick?repo=acme%2Fwidgets&issue=6': stubPick(null, null, { name: 'sonnet-high', route: SONNET }),
   '/api/pick?repo=acme%2Fwidgets&issue=6&size=s': stubPick('S', null, { name: 'sonnet-high', route: SONNET }),
   '/api/pick?repo=acme%2Fwidgets&issue=6&size=s&verifiable=yes': stubPick('S', true, { name: 'flash-high', route: FLASH }, HEADROOM),
+  '/api/pick?repo=acme%2Fwidgets&issue=4': stubPick('S', true, { name: 'flash-high', route: FLASH }, HEADROOM),
   '/api/projects': {
     projects: [
       { id: 'r1', name: 'widgets', repo: 'acme/widgets' },
@@ -320,7 +324,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: false, reason: "the Attempt's PR is merged" },
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
         needsMark: false,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -340,7 +343,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: true, reason: null },
         escalation: { refused: 'opus-high is the top Tier; there is no higher Tier to escalate to', tiers: [] },
         needsMark: false,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -364,7 +366,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: false, reason: 'the Attempt was abandoned' },
         escalation: null,
         needsMark: false,
-        routeAgain: false,
         blame: 'spec',
         note: null,
       },
@@ -384,7 +385,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: true, reason: null },
         escalation: null,
         needsMark: false,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -404,7 +404,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: false, reason: 'the Attempt was escalated' },
         escalation: null,
         needsMark: false,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -424,7 +423,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
         escalation: null,
         needsMark: true,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -444,7 +442,6 @@ const STUB_API: Record<string, unknown> = {
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
         escalation: null,
         needsMark: false,
-        routeAgain: null,
         blame: null,
         note: null,
       },
@@ -545,7 +542,6 @@ function acting(issue: number, patch: Record<string, unknown> = {}) {
     review: { available: true, reason: null },
     escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
     needsMark: false,
-    routeAgain: null,
     blame: null,
     note: null,
     ...patch,
@@ -679,6 +675,9 @@ before(() => {
     if (init?.method === 'POST') {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       posted.push({ path, body: sent });
+      if (path === '/api/launch' && launchError !== null) {
+        return new Response(JSON.stringify({ error: launchError }), { status: 400, headers: { 'content-type': 'application/json' } });
+      }
       if (path === '/api/idea') {
         return new Response(JSON.stringify(ideaReply.body), { status: ideaReply.status, headers: { 'content-type': 'application/json' } });
       }
@@ -909,7 +908,8 @@ function choose(element: HTMLSelectElement | HTMLInputElement | HTMLTextAreaElem
 /** The stage table of #136, over the board fixture's Tickets. */
 const STAGE_BUTTONS: Array<[number, string, { main: string; more: string[] | null } | null]> = [
   [1, 'Planning', { main: 'Grill', more: ['Triage', 'Diagnose', 'Send to wayfinder'] }],
-  [4, 'Ready', { main: 'Implement', more: null }],
+  [4, 'Ready', { main: 'Implement', more: ['Implement on…'] }],
+  [6, 'Ready, Unscored', { main: 'Implement', more: null }],
   [40, 'Implementing', { main: 'Review', more: ['Done', 'Escalate', 'Abandon', 'Mark'] }],
   [50, 'In review', { main: 'Review', more: null }],
   [51, 'In review with a Review in flight', null],
@@ -1059,6 +1059,39 @@ test('the launch view sends an Override Tier or an Off-Ladder Route', async () =
     ],
   );
   await page.unmount();
+});
+
+test('Implement on a scored Ready card launches at once on the Starting Tier, and Implement on… opens the form', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+  const card = found(page.container, '[data-issue="4"]');
+
+  await chooseAction(page, page.container, 4, 'Implement');
+  await waitForText('Implement acme/widgets#4 on flash-high. Opening in Orca');
+  assert.equal(card.querySelector('[aria-label="Launch"]'), null, 'no form opens');
+  assert.deepEqual(posted, [
+    { path: '/api/launch', body: { repo: 'acme/widgets', issue: 4, kind: 'implement', size: null, verifiable: null, tier: null, route: null } },
+  ]);
+
+  await chooseAction(page, page.container, 4, 'Implement on…');
+  await waitForText('Starts on flash-high');
+  assert.ok(card.querySelector('[aria-label="Route"]'), 'Implement on… opens the launch form');
+  assert.equal(posted.length, 1, 'opening the form sends nothing');
+  await page.unmount();
+});
+
+test('a failed immediate Implement shows its error on the card', async () => {
+  posted.length = 0;
+  launchError = 'acme/widgets is not one of Orca\'s repos';
+  try {
+    const page = await renderProject();
+    await chooseAction(page, page.container, 4, 'Implement');
+    await until(() => found(page.container, '[data-issue="4"]').textContent?.includes("not one of Orca's repos") === true, 'the error is on the card');
+    assert.ok(!page.container.textContent?.includes('Opening in Orca'));
+    await page.unmount();
+  } finally {
+    launchError = null;
+  }
 });
 
 /** Opens an Attempt row's action menu and leaves it open. */
@@ -1478,8 +1511,6 @@ test('a board action reads the board again', async () => {
   ]) {
     const before = reads();
     await act();
-    const confirm = page.container.querySelector<HTMLButtonElement>('[aria-label="End as done"]');
-    if (confirm !== null) await page.act(() => confirm.click());
     await until(() => reads() > before, 'the action reads the board again');
   }
   await page.unmount();
@@ -1566,24 +1597,31 @@ test('a Needs you Mark link opens its form on Recent, and the Review opens in pl
   await page.unmount();
 });
 
-test('an in-flight Attempt ends as done or abandoned from the page with the optional answers', async () => {
+test('an in-flight Attempt ends as done at once, or abandoned with an optional Blame', async () => {
   posted.length = 0;
   const page = await renderProject();
   await waitForText('acme/widgets#7');
 
   await chooseAttemptAction(page, page.container, 'att_1', 'Done');
-  await page.act(() => choose(control(page.container, 'Route again'), 'yes'));
-  await page.act(() => control<HTMLButtonElement>(page.container, 'End as done').click());
+  assert.equal(page.container.querySelector('[aria-label="End as done"]'), null, 'Done opens no form');
+  await until(() => posted.length === 1, 'Done is sent at once');
 
   await chooseAttemptAction(page, page.container, 'att_1', 'Abandon');
+  const abandon = found(page.container, '[data-attempt="att_1"] form');
+  assert.deepEqual(
+    [...abandon.querySelectorAll('select, input')].map((element) => element.getAttribute('aria-label')),
+    ['Blame'],
+    'Abandon asks only for Blame',
+  );
+
   await page.act(() => choose(control(page.container, 'Blame'), 'spec'));
   await page.act(() => control<HTMLButtonElement>(page.container, 'End as abandoned').click());
 
   const deadline = Date.now() + 5_000;
   while (posted.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(posted, [
-    { path: '/api/end', body: { attempt: 'att_1', reason: 'done', routeAgain: true, blame: null } },
-    { path: '/api/end', body: { attempt: 'att_1', reason: 'abandoned', routeAgain: null, blame: 'spec' } },
+    { path: '/api/end', body: { attempt: 'att_1', reason: 'done' } },
+    { path: '/api/end', body: { attempt: 'att_1', reason: 'abandoned', blame: 'spec' } },
   ]);
   await page.unmount();
 });
@@ -1680,8 +1718,8 @@ test('an Implementing card ends, escalates and marks its Attempt, and says why i
   // The list above the board has forms of its own, so each control is looked for on the card.
   const forty = found(page.container, '[data-issue="40"]');
   await chooseAction(page, page.container, 40, 'Done');
-  await page.act(() => choose(control(forty, 'Route again'), 'yes'));
-  await page.act(() => control<HTMLButtonElement>(forty, 'End as done').click());
+  assert.equal(forty.querySelector('[aria-label="End as done"]'), null, 'Done opens no form');
+  await until(() => posted.length === 1, 'Done is sent at once');
   await chooseAction(page, page.container, 40, 'Abandon');
   await page.act(() => control<HTMLButtonElement>(forty, 'End as abandoned').click());
   await chooseAction(page, page.container, 40, 'Escalate');
@@ -1693,8 +1731,8 @@ test('an Implementing card ends, escalates and marks its Attempt, and says why i
 
   await until(() => posted.length === 4, 'all four actions are sent');
   assert.deepEqual(posted, [
-    { path: '/api/end', body: { attempt: 'att_40', reason: 'done', routeAgain: true, blame: null } },
-    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', routeAgain: null, blame: null } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'done' } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', blame: null } },
     { path: '/api/escalate', body: { attempt: 'att_40', to: null, note: null } },
     { path: '/api/mark', body: { attempt: 'att_40', blame: 'environment' } },
   ]);
@@ -2159,8 +2197,7 @@ test('a Ticket detail ends, abandons, escalates and marks its in-flight Attempt'
   const row = () => found(page.container, '[data-attempt="att_40"]');
 
   await chooseAttemptAction(page, page.container, 'att_40', 'Done');
-  await page.act(() => choose(control(row(), 'Route again'), 'yes'));
-  await page.act(() => control<HTMLButtonElement>(row(), 'End as done').click());
+  await until(() => posted.length === 1, 'Done is sent at once');
   await chooseAttemptAction(page, page.container, 'att_40', 'Abandon');
   await page.act(() => control<HTMLButtonElement>(row(), 'End as abandoned').click());
   await chooseAttemptAction(page, page.container, 'att_40', 'Escalate');
@@ -2171,8 +2208,8 @@ test('a Ticket detail ends, abandons, escalates and marks its in-flight Attempt'
 
   await until(() => posted.length === 4, 'all four actions are sent');
   assert.deepEqual(posted, [
-    { path: '/api/end', body: { attempt: 'att_40', reason: 'done', routeAgain: true, blame: null } },
-    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', routeAgain: null, blame: null } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'done' } },
+    { path: '/api/end', body: { attempt: 'att_40', reason: 'abandoned', blame: null } },
     { path: '/api/escalate', body: { attempt: 'att_40', to: null, note: null } },
     { path: '/api/mark', body: { attempt: 'att_40', blame: 'environment' } },
   ]);

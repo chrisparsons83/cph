@@ -44,7 +44,7 @@ function start(
 }
 
 function end(env: TestEnv, attempt: string, ts: string, patch: Record<string, unknown> = {}): void {
-  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', routeAgain: null, blame: null, ...patch });
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', blame: null, ...patch });
 }
 
 /** One week of Attempts across Tiers, one Off-Ladder, one closed tab and one outside the window. */

@@ -48,7 +48,6 @@ function attempt(
     attempt: id,
     via: 'menu',
     reason: end.reason ?? 'escalated',
-    routeAgain: null,
     blame: end.blame ?? null,
   });
 }

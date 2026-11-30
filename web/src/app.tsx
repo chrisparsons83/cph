@@ -351,7 +351,7 @@ function attemptWhen(attempt: AttemptRow): string {
 }
 
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
-  const { panel, setPanel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
+  const { panel, setPanel, open, close, done, doneError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const item = useRef<HTMLLIElement>(null);
   // The Report's Needs you links name an Attempt's form in the hash: `#mark-<id>` or `#review-<id>`.
   // The form opens and the hash is dropped at once, so the same link opens it again later.
@@ -373,7 +373,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
   const actions: MenuAction[] = [];
   if (inFlight) {
     actions.push(
-      { label: 'Done', onSelect: () => open('done') },
+      { label: 'Done', onSelect: () => done(attempt.id) },
       { label: 'Escalate', onSelect: () => open('escalate') },
       { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
     );
@@ -396,7 +396,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
       <RowActions label={`Actions for ${attempt.ticket}`} actions={actions} />
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} doneError={doneError} />
     </li>
   );
 }

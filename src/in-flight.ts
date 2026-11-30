@@ -28,7 +28,6 @@ export interface AttemptRow {
   /** Ended by closing the tab and still with no end reason, so the mark form should be ready. */
   needsMark: boolean;
   /** The end as recorded, corrections applied, for the mark form to start from. */
-  routeAgain: boolean | null;
   blame: ProjectedAttempt['blame'];
   note: string | null;
 }
@@ -78,7 +77,6 @@ export function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEve
     review: { available: blocker === null, reason: blocker },
     escalation: attempt.open ? escalationTargets(events, config, attempt.id) : null,
     needsMark: attempt.closedTab && attempt.unmarked,
-    routeAgain: attempt.routeAgain,
     blame: attempt.blame,
     note: attempt.note,
   };

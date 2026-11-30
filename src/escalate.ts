@@ -131,6 +131,6 @@ export function escalateAndEnd(
   via: EndVia,
 ): { request: EscalationRequest; result: LaunchResult } {
   const escalated = escalate(store, options, attempt, choice);
-  recordEnd(store, attempt, via, { reason: 'escalated', routeAgain: null, blame: null });
+  recordEnd(store, attempt, via, { reason: 'escalated', blame: null });
   return escalated;
 }
