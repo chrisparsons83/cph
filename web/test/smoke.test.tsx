@@ -216,6 +216,7 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
   labels: ['ready-for-agent', 'size:m', 'verifiable:yes'],
   pr: { state: 'merged', number: 65, url: 'https://github.com/acme/widgets/pull/65', mergedAt: '2026-11-01T08:00:00.000Z' },
   attempt: { ...over(61, 'done', 'the Attempt already has a Review'), id: 'att_61' },
+  worktreeRemovedAt: '2026-11-02T08:00:00.000Z',
   attempts: [
     {
       ...over(61, 'done', 'the Attempt already has a Review'),
@@ -483,6 +484,8 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     enteredAt: null,
     elapsedMs: null,
     attempt: null,
+    worktreeKept: null,
+    worktreeRemovedAt: null,
     ...patch,
   };
 }
@@ -601,6 +604,7 @@ function board(asOf: string | null) {
         enteredAt: '2026-11-23T08:00:00.000Z',
         needsYou: { unmarked: true, graderDisagreement: false, retroCandidate: false },
         attempt: over(61, 'done', 'the Attempt already has a Review'),
+        worktreeKept: 'uncommitted changes',
       }),
     ],
     containers: [
@@ -1604,7 +1608,8 @@ test('every card carries its Needs-you chips, and the board counts them', async 
 
   // #6 in Ready and #52 in In review carry theirs too; their own tests check them.
   assert.deepEqual(chips(found(page.container, '[data-issue="60"]')), ['haiku-high clean', 'grader disagreement']);
-  assert.deepEqual(chips(found(page.container, '[data-issue="61"]')), ['haiku-high clean', 'unmarked']);
+  // A kept worktree is shown beside them, but is not a Needs-you flag and is not counted.
+  assert.deepEqual(chips(found(page.container, '[data-issue="61"]')), ['haiku-high clean', 'unmarked', 'Worktree kept: uncommitted changes']);
   assert.match(found(page.container, '[aria-label="Tickets"] header').textContent ?? '', /4 needs you/);
   await page.unmount();
 });
@@ -1937,6 +1942,27 @@ test('a Ticket the board has dropped still renders its detail with an off the bo
   assert.match(text, /Off the board/);
   assert.ok(text.includes('PR #65'), text);
   assert.ok(page.container.querySelector('[data-attempt="att_61"]'), 'its Attempt is still shown');
+  assert.ok(text.includes('Worktree removed'), text);
+  await page.unmount();
+});
+
+test('a kept worktree shows why on its card, and Remove anyway asks once before it forces it out', async () => {
+  posted.length = 0;
+  const page = await renderProject();
+  const card = () => found(page.container, '[data-issue="61"]');
+  const press = async (label: string) => {
+    const target = [...card().querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === label);
+    assert.ok(target, `the card has a "${label}" button`);
+    await page.act(() => target.click());
+  };
+  assert.ok(card().textContent?.includes('Worktree kept: uncommitted changes'), card().textContent ?? '');
+
+  await press('Remove anyway');
+  assert.equal(posted.length, 0, 'nothing is removed before the second press');
+  await press('Remove, losing that work');
+
+  await until(() => posted.length === 1, 'the removal is sent');
+  assert.deepEqual(posted, [{ path: '/api/worktree/remove', body: { repo: 'acme/widgets', issue: 61 } }]);
   await page.unmount();
 });
 

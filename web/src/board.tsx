@@ -18,6 +18,7 @@ import { AttemptPanel, reviewAction, useAttemptPanel, type Panel } from './attem
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
+import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { cn } from './lib/utils.ts';
@@ -647,7 +648,17 @@ function MergedCard({ ticket, onMessage }: AttemptCardProps) {
     return null;
   }
   // A Merged Ticket entered its stage when the PR merged.
-  return <AttemptCard ticket={ticket} attempt={attempt} panel={panel} onClose={close} body={<PrLine pr={ticket.pr} mergedAt={ticket.enteredAt} />} actions={[]} />;
+  return (
+    <AttemptCard
+      ticket={ticket}
+      attempt={attempt}
+      panel={panel}
+      onClose={close}
+      body={<PrLine pr={ticket.pr} mergedAt={ticket.enteredAt} />}
+      chips={<WorktreeKept ticket={ticket} />}
+      actions={[]}
+    />
+  );
 }
 
 /** A card's row of chips; it takes no room when there are none. */

@@ -1,5 +1,7 @@
 import { readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
-import { objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
+import { EventStore } from './store.js';
+import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
+import { NotRemovable, removeKeptWorktree } from './worktree-cleanup.js';
 
 /** What the page's Refresh button sends. */
 export interface PageRefreshRequest {
@@ -25,4 +27,22 @@ export function ticketForPage(url: URL, context: Context): TicketDetail {
     context.env,
     context.cwd,
   );
+}
+
+/** What the page's Remove anyway sends, once confirmed: one Ticket whose worktree a Refresh kept. */
+export interface PageRemoveWorktreeRequest {
+  repo: string;
+  issue: number;
+}
+
+/** `POST /api/worktree/remove`: removes a kept worktree with `--force` and deletes its branch. */
+export function removeWorktreeFromPage(body: unknown, context: Context): { removed: true } {
+  const value = objectBody(body, 'the removal');
+  const repo = parseRepo(value['repo']);
+  const issue = parseIssue(typeof value['issue'] === 'number' ? String(value['issue']) : null);
+  try {
+    return removeKeptWorktree(new EventStore({ env: context.env }), repo, issue, context.env, context.cwd);
+  } catch (error) {
+    throw error instanceof NotRemovable ? new BadRequest(error.message) : error;
+  }
 }

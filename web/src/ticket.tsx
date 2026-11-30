@@ -18,6 +18,7 @@ import { Button } from './components/ui/button.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { duration, repoParams, routeName } from './display.ts';
 import { KIND_LABELS, LaunchView } from './launch-view.tsx';
+import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
@@ -85,8 +86,14 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <TicketChips ticket={ticket} />
+          <WorktreeKept ticket={ticket} />
         </div>
         <PrLine pr={ticket.pr} mergedAt={ticket.stage === 'merged' ? ticket.enteredAt : null} />
+        {ticket.worktreeRemovedAt !== null && (
+          <p className="muted text-xs">
+            Worktree removed <time dateTime={ticket.worktreeRemovedAt}>{new Date(ticket.worktreeRemovedAt).toLocaleString()}</time>
+          </p>
+        )}
       </header>
 
       {!ticket.onBoard && (

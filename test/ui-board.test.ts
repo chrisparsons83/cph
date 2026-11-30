@@ -177,6 +177,8 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     enteredAt: null,
     elapsedMs: null,
     attempt: null,
+    worktreeKept: null,
+    worktreeRemovedAt: null,
   });
   assert.deepEqual(card(board, 6)['kinds'], ['diagnose', 'implement'], 'Diagnose leads on a bug');
 });

@@ -27,7 +27,15 @@ stays quiet. The six stages are:
   flight and how long it had run. An unmarked Attempt has a **Mark** action (Review waits for
   it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
 - **PR open**, linking to the PR, with **Mark**; and
-- **Merged**, for seven days after the PR merged, linking to it and showing when it merged.
+- **Merged**, for seven days after the PR merged, linking to it and showing when it merged. A
+  Refresh removes a merged Ticket's worktree: Orca closes its tabs and terminals and removes the
+  git worktree, cph deletes the local branch and stops any process still running inside it
+  (SIGTERM, then SIGKILL; never cph itself), and appends `worktree.removed`. It keeps the
+  worktree when it holds uncommitted changes or commits the PR doesn't have, or when Orca can't
+  remove it, and appends `worktree.kept` with the reason. The card then shows a **Worktree kept:
+  <reason>** chip (not a Needs-you flag) with **Remove anyway**, which asks once and then forces it
+  out. A later Refresh tries again, so committing or cleaning up the worktree by hand also clears
+  the chip.
 
 Wayfinder maps and specs are not Tickets, so they live on their own **Maps and specs** section
 (`/projects/<owner>/<repo>/maps`), in the nav beside Board, with each open sub-issue.
@@ -48,12 +56,16 @@ and an ungraded Attempt has its own **Grade** button.
 A **Cost** section totals the Ticket over Planning, Attempts and Reviews, listing each Planning
 session that is part of it. A sub-issue under a map or spec links to its detail page too. A Ticket
 the board no longer shows (a merge more than seven days old) still has its detail, marked **off the
-board**.
+board**. Once a merged Ticket's worktree is gone, its detail says **Worktree removed <when>**; a
+kept one shows the same **Worktree kept** chip and **Remove anyway** as its card.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** (the
 circular-arrow button) collects the Project's Attempts, Reviews and Planning sessions and nothing of
-other Projects; loading or focusing the page only reads. **Updated** says how long ago any of them
+other Projects, then cleans up that Project's merged Tickets' worktrees (see **Merged** above). A
+worktree with anything in flight, and the repo's main worktree, are left alone; escalated,
+abandoned and closed-unmerged Attempts keep theirs for the next Attempt. Loading or focusing the
+page only reads. **Updated** says how long ago any of them
 was last observed, so it stays put when a Refresh finds nothing new.
 
 Attempts still in flight are listed above every page, so they can be ended from wherever you are;
@@ -72,7 +84,8 @@ wins, reading the newest Attempt by start time:
 2. any Review is in flight and the newest Attempt's PR is not open: **In review**;
 3. done, with no Review and the PR neither merged nor closed: **In review**;
 4. done, PR open: **PR open**;
-5. done, PR merged in the last seven days: **Merged** (older: off the board);
+5. done, PR merged in the last seven days: **Merged** (older: off the board). Removing its
+   worktree never moves it;
 6. escalated, abandoned, or PR closed unmerged: **Ready** if still `ready-for-agent`, else
    **Planning**;
 7. ended with no end reason: **In review** until marked, or **Merged** if its PR merged in the

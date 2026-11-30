@@ -5,7 +5,7 @@ import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
 import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest, PageSkipResult } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
-import type { PageRefreshRequest } from '../../src/ui-board.ts';
+import type { PageRefreshRequest, PageRemoveWorktreeRequest } from '../../src/ui-board.ts';
 import type { PageIdeaRequest, PageIdeaResult } from '../../src/ui-idea.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
@@ -128,6 +128,11 @@ export function ticketQuery(repo: string, issue: number) {
 /** Collects the Project's work, then answers with its board. */
 export function refreshBoard(request: PageRefreshRequest): Promise<Board> {
   return postJson<Board>('/api/board/refresh', request);
+}
+
+/** Remove anyway: forces out a merged Ticket's worktree that a Refresh kept. */
+export function removeWorktree(request: PageRemoveWorktreeRequest): Promise<{ removed: true }> {
+  return postJson<{ removed: true }>('/api/worktree/remove', request);
 }
 
 /** The Router's pick for an issue, given any scores entered on the page for missing labels. */

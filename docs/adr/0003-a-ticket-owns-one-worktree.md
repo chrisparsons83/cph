@@ -17,3 +17,4 @@ A grill writes its decision docs (ADR and glossary drafts) in its own worktree, 
 - The grill's branch name becomes the PR head. It must not be renamed after `attempt.started`, which the Review looks the Attempt up by.
 - Planning cost stays outside the Ticket's cost and the Attempt's Grade.
 - Diagnose, and a Ticket with no grill session or whose grill worktree is gone, still get a new worktree.
+- Once the Ticket's PR merges, a Refresh removes the worktree, its local branch and anything still running in it, unless it holds uncommitted changes or commits the PR doesn't have. Escalated, abandoned and closed-unmerged Attempts keep it, since the next Attempt starts there.

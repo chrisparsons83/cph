@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
+
 import { sweep } from './collector.js';
 import { configFromEnv, routeChoice, type Config, type RouteChoice } from './config.js';
 import { addCost, emptyCost, type Cost } from './cost.js';
-import { NotFound } from './errors.js';
+import { messageOf, NotFound } from './errors.js';
 import {
   classifyIssues,
   isReadyForBuild,
@@ -37,6 +39,7 @@ import {
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
+import { cleanUpMergedWorktrees } from './worktree-cleanup.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -114,6 +117,10 @@ export interface BoardTicket extends TicketBuild {
    * the newest.
    */
   attempt: AttemptRow | null;
+  /** Why a Refresh left the merged Ticket's worktree in place; null unless it did. Not a Needs-you flag. */
+  worktreeKept: string | null;
+  /** When the merged Ticket's worktree was removed; null while it is still there. */
+  worktreeRemovedAt: string | null;
 }
 
 /** A Wayfinder map or spec, or one of its open sub-issues. */
@@ -224,10 +231,18 @@ interface Placement {
   enteredAt: string | null;
 }
 
-/** The page's Refresh: collects only this Project's work, then reads its board. */
+/** The page's Refresh: collects only this Project's work, removes its merged Tickets' worktrees, then reads its board. */
 export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string): Board {
-  sweep(new EventStore({ env }), env, { repo });
-  return readBoard(repo, env, cwd);
+  const store = new EventStore({ env });
+  sweep(store, env, { repo });
+  try {
+    cleanUpMergedWorktrees(store, repo, env, cwd);
+  } catch (error) {
+    // Orca or git couldn't be asked: the board still answers, and the next Refresh tries again.
+    process.stderr.write(`cph: worktree cleanup for ${repo} failed: ${messageOf(error)}\n`);
+  }
+  // The cleanup moves cph out of a worktree it removes from under it.
+  return readBoard(repo, env, existsSync(cwd) ? cwd : process.cwd());
 }
 
 /** What reading a Project's work gathers, before the board's page payload is cut from it. */
@@ -406,6 +421,7 @@ function ticketFields(
   const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
+  const newest = history.at(-1);
   return {
     key: `${repo}#${issue.number}`,
     repo,
@@ -436,6 +452,8 @@ function ticketFields(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
+    worktreeKept: newest?.worktreeKept ?? null,
+    worktreeRemovedAt: newest?.worktreeRemoved?.ts ?? null,
   };
 }
 

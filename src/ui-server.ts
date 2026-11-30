@@ -11,7 +11,7 @@ import { listProjects } from './orca.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
-import { boardForPage, refreshFromPage, ticketForPage } from './ui-board.js';
+import { boardForPage, refreshFromPage, removeWorktreeFromPage, ticketForPage } from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
@@ -52,39 +52,43 @@ const CONTENT_TYPES: Record<string, string> = {
  * grading run it has going.
  */
 export function createUiServer(options: UiServerOptions): Server {
-  const { env, cwd } = options;
+  const { env } = options;
+  // A Refresh can remove the worktree `cph ui` was started from, moving cph to the main worktree.
+  const here = (): string => (existsSync(options.cwd) ? options.cwd : process.cwd());
+  const context = (): { env: NodeJS.ProcessEnv; cwd: string } => ({ env, cwd: here() });
   const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
-    '/api/projects': () => ({ projects: listProjects(env, cwd) }),
+    '/api/projects': () => ({ projects: listProjects(env, here()) }),
     '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env)) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
-    '/api/board': (url) => boardForPage(url, { env, cwd }),
-    '/api/ticket': (url) => ticketForPage(url, { env, cwd }),
+    '/api/board': (url) => boardForPage(url, context()),
+    '/api/ticket': (url) => ticketForPage(url, context()),
     '/api/report': (url) => {
       const days = parseWindowDays(url.searchParams.get('days'));
       if (days === null) {
         throw new BadRequest('?days= must be a positive number');
       }
-      return readReport(env, days, new Date(), cwd);
+      return readReport(env, days, new Date(), here());
     },
     '/api/grading': () => gradingStatus(),
-    '/api/pick': (url) => readPick(url, { env, cwd }),
-    '/api/review-pick': (url) => readReviewPick(url, { env, cwd }),
+    '/api/pick': (url) => readPick(url, context()),
+    '/api/review-pick': (url) => readReviewPick(url, context()),
   };
   const actions: Record<string, ActionHandler> = {
-    '/api/board/refresh': (body) => refreshFromPage(body, { env, cwd }),
-    '/api/launch': (body) => launchFromPage(body, { env, cwd }),
-    '/api/review': (body) => launchReviewFromPage(body, { env, cwd }),
-    '/api/planning': (body) => launchPlanningFromPage(body, { env, cwd }),
-    '/api/idea': (body) => ideaFromPage(body, { env, cwd }),
-    '/api/end': (body) => endFromPage(body, { env, cwd }),
-    '/api/escalate': (body) => escalateFromPage(body, { env, cwd }),
-    '/api/mark': (body) => markFromPage(body, { env, cwd }),
-    '/api/grade': (body) => gradeFromPage(body, { env, cwd }),
-    '/api/ruling': (body) => ruleFromPage(body, { env, cwd }),
-    '/api/retro': (body) => retroFromPage(body, { env, cwd }),
-    '/api/retro/skip': (body) => skipRetroFromPage(body, { env, cwd }),
+    '/api/board/refresh': (body) => refreshFromPage(body, context()),
+    '/api/worktree/remove': (body) => removeWorktreeFromPage(body, context()),
+    '/api/launch': (body) => launchFromPage(body, context()),
+    '/api/review': (body) => launchReviewFromPage(body, context()),
+    '/api/planning': (body) => launchPlanningFromPage(body, context()),
+    '/api/idea': (body) => ideaFromPage(body, context()),
+    '/api/end': (body) => endFromPage(body, context()),
+    '/api/escalate': (body) => escalateFromPage(body, context()),
+    '/api/mark': (body) => markFromPage(body, context()),
+    '/api/grade': (body) => gradeFromPage(body, context()),
+    '/api/ruling': (body) => ruleFromPage(body, context()),
+    '/api/retro': (body) => retroFromPage(body, context()),
+    '/api/retro/skip': (body) => skipRetroFromPage(body, context()),
   };
 
   return createServer((request, response) => {
