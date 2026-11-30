@@ -15,7 +15,7 @@ The Phase that turns a problem into Tickets: grilling, diagnosis, spec writing, 
 _Avoid_: Design phase, spec phase
 
 **Planning session**:
-One conversation in the Planning Phase, such as a grilling, a diagnosis, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt. An open grill ends when an Attempt starts in its worktree.
+One conversation in the Planning Phase, such as a grilling, a diagnosis, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt. An open grill or diagnosis ends when an Attempt starts in its worktree.
 _Avoid_: Planning attempt, grill run
 
 **Build**:
@@ -72,7 +72,7 @@ Whether existing tests, types or checks would fail if the Ticket's change were w
 _Avoid_: Testable, checked
 
 **Attempt**:
-One run of one Route against a Ticket, in the Ticket's worktree: the one its grill left, when there was one. A Ticket has one or more Attempts.
+One run of one Route against a Ticket, in the Ticket's worktree: the one its grill or diagnosis left, when there was one. A Ticket has one or more Attempts.
 _Avoid_: Run, session, try
 
 **Handoff commit**:
@@ -99,7 +99,7 @@ _Avoid_: Dispatcher, launcher
 
 **Pending launch**:
 A record the launch planner writes just before Orca creates the worktree, or just before Orca
-opens a tab in an existing one (a Review, or an Attempt after a grill). Its presence is the only
+opens a tab in an existing one (a Review, or an Attempt after a grill or diagnosis). Its presence is the only
 reason the wrapper routes a launch; the wrapper deletes it as it starts the Attempt or Review.
 _Avoid_: Launch request, queued launch
 

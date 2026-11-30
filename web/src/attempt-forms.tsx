@@ -47,6 +47,16 @@ export function reviewAction({ available, reason }: AttemptRow['review'], open: 
   return { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined };
 }
 
+/** Done, Escalate (disabled with the refusal when it can't) and Abandon: how an in-flight Attempt ends. */
+export function endActions({ escalation }: Pick<AttemptRow, 'escalation'>, open: (panel: Panel) => void): MenuAction[] {
+  const refused = escalation?.refused ?? null;
+  return [
+    { label: 'Done', onSelect: () => open('done') },
+    { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
+    { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+  ];
+}
+
 /** The open form for an Attempt, if any: the same one wherever the Attempt is acted on. */
 export function AttemptPanel({ attempt, panel, onClose }: { attempt: AttemptRow; panel: Panel | null; onClose: (message?: string) => void }) {
   switch (panel) {

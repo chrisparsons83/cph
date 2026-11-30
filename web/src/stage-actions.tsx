@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 
 import type { BoardTicket, PagePlanningRequest } from './api.ts';
-import { AttemptPanel, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
+import { AttemptPanel, endActions, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { SplitButton, type MainAction, type MenuAction } from './components/ui/split-button.tsx';
 import { routeName } from './display.ts';
 import { LaunchView } from './launch-view.tsx';
@@ -12,12 +12,12 @@ import { SessionNote } from './ticket-parts.tsx';
 export type Plan = (request: Omit<PagePlanningRequest, 'repo'>) => void;
 
 /** A Ticket as its card or its detail page has it; the detail of one off the board has no stage. */
-export type StageTicket = Omit<BoardTicket, 'stage'> & { stage: BoardTicket['stage'] | null };
+export type TicketWithStage = Omit<BoardTicket, 'stage'> & { stage: BoardTicket['stage'] | null };
 
 /** The forms a stage button opens that aren't about an Attempt. */
 type TicketForm = 'launch' | 'score';
 
-interface StageButton {
+interface TicketStageButton {
   main: MainAction;
   more?: MenuAction[];
   blocked?: string;
@@ -30,15 +30,15 @@ interface Openers {
 }
 
 /** Only an old merged Ticket leaves the board without a stage, and it is still Merged. */
-function stageOf({ stage, pr }: StageTicket): BoardTicket['stage'] | null {
+function ticketStageOf({ stage, pr }: TicketWithStage): BoardTicket['stage'] | null {
   return stage ?? (pr?.state === 'merged' ? 'merged' : null);
 }
 
 /** What each Ticket stage's button offers, or null when the stage has nothing to do. */
-function stageButton(ticket: StageTicket, open: Openers): StageButton | null {
+function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageButton | null {
   const { issue, attempt } = ticket;
   const mark = { label: 'Mark', onSelect: () => open.attempt('mark') };
-  switch (stageOf(ticket)) {
+  switch (ticketStageOf(ticket)) {
     case 'planning':
       return {
         main: { label: 'Grill', onSelect: () => open.plan({ button: 'grill-issue', issue }) },
@@ -53,15 +53,9 @@ function stageButton(ticket: StageTicket, open: Openers): StageButton | null {
       return { main: { label: 'Implement', onSelect: () => open.form('launch') } };
     case 'implementing': {
       if (attempt === null) return null;
-      const refused = attempt.escalation?.refused ?? null;
       return {
         main: reviewAction(attempt.review, open.attempt),
-        more: [
-          { label: 'Done', onSelect: () => open.attempt('done') },
-          { label: 'Escalate', onSelect: () => open.attempt('escalate'), disabled: refused !== null, title: refused ?? undefined },
-          { label: 'Abandon', onSelect: () => open.attempt('abandon'), destructive: true },
-          mark,
-        ],
+        more: [...endActions(attempt, open.attempt), mark],
       };
     }
     case 'in-review':
@@ -89,14 +83,14 @@ function stageButton(ticket: StageTicket, open: Openers): StageButton | null {
  * A Ticket's one stage button and whatever form it has open, the same on its card and its detail
  * page. The caller places the two, and remounts it when the Ticket changes stage or Attempt.
  */
-export function useStageActions(
-  ticket: StageTicket,
+export function useTicketStageActions(
+  ticket: TicketWithStage,
   { onPlan, onMessage }: { onPlan: Plan; onMessage: (message: string | null) => void },
 ): { button: ReactNode; panel: ReactNode } {
   const { panel, open, close } = useAttemptPanel(onMessage);
   const [form, setForm] = useState<TicketForm | null>(null);
-  const stage = stageOf(ticket);
-  const offered = stageButton(ticket, {
+  const stage = ticketStageOf(ticket);
+  const offered = ticketStageButton(ticket, {
     plan: onPlan,
     attempt: open,
     form: (next) => {

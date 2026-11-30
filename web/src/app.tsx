@@ -15,7 +15,7 @@ import {
 
 import { inFlightQuery, projectsQuery, recentQuery, type AttemptRow } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
-import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
+import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard, ProjectMaps } from './board.tsx';
@@ -369,6 +369,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
     }
   }, [hash, attempt.id]);
   const { inFlight } = attempt;
+  // Escalate stays enabled here: the in-flight list shows a refusal in the Escalate form itself.
   const actions: MenuAction[] = [];
   if (inFlight) {
     actions.push(
@@ -377,7 +378,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
     );
   }
-  actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !attempt.review.available, title: attempt.review.reason ?? undefined });
+  actions.push(reviewAction(attempt.review, open));
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
   return (
     <li

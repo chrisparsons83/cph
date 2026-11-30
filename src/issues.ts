@@ -3,7 +3,7 @@ import { CphError, NotFound } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { labelNames, readIssue } from './orca.js';
-import { isUnscored, pickTier, scoreFromLabels, sizeLabel, verifiableLabel, type Size } from './router.js';
+import { isUnscored, pickTier, scoreFromLabels, scoreLabelDiff, type CompleteScore, type Size } from './router.js';
 
 export interface IssueSummary {
   number: number;
@@ -216,16 +216,12 @@ export function ticketBuild(issue: Issue, config: Config): TicketBuild {
 export function writeScore(
   repo: string,
   number: number,
-  score: { size: Size; verifiable: boolean },
+  score: CompleteScore,
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): void {
   const { labels } = readIssue(repo, number, env, cwd);
-  const wanted = [sizeLabel(score.size), verifiableLabel(score.verifiable)];
-  const has = lowered(labels);
-  const add = wanted.filter((label) => !has.includes(label));
-  const remove = labels.filter((label) => isScoreLabel(label) && !wanted.includes(label.toLowerCase()));
-  editScoreLabels(repo, number, { add, remove }, env, cwd);
+  editScoreLabels(repo, number, scoreLabelDiff(labels, score), env, cwd);
 }
 
 /** Adds and removes an issue's score labels in one `gh issue edit`; nothing runs when both are empty. */
@@ -250,11 +246,6 @@ export function editScoreLabels(
     ...(remove.length === 0 ? [] : ['--remove-label', remove.join(',')]),
   ];
   runCommand('gh', ['issue', 'edit', String(number), '--repo', repo, ...flags], ghOptions);
-}
-
-function isScoreLabel(label: string): boolean {
-  const { size, verifiable } = scoreFromLabels([label]);
-  return size !== null || verifiable !== null;
 }
 
 /** The repo's open issues, by number, read through `gh`. */

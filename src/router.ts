@@ -47,6 +47,30 @@ export function verifiableLabel(verifiable: boolean): string {
   return `verifiable:${verifiable ? 'yes' : 'no'}`;
 }
 
+/** A score with both of the Router's inputs present: what the page's Score form writes. */
+export interface CompleteScore {
+  size: Size;
+  verifiable: boolean;
+}
+
+/**
+ * The score labels to add to an issue carrying `labels` so it says `score`, and those to take off
+ * because they say otherwise.
+ */
+export function scoreLabelDiff(labels: readonly string[], score: CompleteScore): { add: string[]; remove: string[] } {
+  const wanted = [sizeLabel(score.size), verifiableLabel(score.verifiable)];
+  const has = labels.map((label) => label.toLowerCase());
+  return {
+    add: wanted.filter((label) => !has.includes(label)),
+    remove: labels.filter((label) => isScoreLabel(label) && !wanted.includes(label.toLowerCase())),
+  };
+}
+
+function isScoreLabel(label: string): boolean {
+  const { size, verifiable } = scoreFromLabels([label]);
+  return size !== null || verifiable !== null;
+}
+
 /** Unscored: missing Size or Verifiable, so the rule table's default Tier is used. */
 export function isUnscored(score: Pick<TicketScore, 'size' | 'verifiable'>): boolean {
   return score.size === null || score.verifiable === null;

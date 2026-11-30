@@ -172,10 +172,10 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
  */
 function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.ProcessEnv): string | null {
   const projection = project(store.readEvents());
-  const shaping = projection.sessions
+  const handoffSession = projection.sessions
     .filter((session) => ownsTicketWorktree(session.kind) && session.repo === request.repo && session.issue === request.issue)
     .at(-1);
-  const worktree = shaping?.worktree ?? null;
+  const worktree = handoffSession?.worktree ?? null;
   if (worktree === null || !isWorktreeRoot(worktree, env)) {
     return null;
   }

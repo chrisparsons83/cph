@@ -1,6 +1,6 @@
 import { attemptPrNumbers, readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
 import { readIssueContent, writeScore, type IssueContent } from './issues.js';
-import { isSize, type Size } from './router.js';
+import { isSize, type CompleteScore } from './router.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
 import { NotRemovable, removeKeptWorktree } from './worktree-cleanup.js';
@@ -39,11 +39,9 @@ export function issueContentForPage(url: URL, context: Context): IssueContent {
 }
 
 /** What the page's Score form sends: both of the Router's inputs for one Ticket. */
-export interface PageScoreRequest {
+export interface PageScoreRequest extends CompleteScore {
   repo: string;
   issue: number;
-  size: Size;
-  verifiable: boolean;
 }
 
 /** `POST /api/score`: writes a Ticket's Size and Verifiable onto its issue. Nothing is logged. */

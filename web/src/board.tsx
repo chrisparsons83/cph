@@ -18,7 +18,7 @@ import { duration, relativeTime, repoParams, routeName } from './display.ts';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { useStageActions, type Plan } from './stage-actions.tsx';
+import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import {
   NEEDS_YOU_FLAGS,
   PrLine,
@@ -102,7 +102,7 @@ function TicketCard({
   onPlan: Plan;
   onMessage: (message: string | null) => void;
 }) {
-  const { button, panel } = useStageActions(ticket, { onPlan, onMessage });
+  const { button, panel } = useTicketStageActions(ticket, { onPlan, onMessage });
   const { stage, attempt, review, pr, elapsedMs } = ticket;
   const reviewing = stage === 'in-review' && review?.open === true ? review : null;
   /** The ended Attempt of a Ticket In review, while no Review is in flight. */

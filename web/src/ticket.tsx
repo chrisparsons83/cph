@@ -11,7 +11,7 @@ import {
   type TicketPlanningSession,
   type TicketReview,
 } from './api.ts';
-import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
+import { AttemptPanel, endActions, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
@@ -22,7 +22,7 @@ import { TicketPrList } from './ticket-prs.tsx';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { useStageActions, type Plan } from './stage-actions.tsx';
+import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, quotaCell, usd } from '../../src/report-format.ts';
 import { GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
@@ -100,7 +100,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
       <section aria-label="Actions" className="space-y-2">
         <h3 className="text-sm font-semibold">Actions</h3>
         {map === null ? (
-          <StageActions
+          <TicketStageActions
             key={`${ticket.stage}-${ticket.attempt?.id}`}
             ticket={ticket}
             onPlan={plan}
@@ -131,8 +131,8 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
 }
 
 /** The Ticket's stage button, as its board card has it, with the form it opens. */
-function StageActions({ ticket, onPlan, onMessage }: { ticket: TicketDetail; onPlan: Plan; onMessage: (message: string | null) => void }) {
-  const { button, panel } = useStageActions(ticket, { onPlan, onMessage });
+function TicketStageActions({ ticket, onPlan, onMessage }: { ticket: TicketDetail; onPlan: Plan; onMessage: (message: string | null) => void }) {
+  const { button, panel } = useTicketStageActions(ticket, { onPlan, onMessage });
   return (
     <>
       {button === null ? <p className="muted text-sm">No action applies to this Ticket right now.</p> : <div className="flex">{button}</div>}
@@ -263,15 +263,7 @@ function CostCells({ cost }: { cost: Cost }) {
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
   const { panel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { reason } = attempt.review;
-  const refused = attempt.escalation?.refused ?? null;
-  const actions: MenuAction[] = [];
-  if (attempt.inFlight) {
-    actions.push(
-      { label: 'Done', onSelect: () => open('done') },
-      { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
-      { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
-    );
-  }
+  const actions: MenuAction[] = attempt.inFlight ? endActions(attempt, open) : [];
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
   actions.push(reviewAction(attempt.review, open));
   return (
