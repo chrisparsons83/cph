@@ -198,7 +198,7 @@ export const STAGE_EDGE: Record<BoardTicket['stage'], string> = {
   merged: 'border-l-stage-merged',
 };
 
-/** A Grade's own colour: clean green, assisted amber, failed red. */
+/** A Grade's own colour: clean teal, assisted burnt orange, failed crimson. */
 export const GRADE_TEXT: Record<Grade, string> = { clean: 'text-success', assisted: 'text-warning', failed: 'text-destructive' };
 
 /** A Grade in its own colour. */
