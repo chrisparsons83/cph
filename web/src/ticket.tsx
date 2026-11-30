@@ -261,9 +261,9 @@ function CostCells({ cost }: { cost: Cost }) {
 
 /** One Attempt's row: its Route, Grade, end, Blame and elapsed time, its Review, and its forms. */
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
-  const { panel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
+  const { panel, open, close, done, doneError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { reason } = attempt.review;
-  const actions: MenuAction[] = attempt.inFlight ? endActions(attempt, open) : [];
+  const actions: MenuAction[] = attempt.inFlight ? endActions(attempt, open, done) : [];
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
   actions.push(reviewAction(attempt.review, open));
   return (
@@ -306,7 +306,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       <AttemptNeeds attempt={attempt} />
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
       {reason !== null && <p className="muted text-xs">{reason}</p>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} doneError={doneError} />
     </li>
   );
 }

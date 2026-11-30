@@ -35,7 +35,7 @@ function start(env: TestEnv, attempt: string, issue: number, ts: string, patch: 
 }
 
 function end(env: TestEnv, attempt: string, ts: string, patch: Record<string, unknown> = {}): void {
-  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', routeAgain: null, blame: null, ...patch });
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason: 'done', blame: null, ...patch });
 }
 
 interface ReportBody {
@@ -114,4 +114,19 @@ test('the report API refuses a window that is not a positive number of days', as
     const response = await ui.getJson(`api/report?days=${days}`);
     assert.equal(response.status, 400, `days=${days}`);
   }
+});
+
+test('old end and annotation events that carry route again still render the report', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_old', 7, ago(2));
+  end(env, 'att_old', ago(1.9), { reason: 'abandoned', routeAgain: true, blame: 'spec' });
+  append(env, 'attempt.annotated', ago(1.8), { attempt: 'att_old', routeAgain: false });
+
+  const ui = await env.startUi();
+  const response = await ui.getJson('api/report');
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const report = response.body as ReportBody;
+  assert.deepEqual(report.tickets.map((ticket) => ticket.ticket), ['acme/widgets#7']);
+  assert.doesNotMatch(JSON.stringify(report), /routeAgain/);
 });

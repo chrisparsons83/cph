@@ -33,7 +33,6 @@ function ended(attempt: string, ts: string, patch: Record<string, unknown> = {})
     attempt,
     via: 'menu',
     reason: 'done',
-    routeAgain: true,
     blame: null,
     ...patch,
   });
@@ -42,7 +41,7 @@ function ended(attempt: string, ts: string, patch: Record<string, unknown> = {})
 test('annotations override the end menu field by field, the newest annotation winning', () => {
   const { attempts } = project([
     started('att_1', '2026-11-20T09:00:00Z'),
-    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'done', routeAgain: true, blame: null }),
+    ended('att_1', '2026-11-20T10:00:00Z', { reason: 'done', blame: null }),
     event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_1', endReason: 'abandoned' }),
     event('attempt.annotated', '2026-11-20T12:00:00Z', { attempt: 'att_1', blame: 'spec', note: 'missing config format' }),
     event('attempt.annotated', '2026-11-20T13:00:00Z', { attempt: 'att_1', blame: 'environment' }),
@@ -50,9 +49,22 @@ test('annotations override the end menu field by field, the newest annotation wi
 
   const attempt = attempts[0];
   assert.equal(attempt?.endReason, 'abandoned');
-  assert.equal(attempt?.routeAgain, true);
   assert.equal(attempt?.blame, 'environment');
   assert.equal(attempt?.note, 'missing config format');
+});
+
+test('route again on old end and annotation events is ignored', () => {
+  const { attempts } = project([
+    started('att_old', '2026-11-20T09:00:00Z'),
+    ended('att_old', '2026-11-20T10:00:00Z', { reason: 'abandoned', routeAgain: true, blame: 'spec' }),
+    event('attempt.annotated', '2026-11-20T11:00:00Z', { attempt: 'att_old', routeAgain: false }),
+  ]);
+
+  const attempt = attempts[0];
+  assert.equal(attempt?.endReason, 'abandoned');
+  assert.equal(attempt?.blame, 'spec');
+  assert.ok(!('routeAgain' in (attempt ?? {})));
+  assert.ok(!('routeAgain' in (attempt?.annotations ?? {})));
 });
 
 test('an Off-Ladder Attempt has no Tier and is kept apart from Tier results', () => {
@@ -88,7 +100,7 @@ test('an Attempt not yet ended is open, with no end reason and nothing to mark',
 test('an Attempt ended by closing the tab is unmarked until an annotation gives its end reason', () => {
   const closed = [
     started('att_tab', '2026-11-20T09:00:00Z'),
-    ended('att_tab', '2026-11-20T10:00:00Z', { via: 'sighup', reason: null, routeAgain: null, blame: null }),
+    ended('att_tab', '2026-11-20T10:00:00Z', { via: 'sighup', reason: null, blame: null }),
   ];
 
   const before = project(closed).attempts[0];

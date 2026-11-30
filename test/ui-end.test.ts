@@ -52,7 +52,6 @@ function seedEnded(env: TestEnv, attempt: string, via: string, reason: string | 
     attempt,
     via,
     reason,
-    routeAgain: null,
     blame: null,
   });
 }
@@ -61,13 +60,13 @@ function eventsOf(env: TestEnv): Event[] {
   return env.events() as Event[];
 }
 
-test('done from the page ends the Attempt via page with the optional answers', async (t) => {
+test('done from the page ends the Attempt via page with no Blame', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   seedStarted(env, 'att_one');
 
   const ui = await env.startUi();
-  const ended = await ui.postJson('api/end', { attempt: 'att_one', reason: 'done', routeAgain: true, blame: null });
+  const ended = await ui.postJson('api/end', { attempt: 'att_one', reason: 'done' });
 
   assert.equal(ended.status, 200, JSON.stringify(ended.body));
   const [, end, ...rest] = eventsOf(env);
@@ -76,7 +75,6 @@ test('done from the page ends the Attempt via page with the optional answers', a
   assert.equal(end?.attempt, 'att_one');
   assert.equal(end?.['via'], 'page');
   assert.equal(end?.['reason'], 'done');
-  assert.equal(end?.['routeAgain'], true);
   assert.equal(end?.['blame'], null);
 
   const inFlight = (await ui.getJson('api/in-flight')).body as { attempts: unknown[] };
@@ -95,7 +93,6 @@ test('abandon from the page records the Blame, and an ended or unknown Attempt i
   assert.equal(end?.['via'], 'page');
   assert.equal(end?.['reason'], 'abandoned');
   assert.equal(end?.['blame'], 'spec');
-  assert.equal(end?.['routeAgain'], null);
 
   const again = await ui.postJson('api/end', { attempt: 'att_one', reason: 'done' });
   assert.equal(again.status, 400);
@@ -198,7 +195,6 @@ test('the mark form writes attempt.annotated with the fields given and nothing e
   const marked = await ui.postJson('api/mark', {
     attempt: 'att_one',
     endReason: 'done',
-    routeAgain: false,
     blame: 'environment',
     note: '  flaky test runner  ',
   });
@@ -210,7 +206,6 @@ test('the mark form writes attempt.annotated with the fields given and nothing e
     type: 'attempt.annotated',
     attempt: 'att_one',
     endReason: 'done',
-    routeAgain: false,
     blame: 'environment',
     note: 'flaky test runner',
   });
@@ -224,7 +219,6 @@ test('the mark form writes attempt.annotated with the fields given and nothing e
     { attempt: 'att_one' },
     { attempt: 'att_nope', endReason: 'done' },
     { attempt: 'att_one', endReason: 'finished' },
-    { attempt: 'att_one', routeAgain: 'yes' },
   ]) {
     assert.equal((await ui.postJson('api/mark', body)).status, 400, JSON.stringify(body));
   }
@@ -275,7 +269,6 @@ test('an Attempt ended by an annotation alone is ended on the page, not in fligh
     endReason: string | null;
     escalation: unknown;
     needsMark: boolean;
-    routeAgain: boolean | null;
     blame: string | null;
     note: string | null;
   }
@@ -288,7 +281,7 @@ test('an Attempt ended by an annotation alone is ended on the page, not in fligh
   assert.equal(row.needsMark, false);
   // The mark form starts from the recorded end.
   assert.equal(row.endReason, 'done');
-  assert.equal(row.routeAgain, null);
+  assert.ok(!('routeAgain' in row));
   assert.equal(row.blame, 'route');
   assert.equal(row.note, 'ended outside the end menu');
 });

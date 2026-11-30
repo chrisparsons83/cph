@@ -305,7 +305,6 @@ test('after an abandon with Blame = spec, the pick API starts on the carried Tie
     attempt: 'att_one',
     via: 'cph abandon',
     reason: 'abandoned',
-    routeAgain: null,
     blame: 'spec',
   });
 

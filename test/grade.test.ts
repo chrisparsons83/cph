@@ -51,7 +51,7 @@ async function attempt(
   new SessionFixture(env.claudeConfig, worktree).human(ago(1.99), `build ticket ${issue}`).said(ago(1.98), said).write();
   await env.runCli(['collect']);
   if (end !== null) {
-    append(env, 'attempt.ended', ago(1.9), { attempt: id, via: 'menu', reason: 'done', routeAgain: null, blame: null, ...end });
+    append(env, 'attempt.ended', ago(1.9), { attempt: id, via: 'menu', reason: 'done', blame: null, ...end });
   }
 }
 

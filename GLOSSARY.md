@@ -1,6 +1,6 @@
-# Model Router
+# cph
 
-Picks which coding harness and model should do a piece of coding work, and records how that choice turned out so the picking can improve over time.
+Moves coding work through Planning and Build, picks which coding harness and model does each piece, and records how that choice turned out so the picking can improve over time.
 
 ## Language
 

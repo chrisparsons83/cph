@@ -13,12 +13,12 @@ interface Event {
   [field: string]: unknown;
 }
 
-test('the end menu records the reason, route again and Blame once the Harness exits', async (t) => {
+test('the end menu records abandon and its Blame once the Harness exits', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
   await env.planLaunch();
-  const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['a', 'n', 's'] });
+  const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['a', 's'] });
   assert.equal(result.code, 0, result.output);
 
   const [started, ended, ...rest] = events(env);
@@ -29,29 +29,48 @@ test('the end menu records the reason, route again and Blame once the Harness ex
     attempt: started?.attempt,
     reason: 'abandoned',
     via: 'menu',
-    routeAgain: false,
     blame: 'spec',
   });
 });
 
-test('skipped end-menu questions are recorded as null', async (t) => {
+test('a skipped Blame on abandon is recorded as null', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
   await env.planLaunch();
-  const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['d', '\r', 'q'] });
+  const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: ['a', 'q'] });
   assert.equal(result.code, 0, result.output);
 
   const [started, ended] = events(env);
   assert.deepEqual(endFields(ended), {
     type: 'attempt.ended',
     attempt: started?.attempt,
-    reason: 'done',
+    reason: 'abandoned',
     via: 'menu',
-    routeAgain: null,
     blame: null,
   });
 });
+
+for (const [label, key] of [['Enter', '\r'], ['a newline', '\n'], ['d', 'd']] as const) {
+  test(`${label} at the end menu records done with no further questions`, async (t) => {
+    const env = createTestEnv();
+    t.after(() => env.cleanup());
+
+    await env.planLaunch();
+    const result = await env.runWrapper({ args: ORCA_ARGS, endMenuKeys: [key] });
+    assert.equal(result.code, 0, result.output);
+    assert.doesNotMatch(result.output, END_MENU_PROMPTS[1]!);
+
+    const [started, ended] = events(env);
+    assert.deepEqual(endFields(ended), {
+      type: 'attempt.ended',
+      attempt: started?.attempt,
+      reason: 'done',
+      via: 'menu',
+      blame: null,
+    });
+  });
+}
 
 test('the end menu ignores keys that are not an end reason', async (t) => {
   const env = createTestEnv();
@@ -61,17 +80,14 @@ test('the end menu ignores keys that are not an end reason', async (t) => {
   const session = env.startWrapper({ args: ORCA_ARGS });
   await session.waitFor(END_MENU_PROMPTS[0]!);
   session.type('z');
-  session.type('d');
+  session.type('a');
   await session.waitFor(END_MENU_PROMPTS[1]!);
-  session.type('y');
-  await session.waitFor(END_MENU_PROMPTS[2]!);
   session.type('r');
   const result = await session.exited;
   assert.equal(result.code, 0, result.output);
 
   const ended = events(env)[1];
-  assert.equal(ended?.['reason'], 'done');
-  assert.equal(ended?.['routeAgain'], true);
+  assert.equal(ended?.['reason'], 'abandoned');
   assert.equal(ended?.['blame'], 'route');
 });
 
@@ -104,7 +120,6 @@ test('closing the tab at the end menu records the end with no reason and asks no
     attempt: started?.attempt,
     reason: null,
     via: 'sighup',
-    routeAgain: null,
     blame: null,
   });
 });
@@ -153,7 +168,6 @@ test('cph done from the worktree ends the running Attempt, and the end menu is s
     attempt: started?.attempt,
     reason: 'done',
     via: 'cph done',
-    routeAgain: null,
     blame: null,
   });
 });
@@ -195,7 +209,6 @@ test('cph abandon --blame finds the newest Attempt from a subdirectory of its wo
     attempt: 'att_new',
     reason: 'abandoned',
     via: 'cph abandon',
-    routeAgain: null,
     blame: 'environment',
   });
 });
@@ -235,7 +248,6 @@ test('cph done refuses an Attempt that has already ended and points at cph mark'
     attempt: 'att_one',
     reason: null,
     via: 'sighup',
-    routeAgain: null,
     blame: null,
   });
 
@@ -274,8 +286,6 @@ test('cph mark appends a correction and leaves earlier lines untouched', async (
     attempt,
     '--reason',
     'abandoned',
-    '--route-again',
-    'no',
     '--blame',
     'spec',
     '--note',
@@ -291,7 +301,6 @@ test('cph mark appends a correction and leaves earlier lines untouched', async (
     type: 'attempt.annotated',
     attempt,
     endReason: 'abandoned',
-    routeAgain: false,
     blame: 'spec',
     note: 'spec missed the migration',
   });
@@ -303,7 +312,7 @@ test('cph mark records only the fields given, so later marks leave earlier field
   seedStarted(env, 'att_one', join(env.root, 'gone'));
 
   assert.equal((await env.runCli(['mark', 'att_one', '--blame', 'spec'])).code, 0);
-  assert.equal((await env.runCli(['mark', 'att_one', '--reason=done', '--route-again', 'yes'])).code, 0);
+  assert.equal((await env.runCli(['mark', 'att_one', '--reason=done'])).code, 0);
 
   const [, first, second] = events(env);
   assert.deepEqual(endFields(first), { type: 'attempt.annotated', attempt: 'att_one', blame: 'spec' });
@@ -311,7 +320,6 @@ test('cph mark records only the fields given, so later marks leave earlier field
     type: 'attempt.annotated',
     attempt: 'att_one',
     endReason: 'done',
-    routeAgain: true,
   });
 });
 
@@ -328,9 +336,9 @@ test('cph mark refuses an unknown Attempt, a bad value or nothing to record', as
   assert.equal(badReason.code, 1);
   assert.match(badReason.output, /done, escalated or abandoned/);
 
-  const badAgain = await env.runCli(['mark', 'att_one', '--route-again', 'maybe']);
-  assert.equal(badAgain.code, 1);
-  assert.match(badAgain.output, /yes or no/);
+  const routeAgain = await env.runCli(['mark', 'att_one', '--route-again', 'yes']);
+  assert.equal(routeAgain.code, 1);
+  assert.match(routeAgain.output, /Unknown option '--route-again'/);
 
   const nothing = await env.runCli(['mark', 'att_one']);
   assert.equal(nothing.code, 1);

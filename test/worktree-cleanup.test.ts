@@ -102,7 +102,7 @@ function attempt(
   });
   const reason = options.reason === undefined ? 'done' : options.reason;
   if (reason !== null) {
-    append(env, 'attempt.ended', ago(startedAt - 0.1), { attempt: id, via: 'menu', reason, routeAgain: null, blame: null });
+    append(env, 'attempt.ended', ago(startedAt - 0.1), { attempt: id, via: 'menu', reason, blame: null });
   }
   const prState = options.prState === undefined ? 'merged' : options.prState;
   if (prState !== null) {

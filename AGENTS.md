@@ -1,6 +1,6 @@
 # cph
 
-A model router for an AI coding workflow: picks which harness + model should handle a piece of coding work, and logs outcomes so routing can be backtested and improved. Domain vocabulary lives in `GLOSSARY.md`.
+Moves issues through the agent-skills workflow (Planning → Build → Review → PR) from one page, picking which harness + model runs each piece of work and logging outcomes so that routing can be backtested and improved. Domain vocabulary lives in `GLOSSARY.md`.
 
 ## Agent skills
 

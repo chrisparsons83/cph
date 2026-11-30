@@ -10,7 +10,6 @@ import {
   type AttemptRow,
   type Blame,
   type EndReason,
-  type PageEndReason,
   type PageReviewResult,
 } from './api.ts';
 import { Button } from './components/ui/button.tsx';
@@ -20,17 +19,27 @@ import type { MenuAction } from './components/ui/split-button.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 
 /** The action whose form is open under an Attempt. */
-export type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
+export type Panel = 'review' | 'abandon' | 'escalate' | 'mark';
 
 /**
- * Which of an Attempt's forms is open, in a list row or on a board card. Opening or closing one
- * replaces the page's message about the last action.
+ * Which of an Attempt's forms is open, in a list row or on a board card, and Done, which needs no
+ * form and ends the Attempt at once. Opening or closing a form, or choosing Done, replaces the
+ * page's message about the last action.
  */
 export function useAttemptPanel(onMessage: (message: string | null) => void, initial: Panel | null = null) {
+  const invalidate = useInvalidateAfterAction();
   const [panel, setPanel] = useState<Panel | null>(initial);
+  const end = useMutation({ mutationFn: endAttempt, onSuccess: () => invalidate() });
   return {
     panel,
     setPanel,
+    /** Why the last Done failed, shown where the Attempt's forms open. */
+    doneError: end.error,
+    done(attempt: string) {
+      onMessage(null);
+      setPanel(null);
+      end.mutate({ attempt, reason: 'done' });
+    },
     open(next: Panel) {
       onMessage(null);
       setPanel(panel === next ? null : next);
@@ -48,25 +57,38 @@ export function reviewAction({ available, reason }: AttemptRow['review'], open: 
 }
 
 /** Done, Escalate (disabled with the refusal when it can't) and Abandon: how an in-flight Attempt ends. */
-export function endActions({ escalation }: Pick<AttemptRow, 'escalation'>, open: (panel: Panel) => void): MenuAction[] {
+export function endActions(
+  { id, escalation }: Pick<AttemptRow, 'id' | 'escalation'>,
+  open: (panel: Panel) => void,
+  done: (attempt: string) => void,
+): MenuAction[] {
   const refused = escalation?.refused ?? null;
   return [
-    { label: 'Done', onSelect: () => open('done') },
+    { label: 'Done', onSelect: () => done(id) },
     { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
     { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
   ];
 }
 
-/** The open form for an Attempt, if any: the same one wherever the Attempt is acted on. */
-export function AttemptPanel({ attempt, panel, onClose }: { attempt: AttemptRow; panel: Panel | null; onClose: (message?: string) => void }) {
+/** The open form for an Attempt, if any, or why Done failed: the same wherever the Attempt is acted on. */
+export function AttemptPanel({
+  attempt,
+  panel,
+  onClose,
+  doneError = null,
+}: {
+  attempt: AttemptRow;
+  panel: Panel | null;
+  onClose: (message?: string) => void;
+  doneError?: Error | null;
+}) {
   switch (panel) {
     case null:
-      return null;
+      return doneError === null ? null : <p className="danger text-xs">{doneError.message}</p>;
     case 'review':
       return <ReviewView attempt={attempt} onCancel={() => onClose()} onLaunched={(result) => onClose(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />;
-    case 'done':
     case 'abandon':
-      return <EndView key={panel} attempt={attempt} reason={panel === 'done' ? 'done' : 'abandoned'} onCancel={() => onClose()} onEnded={() => onClose()} />;
+      return <AbandonView attempt={attempt} onCancel={() => onClose()} onEnded={() => onClose()} />;
     case 'escalate':
       return <EscalateView attempt={attempt} onCancel={() => onClose()} onEscalated={(toTier) => onClose(`Escalated to ${toTier}. Opening in Orca…`)} />;
     case 'mark':
@@ -76,16 +98,6 @@ export function AttemptPanel({ attempt, panel, onClose }: { attempt: AttemptRow;
 
 const BLAMES: Blame[] = ['route', 'spec', 'environment'];
 const END_REASONS: EndReason[] = ['done', 'escalated', 'abandoned'];
-
-function RouteAgainSelect({ value, onChange }: { value: boolean | null; onChange: (value: boolean | null) => void }) {
-  return (
-    <NativeSelect aria-label="Route again" value={value === null ? '' : value ? 'yes' : 'no'} onChange={(event) => onChange(event.target.value === '' ? null : event.target.value === 'yes')}>
-      <option value="">Route again?</option>
-      <option value="yes">route again: yes</option>
-      <option value="no">route again: no</option>
-    </NativeSelect>
-  );
-}
 
 function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (value: Blame | null) => void }) {
   return (
@@ -100,10 +112,9 @@ function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (valu
   );
 }
 
-/** Done or abandon, with the optional "route again?" and Blame the end menu asks. */
-function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; reason: PageEndReason; onCancel: () => void; onEnded: () => void }) {
+/** Abandon, with the optional Blame the end menu asks. */
+function AbandonView({ attempt, onCancel, onEnded }: { attempt: AttemptRow; onCancel: () => void; onEnded: () => void }) {
   const invalidate = useInvalidateAfterAction();
-  const [routeAgain, setRouteAgain] = useState<boolean | null>(null);
   const [blame, setBlame] = useState<Blame | null>(null);
   const end = useMutation({
     mutationFn: endAttempt,
@@ -117,13 +128,12 @@ function EndView({ attempt, reason, onCancel, onEnded }: { attempt: AttemptRow; 
       className="panel"
       onSubmit={(event) => {
         event.preventDefault();
-        end.mutate({ attempt: attempt.id, reason, routeAgain, blame });
+        end.mutate({ attempt: attempt.id, reason: 'abandoned', blame });
       }}
     >
-      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
       <BlameSelect value={blame} onChange={setBlame} />
-      <Button type="submit" size="sm" aria-label={`End as ${reason}`} disabled={end.isPending}>
-        {reason === 'done' ? 'Done' : 'Abandon'}
+      <Button type="submit" size="sm" aria-label="End as abandoned" disabled={end.isPending}>
+        Abandon
       </Button>
       <Button type="button" variant="link" size="sm" onClick={onCancel}>
         Cancel
@@ -188,7 +198,6 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
 function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCancel: () => void; onMarked: () => void }) {
   const invalidate = useInvalidateAfterAction();
   const [endReason, setEndReason] = useState<EndReason | null>(attempt.endReason);
-  const [routeAgain, setRouteAgain] = useState<boolean | null>(attempt.routeAgain);
   const [blame, setBlame] = useState<Blame | null>(attempt.blame);
   const [note, setNote] = useState(attempt.note ?? '');
   const mark = useMutation({
@@ -200,7 +209,6 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
   });
   const changes = {
     ...(endReason !== attempt.endReason && endReason !== null ? { endReason } : {}),
-    ...(routeAgain !== attempt.routeAgain && routeAgain !== null ? { routeAgain } : {}),
     ...(blame !== attempt.blame && blame !== null ? { blame } : {}),
     ...(note.trim() !== (attempt.note ?? '') && note.trim() !== '' ? { note: note.trim() } : {}),
   };
@@ -220,7 +228,6 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
           </option>
         ))}
       </NativeSelect>
-      <RouteAgainSelect value={routeAgain} onChange={setRouteAgain} />
       <BlameSelect value={blame} onChange={setBlame} />
       <Input aria-label="Note" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} />
       <Button type="submit" size="sm" aria-label="Save mark" disabled={mark.isPending || Object.keys(changes).length === 0}>

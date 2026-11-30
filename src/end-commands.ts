@@ -66,7 +66,7 @@ function endFromShell(context: CommandContext, reason: EndReason, via: EndVia, b
   const store = new EventStore({ env: context.env });
   const attempt = currentAttempt(store, context);
 
-  recordEnd(store, attempt, via, { reason, routeAgain: null, blame });
+  recordEnd(store, attempt, via, { reason, blame });
   context.stdout.write(`${attempt}: ${reason}\n`);
   return 0;
 }
@@ -91,7 +91,7 @@ function currentAttempt(store: EventStore, context: CommandContext): string {
 }
 
 /**
- * `cph mark <id> [--reason …] [--route-again yes|no] [--blame …] [--note …]`: appends an
+ * `cph mark <id> [--reason …] [--blame …] [--note …]`: appends an
  * `attempt.annotated` correction. Fields left out are null; earlier lines are never touched.
  */
 export function runMark(args: string[], context: CommandContext): number {
@@ -101,7 +101,6 @@ export function runMark(args: string[], context: CommandContext): number {
     strict: true,
     options: {
       reason: { type: 'string' },
-      'route-again': { type: 'string' },
       blame: { type: 'string' },
       note: { type: 'string' },
     },
@@ -109,15 +108,12 @@ export function runMark(args: string[], context: CommandContext): number {
 
   const [attempt, ...extra] = positionals;
   if (attempt === undefined || extra.length > 0) {
-    throw new CphError('usage: cph mark <attempt id> [--reason …] [--route-again yes|no] [--blame …] [--note …]');
+    throw new CphError('usage: cph mark <attempt id> [--reason …] [--blame …] [--note …]');
   }
 
   const event: AnnotatedEvent = { type: 'attempt.annotated', attempt };
   if (values.reason !== undefined) {
     event.endReason = parseChoice(values.reason, END_REASONS, 'the end reason');
-  }
-  if (values['route-again'] !== undefined) {
-    event.routeAgain = parseChoice(values['route-again'], YES_NO, '--route-again') === 'yes';
   }
   if (values.blame !== undefined) {
     event.blame = parseChoice(values.blame, BLAMES, 'Blame');
@@ -126,14 +122,12 @@ export function runMark(args: string[], context: CommandContext): number {
     event.note = values.note;
   }
   if (Object.keys(event).length === 2) {
-    throw new CphError('nothing to record; give --reason, --route-again, --blame or --note');
+    throw new CphError('nothing to record; give --reason, --blame or --note');
   }
   recordAnnotation(new EventStore({ env: context.env }), event);
   context.stdout.write(`${attempt}: marked\n`);
   return 0;
 }
-
-const YES_NO = ['yes', 'no'] as const;
 
 /** Checks a flag value against its allowed choices, naming them all when it doesn't match. */
 function parseChoice<T extends string>(value: string, choices: readonly T[], label: string): T {

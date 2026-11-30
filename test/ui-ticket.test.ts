@@ -35,7 +35,7 @@ function started(env: TestEnv, attempt: string, issue: number, ts: string, patch
 }
 
 function ended(env: TestEnv, attempt: string, ts: string, reason: string, blame: string | null = null): void {
-  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason, routeAgain: null, blame });
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason, blame });
 }
 
 /** A collected Attempt snapshot whose PR is in `state`. */

@@ -31,7 +31,7 @@ function start(env: TestEnv, attempt: string, ts: string, patch: Record<string, 
 }
 
 function end(env: TestEnv, attempt: string, ts: string, reason: string | null = 'done'): void {
-  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason, routeAgain: null, blame: null });
+  append(env, 'attempt.ended', ts, { attempt, via: 'menu', reason, blame: null });
 }
 
 const T0 = Date.parse('2026-11-20T10:05:00.000Z');

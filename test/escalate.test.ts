@@ -117,7 +117,7 @@ test('an Attempt that already ended is not escalated again', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   seedStarted(env, 'att_one', 'haiku-high');
-  env.appendEvent({ v: 1, id: 'evt_end', ts: '2026-11-22T10:00:00Z', type: 'attempt.ended', attempt: 'att_one', via: 'cph done', reason: 'done', routeAgain: null, blame: null });
+  env.appendEvent({ v: 1, id: 'evt_end', ts: '2026-11-22T10:00:00Z', type: 'attempt.ended', attempt: 'att_one', via: 'cph done', reason: 'done', blame: null });
 
   const result = await env.runCli(['escalate']);
   assert.equal(result.code, 1);
@@ -159,7 +159,6 @@ function seedEnded(env: TestEnv, attempt: string, reason: string, blame: string 
     attempt,
     via: reason === 'abandoned' ? 'cph abandon' : 'cph done',
     reason,
-    routeAgain: null,
     blame,
   });
 }
@@ -273,13 +272,12 @@ test('the end menu escalates one Tier up with the typed note and asks nothing mo
   session.type('tests fail\r');
   const result = await session.exited;
   assert.equal(result.code, 0, result.output);
-  assert.doesNotMatch(result.output, /Route again\?|Blame\?/);
+  assert.doesNotMatch(result.output, /Blame\?/);
 
   const started = eventsOf(env).find((event) => event.type === 'attempt.started');
   const ended = eventsOf(env).find((event) => event.type === 'attempt.ended');
   assert.equal(ended?.['reason'], 'escalated');
   assert.equal(ended?.['via'], 'menu');
-  assert.equal(ended?.['routeAgain'], null);
   assert.equal(ended?.['blame'], null);
   assert.equal(ended?.attempt, started?.attempt);
 
@@ -316,11 +314,7 @@ test('the end menu refuses escalation from the top Tier with a message and keeps
   await session.waitFor(/\[e\]scalate/);
   session.type('e');
   await session.waitFor(/no higher Tier to escalate to/);
-  session.type('d');
-  await session.waitFor(/Route again\?/);
-  session.type('x');
-  await session.waitFor(/Blame\?/);
-  session.type('x');
+  session.type('\r');
   const result = await session.exited;
   assert.equal(result.code, 0, result.output);
 

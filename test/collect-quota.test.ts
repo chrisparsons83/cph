@@ -197,7 +197,7 @@ test('a Review holds the Claude quota over its own window', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   start(env, 'att_1', at(0));
-  append(env, 'attempt.ended', at(10), { attempt: 'att_1', via: 'menu', reason: 'done', routeAgain: null, blame: null });
+  append(env, 'attempt.ended', at(10), { attempt: 'att_1', via: 'menu', reason: 'done', blame: null });
   append(env, 'review.started', at(20), {
     review: 'rev_1',
     attempt: 'att_1',
