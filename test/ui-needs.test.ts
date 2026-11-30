@@ -444,7 +444,7 @@ test('a Retro session\'s usage has its own Report line and is never Planning, Ti
   assert.deepEqual(body.maps, []);
 
   const text = await env.runCli(['report']);
-  assert.match(text.output, /Planning: 0 sessions .*\nRetros: 1 session · 150 tokens · 7d quota - · ~\$1\.25 notional/);
+  assert.match(text.output, /Planning: 0 sessions .*\nRetros: 1 session · 150 tokens · ~7d quota - · ~\$1\.25 notional/);
   const server = await ui(t, env);
   const ticket = (await server.getJson('api/ticket?repo=acme/widgets&issue=7')).body as { cost: { total: { notionalCostUSD: number } }; planning: unknown[] };
   assert.equal(ticket.cost?.total.notionalCostUSD, 0);

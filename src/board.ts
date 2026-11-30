@@ -27,6 +27,7 @@ import {
   openRetroCandidate,
   prState,
   project,
+  projectWithQuota,
   reviewBlocker,
   rowName,
   type CostBreakdown,
@@ -327,8 +328,9 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
 function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: number): BoardState {
   const config = configFromEnv(env);
   const open = readOpenIssues(repo, env, cwd);
-  const events = new EventStore({ env }).readEvents();
-  const projection = project(events);
+  const store = new EventStore({ env });
+  const events = store.readEvents();
+  const projection = projectWithQuota(events, store);
   const histories = attemptsByIssue(repo, projection);
 
   // A merge usually closes its issue, so every closed one that may still be shown is asked for in

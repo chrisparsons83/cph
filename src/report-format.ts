@@ -20,6 +20,8 @@ export function parseWindowDays(value: string | null | undefined): number | null
 export const usd = (value: number): string => `$${value.toFixed(2)}`;
 export const notional = (value: number): string => `~$${value.toFixed(2)}`;
 export const quotaCell = (pct: number | null): string => (pct === null ? '-' : `${pct.toFixed(1)}%`);
+/** Heads every 7d quota figure; the `~` says it is the Quota estimate wherever one could be made. */
+export const QUOTA_LABEL = '~7d quota';
 
 /** Printed under the Tier table: the two kinds of dollar are never added together. */
 export const DOLLARS_NOTE =
@@ -31,7 +33,7 @@ export function graderText(grader: GraderLine, priceTable: ReportModel['priceTab
     grader.agreementRate === null
       ? 'nothing to compare yet'
       : `agreed on ${grader.agreed} of ${grader.compared} (${Math.round(grader.agreementRate * 100)}%)`;
-  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · 7d quota ${quotaCell(grader.sevenDayPct)} · ${notional(grader.notionalCostUSD)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
+  return `Grader: ${agreement} · ${plural(grader.runs, 'run')} · ${QUOTA_LABEL} ${quotaCell(grader.sevenDayPct)} · ${notional(grader.notionalCostUSD)} notional · price table v${priceTable.version} (checked ${priceTable.checkedOn})`;
 }
 
 /** The Planning line: what Planning sessions cost, kept apart from every Attempt figure. */
@@ -50,5 +52,5 @@ export function retrosText(retros: UsageLine): string {
 }
 
 function usageText(line: UsageLine): string {
-  return `${line.tokens.toLocaleString('en-US')} tokens · 7d quota ${quotaCell(line.sevenDayPct)} · ${notional(line.notionalCostUSD)} notional`;
+  return `${line.tokens.toLocaleString('en-US')} tokens · ${QUOTA_LABEL} ${quotaCell(line.sevenDayPct)} · ${notional(line.notionalCostUSD)} notional`;
 }

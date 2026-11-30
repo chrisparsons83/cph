@@ -2,7 +2,8 @@ import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
 import { ATTEMPT_KINDS, isPlanningKind, type AttemptKind, type BuildKind, type PlanningKind } from './pending.js';
-import type { StoredEvent } from './store.js';
+import { fitQuota, readSamples, type QuotaRates } from './quota.js';
+import type { EventStore, StoredEvent } from './store.js';
 import { plural } from './text.js';
 import type { ReviewResult } from './transcripts.js';
 import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
@@ -217,12 +218,19 @@ export interface Projection {
   retros: ProjectedRetro[];
   /** Every conversation recorded for its usage alone: Planning sessions, then Retro sessions. */
   recordedSessions: Array<ProjectedSession | ProjectedRetro>;
-  graderRuns: StoredEvent[];
+  graderRuns: ProjectedGraderRun[];
+}
+
+/** One `cph grade` run, with what it cost. */
+export interface ProjectedGraderRun {
+  ts: string;
+  cost: Cost;
 }
 
 const ANNOTATED_FIELDS = ['endReason', 'routeAgain', 'blame', 'note'] as const;
 
-export function project(events: readonly StoredEvent[]): Projection {
+/** `rates` turns each notional cost into a Quota estimate; without it quota figures are the measured ones. */
+export function project(events: readonly StoredEvent[], rates: QuotaRates | null = null): Projection {
   const attempts = new Map<string, ProjectedAttempt>();
   const tickets = new Map<string, ProjectedTicket>();
   const graderRuns = new Map<string, StoredEvent>();
@@ -418,7 +426,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.commitsUncertain = commitSplitUncertain(attempt.observed);
     attempt.grade = attempt.open ? null : gradeV1(attempt);
     attempt.effectiveBlame = effectiveBlame(attempt);
-    attempt.cost = costOf(attempt.observed);
+    attempt.cost = costOf(attempt.observed, rates);
     attempt.resolvedModel = resolvedModelOf(attempt.observed);
     if (attempt.worktreeRemoved !== null) attempt.worktreeKept = null;
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
@@ -427,7 +435,7 @@ export function project(events: readonly StoredEvent[]): Projection {
   for (const session of [...sessions.values(), ...retros.values()]) {
     const { ended, observed } = session;
     session.settled = ended !== null && observed !== null && observed.ts >= ended.ts;
-    session.cost = costOf(session.observed);
+    session.cost = costOf(session.observed, rates);
   }
 
   for (const retro of retros.values()) {
@@ -451,7 +459,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     review.commitsUncertain = commitSplitUncertain(review.observed);
     review.grade = review.open ? null : gradeEvidence(review.observed, review.commitsUncertain);
     review.reviewResult = reviewResultOf(review.observed);
-    review.cost = costOf(review.observed);
+    review.cost = costOf(review.observed, rates);
   }
 
   // The first Review started for an Attempt is its Review; there is never meant to be a second.
@@ -495,8 +503,13 @@ export function project(events: readonly StoredEvent[]): Projection {
     sessions: [...sessions.values()],
     retros: [...retros.values()],
     recordedSessions,
-    graderRuns: [...graderRuns.values()],
+    graderRuns: [...graderRuns.values()].map((run) => ({ ts: run.ts, cost: costOf(run, rates) })),
   };
+}
+
+/** Projects already-read events with the Quota rates the store's samples fit. */
+export function projectWithQuota(events: readonly StoredEvent[], store: EventStore): Projection {
+  return project(events, fitQuota(readSamples(store)));
 }
 
 /** What a `session.started` or `retro.started` event says of the conversation it opens. */

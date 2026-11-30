@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 
-import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
+import { appendHalfPointPerDollarSamples, createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -316,6 +316,26 @@ test('the detail endpoint gives each Planning session, Attempt and Review its co
   assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_8', 'triage', 0.5]]);
   assert.equal(ticket.attempts[0]?.cost.notionalCostUSD, 1);
   assert.equal(ticket.attempts[0]?.reviewRun?.cost.notionalCostUSD, 0.4);
+});
+
+test("the detail endpoint's quota figures are Quota estimates once a 7d rate can be fitted", async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(8, ['ready-for-agent', 'size:s', 'verifiable:yes'])]);
+  appendHalfPointPerDollarSamples(env);
+  started(env, 'att_8', 8, ago(3));
+  ended(env, 'att_8', ago(2.9), 'done');
+  append(env, 'attempt.observed', ago(2.8), {
+    attempt: 'att_8',
+    transcripts: [{ path: '/transcripts/att_8.jsonl', sha256: 'x', subagent: false }],
+    tokens: [],
+    notionalCostUSD: 3,
+    quota: null,
+    pr: { number: 80, url: 'https://github.com/acme/widgets/pull/80', state: 'merged', mergedAt: ago(2.8), mergeSha: 'abc' },
+  });
+
+  const ticket = await readTicket(await env.startUi(), 8);
+
+  assert.deepEqual([ticket.attempts[0]?.cost.sevenDayPct, ticket.cost.total.sevenDayPct], [1.5, 1.5]);
 });
 
 test("a diagnose session's cost is part of the Ticket cost's Planning part, and it is never graded", async (t) => {

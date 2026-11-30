@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import type { Harness, HeadroomConfig } from './config.js';
+import { roundDecimal } from './pricing.js';
 import type { EventStore } from './store.js';
 import type { RateLimitHit } from './transcripts.js';
 
@@ -13,6 +14,8 @@ import type { RateLimitHit } from './transcripts.js';
 
 /** A quota window: the 5-hour or the 7-day. */
 export type QuotaWindow = 'fiveHour' | 'sevenDay';
+
+const QUOTA_WINDOWS: readonly QuotaWindow[] = ['fiveHour', 'sevenDay'];
 
 /** One value per quota window; a window with nothing to say is null. */
 export type PerWindow<T> = { [W in QuotaWindow]: T | null };
@@ -32,6 +35,11 @@ export interface WindowReading {
 export interface QuotaSample extends PerWindow<WindowReading> {
   timestamp: string;
   sessionId: string;
+  /**
+   * What the session had cost so far as notional USD, Claude Code's running total. Absent from
+   * samples written before it was recorded, and when the input gave none.
+   */
+  sessionCostUSD?: number;
 }
 
 /**
@@ -46,6 +54,9 @@ export interface QuotaAtStart extends PerWindow<WindowReading> {
 /** A sample at or above this is taken as a rate limit hit when the transcript names none. */
 const NEAR_LIMIT_PCT = 99;
 
+/** A quota window is fully used at 100%; an estimate never runs past it. */
+const MAX_QUOTA_PCT = 100;
+
 /**
  * Turns the JSON Claude Code pipes to a status-line command into a sample, or null when it
  * carries no subscription quota (an API-key session, or before the first response).
@@ -58,12 +69,19 @@ export function sampleFromStatusInput(input: unknown, now: Date): QuotaSample | 
   const sevenDay = readingFrom(limits['seven_day']);
   if (fiveHour === null && sevenDay === null) return null;
   const sessionId = input['session_id'];
+  const cost = input['cost'];
   return {
     timestamp: now.toISOString(),
     sessionId: typeof sessionId === 'string' ? sessionId : '',
     fiveHour,
     sevenDay,
+    ...sessionCost(isRecord(cost) ? cost['total_cost_usd'] : undefined),
   };
+}
+
+/** The sample's cost field, left out when there is no usable cost. */
+function sessionCost(value: unknown): Pick<QuotaSample, 'sessionCostUSD'> {
+  return typeof value === 'number' && Number.isFinite(value) ? { sessionCostUSD: value } : {};
 }
 
 /** `resets_at` is in epoch seconds. */
@@ -74,15 +92,157 @@ function readingFrom(value: unknown): WindowReading | null {
   if (typeof used !== 'number' || !Number.isFinite(used) || typeof resets !== 'number' || !Number.isFinite(resets)) {
     return null;
   }
-  return { usedPct: used, resetsAt: new Date(resets * 1000).toISOString() };
+  const resetsAt = new Date(resets * 1000);
+  return Number.isNaN(resetsAt.getTime()) ? null : { usedPct: used, resetsAt: resetsAt.toISOString() };
 }
 
-/** The short line the status bar shows, such as `5h 24% · 7d 41%`. */
-export function statusLine(sample: QuotaSample): string {
-  const parts: string[] = [];
-  if (sample.fiveHour !== null) parts.push(`5h ${Math.round(sample.fiveHour.usedPct)}%`);
-  if (sample.sevenDay !== null) parts.push(`7d ${Math.round(sample.sevenDay.usedPct)}%`);
-  return parts.join(' · ');
+/** How long each window runs, ending at its reset. */
+const WINDOW_LENGTH_MS: Record<QuotaWindow, number> = {
+  fiveHour: 5 * 60 * 60 * 1000,
+  sevenDay: 7 * 24 * 60 * 60 * 1000,
+};
+/** A window instance needs this many ticks before a rate is fitted over it. */
+const MIN_TICKS = 3;
+
+/** The reading a window had reached, and what every session together had spent by then. */
+interface Mark {
+  usedPct: number;
+  spentUSD: number;
+}
+
+/** One reset of a window, as the samples that carry a cost saw it. */
+interface WindowInstance {
+  resetsAt: number;
+  /** The highest reading so far, as it was when first seen. */
+  reached: Mark;
+  /** Each rise of the reading, oldest first. */
+  ticks: Mark[];
+}
+
+/** The rates the samples give, fitted once for any number of questions. */
+export interface QuotaRates {
+  /**
+   * Quota points per notional dollar around `at`: fitted over the ticks of the window instance
+   * `at` falls in, else of the one before it. Null when neither has enough of them.
+   */
+  rate(window: QuotaWindow, at: Date): number | null;
+  /**
+   * The Quota estimate of work around `at` that cost this much: the 7d Quota points its notional
+   * dollars come to. Null with no cost, with no rate, or for work from before any session cost
+   * was sampled, which is never backfilled.
+   */
+  estimate(notionalCostUSD: number, at: Date): number | null;
+  /**
+   * How much of a window is used at `at`, given `reading`: the highest reading of that reset,
+   * plus what every session has spent since it was first seen, never reaching the next whole
+   * point (or past 100%) before Anthropic reports it. Null with no rate, or once the window has
+   * reset.
+   */
+  usedNow(window: QuotaWindow, reading: WindowReading, at: Date): number | null;
+}
+
+export function fitQuota(samples: readonly QuotaSample[]): QuotaRates {
+  const { instances, spentUSD } = windowInstances(samples);
+  const costedSince = samples.reduce(
+    (first, sample) => (sample.sessionCostUSD === undefined ? first : Math.min(first, Date.parse(sample.timestamp))),
+    Infinity,
+  );
+  const rate = (window: QuotaWindow, at: Date): number | null => {
+    const time = at.getTime();
+    const list = instances[window];
+    const next = list.findIndex((instance) => instance.resetsAt > time);
+    const index = next === -1 ? list.length : next;
+    const current = list[index];
+    // The next instance to reset holds `at` only if it had begun by then.
+    const holding = current !== undefined && current.resetsAt - WINDOW_LENGTH_MS[window] <= time ? current : undefined;
+    return rateOver(holding) ?? rateOver(list[index - 1]);
+  };
+  return {
+    rate,
+    estimate(notionalCostUSD, at) {
+      if (!(notionalCostUSD > 0) || !(at.getTime() >= costedSince)) return null;
+      const perDollar = rate('sevenDay', at);
+      return perDollar === null ? null : roundDecimal(notionalCostUSD * perDollar);
+    },
+    usedNow(window, reading, at) {
+      const resetsAt = Date.parse(reading.resetsAt);
+      const perDollar = rate(window, at);
+      if (perDollar === null || !(resetsAt > at.getTime())) return null;
+      const reached = instances[window].find((instance) => sameReset(instance.resetsAt, resetsAt))?.reached;
+      // A higher reading than any sampled with a cost has had nothing spent since.
+      const latest = reached !== undefined && reached.usedPct >= reading.usedPct ? reached : { usedPct: reading.usedPct, spentUSD };
+      return Math.min(latest.usedPct + (spentUSD - latest.spentUSD) * perDollar, latest.usedPct + 0.9, MAX_QUOTA_PCT);
+    },
+  };
+}
+
+/** Whether two reset times name the same window instance. */
+function sameReset(a: number, b: number): boolean {
+  return Math.abs(a - b) <= RESET_TOLERANCE_MS;
+}
+
+/**
+ * Each window's instances with their ticks, and what every session spent in all. Only samples
+ * that carry a cost count, since a tick with no known spend behind it fits nothing.
+ */
+function windowInstances(samples: readonly QuotaSample[]): {
+  instances: Record<QuotaWindow, WindowInstance[]>;
+  spentUSD: number;
+} {
+  const instances: Record<QuotaWindow, WindowInstance[]> = { fiveHour: [], sevenDay: [] };
+  const costs = new Map<string, number>();
+  let spentUSD = 0;
+  const inOrder = [...samples].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const sample of inOrder) {
+    const cost = sample.sessionCostUSD;
+    if (cost === undefined) continue;
+    const before = costs.get(sample.sessionId);
+    // A cost that went down (a resume or restart) is a new baseline, never negative spend.
+    if (before !== undefined) spentUSD += Math.max(0, cost - before);
+    costs.set(sample.sessionId, cost);
+    for (const window of QUOTA_WINDOWS) {
+      const reading = sample[window];
+      if (reading === null) continue;
+      const resetsAt = Date.parse(reading.resetsAt);
+      const mark = { usedPct: reading.usedPct, spentUSD };
+      const instance = instances[window].find((known) => sameReset(known.resetsAt, resetsAt));
+      if (instance === undefined) {
+        instances[window].push({ resetsAt, reached: mark, ticks: [] });
+      } else if (mark.usedPct > instance.reached.usedPct) {
+        instance.reached = mark;
+        instance.ticks.push(mark);
+      }
+    }
+  }
+  for (const list of Object.values(instances)) list.sort((a, b) => a.resetsAt - b.resetsAt);
+  return { instances, spentUSD };
+}
+
+/** Points per dollar from the first tick to the last: what came before the first has an unknown share of a point. */
+function rateOver(instance: WindowInstance | undefined): number | null {
+  if (instance === undefined || instance.ticks.length < MIN_TICKS) return null;
+  const first = instance.ticks[0]!;
+  const last = instance.ticks.at(-1)!;
+  const dollars = last.spentUSD - first.spentUSD;
+  return dollars > 0 ? (last.usedPct - first.usedPct) / dollars : null;
+}
+
+/**
+ * The short line the status bar shows, such as `5h ~67.4% · 7d ~31.8%`: each window's live
+ * estimate, fitted from `history` (the samples recorded before this one). The `~` marks an
+ * estimate; a window with no rate shows the sample's own reading as a whole number, unmarked.
+ */
+export function statusLine(sample: QuotaSample, history: readonly QuotaSample[] = []): string {
+  const rates = fitQuota([...history, sample]);
+  const now = new Date(sample.timestamp);
+  const part = (label: string, window: QuotaWindow): string[] => {
+    const reading = sample[window];
+    if (reading === null) return [];
+    const used = rates.usedNow(window, reading, now);
+    const value = used === null ? String(Math.round(reading.usedPct)) : `~${used.toFixed(1)}`;
+    return [`${label} ${value}%`];
+  };
+  return [...part('5h', 'fiveHour'), ...part('7d', 'sevenDay')].join(' · ');
 }
 
 export function readSamples(store: EventStore): QuotaSample[] {
@@ -101,9 +261,11 @@ export function readSamples(store: EventStore): QuotaSample[] {
   return samples;
 }
 
-/** Appends the sample unless the newest one already says the same thing. Returns whether it wrote. */
-export function recordSample(store: EventStore, sample: QuotaSample): boolean {
-  const last = readSamples(store).at(-1);
+/**
+ * Appends the sample unless the newest one (`last`) already says the same thing: the same
+ * session, quota readings and session cost. Returns whether it wrote.
+ */
+export function recordSample(store: EventStore, sample: QuotaSample, last = readSamples(store).at(-1)): boolean {
   if (last !== undefined && sameReading(last, sample)) return false;
   mkdirSync(dirname(store.paths.quota), { recursive: true, mode: 0o700 });
   appendFileSync(store.paths.quota, `${JSON.stringify(sample)}\n`, { mode: 0o600 });
@@ -169,7 +331,12 @@ function latestAtOrBefore(samples: readonly QuotaSample[], at: number): QuotaSam
 function sameReading(a: QuotaSample, b: QuotaSample): boolean {
   const same = (x: WindowReading | null, y: WindowReading | null): boolean =>
     x === null || y === null ? x === y : x.usedPct === y.usedPct && x.resetsAt === y.resetsAt;
-  return a.sessionId === b.sessionId && same(a.fiveHour, b.fiveHour) && same(a.sevenDay, b.sevenDay);
+  return (
+    a.sessionId === b.sessionId &&
+    a.sessionCostUSD === b.sessionCostUSD &&
+    same(a.fiveHour, b.fiveHour) &&
+    same(a.sevenDay, b.sevenDay)
+  );
 }
 
 function asSample(value: unknown): QuotaSample | null {
@@ -186,6 +353,7 @@ function asSample(value: unknown): QuotaSample | null {
     sessionId: typeof value['sessionId'] === 'string' ? value['sessionId'] : '',
     fiveHour: window(value['fiveHour']),
     sevenDay: window(value['sevenDay']),
+    ...sessionCost(value['sessionCostUSD']),
   };
 }
 
@@ -278,9 +446,8 @@ export function observeQuota(samples: readonly QuotaSample[], query: QuotaWindow
 function hitsFromSamples(samples: readonly QuotaSample[]): RateLimitHit[] {
   const hits: RateLimitHit[] = [];
   const seen = new Set<string>();
-  const windows: QuotaWindow[] = ['fiveHour', 'sevenDay'];
   for (const sample of samples) {
-    for (const window of windows) {
+    for (const window of QUOTA_WINDOWS) {
       const reading = sample[window];
       if (reading === null || reading.usedPct < NEAR_LIMIT_PCT) continue;
       const key = `${window} ${new Date(Math.round(Date.parse(reading.resetsAt) / RESET_TOLERANCE_MS) * RESET_TOLERANCE_MS).toISOString()}`;

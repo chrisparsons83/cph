@@ -124,8 +124,8 @@ Ticket shows its score, the Tiers its Attempts went through with each Grade, its
 and broken down into Planning, Attempts and Reviews, and the winning Attempt's Attempt-only cost;
 clicking a Tier filters the list to the Tickets that went through it. A **Map cost** table below the
 Tickets lists each Wayfinder map with a Planning session in the window, over all its Planning
-sessions. The **7d quota** heading explains that a dash means no status-line sample
-covered the Attempt, and the report says so outright when no sample covered the window.
+sessions. The **~7d quota** heading explains the Quota estimate and that a dash means no quota
+figure could be made, and the report says so outright when it could make none.
 
 **Needs you** shows one card per Attempt, with a link to its Ticket detail and one line for each
 thing it needs:
@@ -398,12 +398,16 @@ than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. 
 exist, two more tables follow: Review results by the Attempt's Tier (Attempts with a Review, how
 many gave a Review result, and the average findings fixed and judgement calls over those), and
 Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides, then the same
-7d quota, DeepSeek $ and ~notional $ columns as the Attempt Tier table). Like the Tier table, the
+~7d quota, DeepSeek $ and ~notional $ columns as the Attempt Tier table). Like the Tier table, the
 first counts Attempts started in the window; the second counts Reviews started in it. `--json`
-prints the same report model, and the text ends by pointing at the Report view in `cph ui`. The Tier table's **7d quota** column gives the percentage
-points of the 7-day quota that row's Attempts used (`endPct - startPct`, summed over the Attempts
-measured; a window that rolled over is skipped). Other sessions spend the same quota, so it can
-overstate; `sevenDayMeasured` in the JSON says how many Attempts it covers.
+prints the same report model, and the text ends by pointing at the Report view in `cph ui`. The Tier table's **~7d quota** column gives the Quota points
+of the 7-day quota that row's Attempts used, and every other 7d quota figure in the report and on a
+Ticket's page works the same way. Each Attempt, Review or session counts its **Quota estimate**: its
+notional cost times the 7d rate (see [Quota](#quota)) around its last activity. Where none can be made
+(no notional cost, no rate, or work from before session cost was sampled) it counts the measured
+figure instead (`endPct - startPct`; a window that rolled over is skipped), which other sessions spending
+the same quota can overstate. Estimates are computed when the report runs and never stored.
+`sevenDayMeasured` in the JSON says how many Attempts the figure covers.
 
 The Tier table splits a Tier into one row per resolved model ID (the model its transcripts
 recorded, by most tokens, not the alias the Route pinned) and shows the other two cost parts
@@ -444,9 +448,9 @@ grader disagreements with no Grade ruling (both Grades, what Grade v1 was worked
 grader's reason) and retro candidates with no Retro session or Skip (environment Blame, with their
 transcript paths), plus the count of Attempts `cph grade` could still grade. Only verdicts at the current prompt version count: after a bump, older verdicts are
 stale until the Attempts are graded again. A Grader line after the Tier table gives the agreement
-rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, 7d quota and notional spend, which
+rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, ~7d quota and notional spend, which
 never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
-sessions started in the window, by kind, with their tokens, 7d quota and notional cost, and a Retros
+sessions started in the window, by kind, with their tokens, ~7d quota and notional cost, and a Retros
 line gives the same for the Retro sessions.
 
 Planning a Route that needs `dsh-tui`
@@ -489,13 +493,24 @@ status-line command. Set it in `~/.claude/settings.json`:
 { "statusLine": { "type": "command", "command": "cph statusline" } }
 ```
 
-It reads the session JSON on stdin, appends `{timestamp, sessionId, fiveHour, sevenDay}` to
-`quota.jsonl` (each window's `usedPct` and `resetsAt`; a line is skipped when nothing changed
-since the last one) and prints a short line such as `5h 24% · 7d 41%`. It always exits 0.
+It reads the session JSON on stdin, appends `{timestamp, sessionId, fiveHour, sevenDay,
+sessionCostUSD}` to `quota.jsonl` (each window's `usedPct` and `resetsAt`, and the session's notional
+`cost.total_cost_usd` when the input gives one; a line is skipped when neither the quota nor the cost
+changed since the last one) and prints a short line such as `5h ~67.4% · 7d ~31.8%`, where the `~`
+marks an estimated fraction and a bare whole number is Anthropic's own reading. It always exits 0.
 `rate_limits` only appears for Claude.ai subscriptions, after the first response; without it
 nothing is recorded and the line is the model's name. A Claude Attempt's `attempt.started` carries
 `headroomAtStart` from the newest sample: each window's `usedPct` (Headroom is `100 - usedPct`)
 and `resetsAt`, with a window whose reset has passed left out; a dsh Attempt's is null.
+
+Anthropic reports usage only in whole points, so the fractions are estimated. For each window a rate
+(points per notional dollar) is fitted from the samples: a tick is a rise of the reading within one
+reset, and the rate is the points from the first tick to the last over what every session spent between
+them (a session whose cost drops starts a new baseline). A window instance needs 3 ticks; until then
+the previous instance's rate is used, and with neither there is none. The status line then shows each
+window's latest reading plus the spend since its tick times the rate, held below the next whole point
+and never past 100%; with no rate it shows whole numbers. Spend outside Claude Code, such as claude.ai
+chat, pulls ticks forward and inflates the rate.
 
 ## Install
 

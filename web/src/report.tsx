@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
 
-import { DOLLARS_NOTE, graderText, notional, planningText, quotaCell as quota, retrosText, usd } from '../../src/report-format.ts';
+import { DOLLARS_NOTE, graderText, notional, planningText, QUOTA_LABEL, quotaCell as quota, retrosText, usd } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
 import { ReviewView } from './attempt-forms.tsx';
 import { Button, buttonVariants } from './components/ui/button.tsx';
@@ -22,7 +22,7 @@ function gradeHeader(key: keyof TierRow): string | undefined {
 const WINDOWS = [7, 14, 30, 90];
 
 /** The Tier table's columns after the counts: one per cost part. */
-const COST_COLUMNS = ['7d quota', 'DeepSeek $', '~notional $'];
+const COST_COLUMNS = [QUOTA_LABEL, 'DeepSeek $', '~notional $'];
 
 const COUNT_COLUMNS: ReadonlyArray<[keyof TierRow, string]> = [
   ['attempts', 'Attempts'],
@@ -79,8 +79,8 @@ export function ReportView({
         <p className="muted">{DOLLARS_NOTE}</p>
         {quotaMeasured === 0 && (
           <p className="muted">
-            No status-line quota sample covered this window&rsquo;s Attempts, so <strong>7d quota</strong> is blank. Set{' '}
-            <code>cph statusline</code> as Claude Code&rsquo;s status-line command to record it.
+            No quota figure could be made for this window&rsquo;s Attempts, so <strong>{QUOTA_LABEL}</strong> is blank. Set{' '}
+            <code>cph statusline</code> as Claude Code&rsquo;s status-line command to record the samples it needs.
           </p>
         )}
         <p>{graderText(data.grader, data.priceTable)}</p>
@@ -266,7 +266,7 @@ function TierTable({ report, onTier }: { report: ReportModel; onTier: (tier: str
                   {label}
                   <NotionalInfo />
                 </span>
-              ) : label === '7d quota' ? (
+              ) : label === QUOTA_LABEL ? (
                 <span className="inline-flex items-center gap-1">
                   {label}
                   <QuotaInfo />
@@ -320,7 +320,7 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
               <TableHead>Tiers</TableHead>
               <TableHead>
                 <span className="inline-flex items-center gap-1">
-                  7d quota
+                  {QUOTA_LABEL}
                   <QuotaInfo />
                 </span>
               </TableHead>
@@ -374,7 +374,7 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                 <TableCell
                   title={
                     ticket.cost.sevenDayMeasured === 0
-                      ? 'No status-line quota sample covered this Ticket’s parts, so the dash is missing data, not zero.'
+                      ? 'No quota figure could be made for this Ticket’s parts, so the dash is missing data, not zero.'
                       : undefined
                   }
                 >
@@ -422,7 +422,7 @@ function Maps({ maps }: { maps: MapCostRow[] }) {
             <TableHead>Sessions</TableHead>
             <TableHead>
               <span className="inline-flex items-center gap-1">
-                7d quota
+                {QUOTA_LABEL}
                 <QuotaInfo />
               </span>
             </TableHead>
@@ -457,14 +457,15 @@ function costText(cost: Cost): string {
   return `${quota(cost.sevenDayPct)} · ${usd(cost.deepseekUSD)} · ${notional(cost.notionalCostUSD)}`;
 }
 
-/** What a dash in the quota column means: no status-line sample covered the Attempt. */
+/** What the quota column holds, and what a dash in it means: no quota figure could be made. */
 function QuotaInfo() {
   return (
-    <InfoTip label="About 7d quota">
-      <strong className="block">7d quota</strong>
+    <InfoTip label={`About ${QUOTA_LABEL}`}>
+      <strong className="block">{QUOTA_LABEL}</strong>
       <span className="muted">
-        Percentage points of Claude&rsquo;s 7-day subscription quota the Attempts used, measured from{' '}
-        <code>cph statusline</code> samples. A dash means no sample covered the Attempt: the data is missing, not zero.
+        Quota points of Claude&rsquo;s 7-day subscription quota the work used, estimated from its notional cost and{' '}
+        <code>cph statusline</code> samples, or measured in whole points where no estimate can be made. A dash means no
+        quota figure could be made: the data is missing, not zero.
       </span>
     </InfoTip>
   );
