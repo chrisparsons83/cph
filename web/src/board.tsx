@@ -14,7 +14,7 @@ import {
   type PageLaunchResult,
   type PagePlanningRequest,
 } from './api.ts';
-import { AttemptPanel, useAttemptPanel, type Panel } from './attempt-forms.tsx';
+import { AttemptPanel, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
@@ -540,6 +540,7 @@ function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
     return null;
   }
   const refused = attempt.escalation?.refused ?? null;
+  const { reason } = attempt.review;
   return (
     <AttemptCard
       ticket={ticket}
@@ -551,9 +552,15 @@ function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
         { label: 'Done', onSelect: () => open('done') },
         { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
         { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+        reviewAction(attempt.review, open),
         { label: 'Mark', onSelect: () => open('mark') },
       ]}
-      footer={refused !== null && <p className="muted text-xs">{refused}</p>}
+      footer={
+        <>
+          {refused !== null && <p className="muted text-xs">{refused}</p>}
+          {reason !== null && <p className="muted text-xs">{reason}</p>}
+        </>
+      }
     />
   );
 }
@@ -582,10 +589,10 @@ function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
   const reviewing = review?.open === true ? review : null;
   const unmarked = attempt.endReason === null;
   const prUnknown = reviewing === null && attempt.endReason === 'done' && (pr?.state ?? null) === null;
-  const { available, reason } = attempt.review;
+  const { reason } = attempt.review;
   const actions: CardAction[] = [];
   if (reviewing === null) {
-    actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined });
+    actions.push(reviewAction(attempt.review, open));
   }
   if (unmarked) {
     actions.push({ label: 'Mark', onSelect: () => open('mark') });

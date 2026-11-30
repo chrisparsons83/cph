@@ -22,7 +22,7 @@ stays quiet. The six stages are:
 - **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
   Starting Tier and its open blockers;
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
-  the board was read, with **Done**, **Escalate**, **Abandon** and **Mark**;
+  the board was read, with **Done**, **Escalate**, **Abandon**, **Review** and **Mark**;
 - **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
   flight and how long it had run. An unmarked Attempt has a **Mark** action (Review waits for
   it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
@@ -69,7 +69,7 @@ Nor is anything `wayfinder:*` or nested under it ever past Planning. `ready-for-
 wins, reading the newest Attempt by start time:
 
 1. any Attempt is in flight: **Implementing**;
-2. any Review is in flight: **In review**;
+2. any Review is in flight and the newest Attempt's PR is not open: **In review**;
 3. done, with no Review and the PR neither merged nor closed: **In review**;
 4. done, PR open: **PR open**;
 5. done, PR merged in the last seven days: **Merged** (older: off the board);
@@ -89,7 +89,8 @@ the optional "route again?" and Blame, then write `attempt.ended` with `via: pag
 the next rung or any higher Tier and an optional note, and goes the same path as `cph escalate`:
 the next Attempt is started in the project's Orca repo (`--repo id:<orca repo> --activate`)
 before this one is ended as escalated, `via: page`. Where escalating is refused (the top Tier, an
-Off-Ladder Route) the page shows why instead. Every listed Attempt has a **Mark** button: a form
+Off-Ladder Route) the page shows why instead. **Review** works on an in-flight Attempt too, and
+ends it as done (see below). Every listed Attempt has a **Mark** button: a form
 that starts from the recorded end and appends `attempt.annotated` with only the fields changed
 (end reason, route again, Blame, note), as `cph mark` does. An Attempt ended by closing the tab
 and still without an end reason is highlighted, with its mark form already open.
@@ -124,8 +125,11 @@ Disagreement and retro lines stay listed until cleared, whatever the window.
 A last row counts the ungraded Attempts: **Grade all** runs `cph grade` as its own process, shows
 **Grading N…**, and reads the page again when it ends. One grading run goes at a time.
 
-Each Attempt on **Recent** has a **Review** button, enabled only when the Attempt ended as done,
-isn't Settled and has no Review yet; otherwise it is disabled and the reason is shown. It opens a
+Each Attempt has a **Review** action, enabled when the Attempt is in flight or ended as done, its
+PR is neither merged nor closed, and it has no Review yet; otherwise it is disabled and the reason
+is shown. Launching a Review on an in-flight Attempt ends it as done (`attempt.ended` with
+`via: review`) once Orca has opened the tab, with no check on whether its Harness is still working;
+the form says so. It opens a
 view with the Router's Review pick (from `reviewRules`, by the Ticket's current labels) and a Tier
 dropdown for an Override. Launching writes a pending launch marked as a Review, keyed by the
 Attempt's worktree (`review:<path>`, so it never collides with an Attempt's key), and
@@ -211,8 +215,9 @@ a pending-launch record into the store, then calls
 The page path adds `--repo id:<repoId> --activate`. `--no-parent` makes each Attempt a top-level worktree,
 not a child of the worktree that ran the launch. The prompt is `/implement N` or `/diagnosing-bugs N`.
 
-Implement on a Ticket whose latest ended `grill` session still has its worktree creates none (see
-`docs/adr/0003-a-ticket-owns-one-worktree.md`). It writes the pending launch keyed
+Implement on a Ticket whose latest `grill` session still has its worktree creates none (see
+`docs/adr/0003-a-ticket-owns-one-worktree.md`). A grill still open there is ended when the Attempt
+starts (`session.ended` with `via: attempt`). It writes the pending launch keyed
 `attempt:<path>` and calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree>
 --surface terminal --prompt "/implement N" --focus`, so the Attempt starts on the grill's branch.
 Uncommitted tracked changes there refuse the first Implement (untracked files don't), as does a
@@ -247,12 +252,15 @@ In a worktree with a waiting Review record, the wrapper appends `review.started`
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
 (`via: exit`) or the tab closes (`via: sighup`). A Review has no end menu and is not an Attempt.
+If the Attempt it reviews is still in flight (the tab started before the launch had ended it), the
+wrapper ends it as done (`via: review`) before `review.started`.
 
 For a waiting Planning record, the wrapper appends `session.started` (kind `grill`, `triage` or `wayfinder`,
 project, issue or null, worktree, launch, Route, prompt hash and Headroom at start), runs the
 Planning Route, and appends `session.ended` with `via: exit` when the Harness exits (then collects
-the session) or `via: sighup` when the tab closes. There is no end menu, and a Planning session is
-never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
+the session) or `via: sighup` when the tab closes. A grill an Attempt has already ended
+(`via: attempt`) still records its own end then, and the first one counts. There is no end menu, and
+a Planning session is never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
 
 **Start retro** first collects the Attempt's Project, then creates a fresh worktree from its default
 branch (`orca-ide worktree create --repo id:<repoId> --activate --no-parent --name

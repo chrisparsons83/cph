@@ -289,7 +289,7 @@ const STUB_API: Record<string, unknown> = {
         endedAt: null,
         inFlight: true,
         endReason: null,
-        review: { available: false, reason: 'the Attempt is still in flight' },
+        review: { available: false, reason: "the Attempt's PR is merged" },
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
         needsMark: false,
         routeAgain: null,
@@ -309,7 +309,7 @@ const STUB_API: Record<string, unknown> = {
         endedAt: null,
         inFlight: true,
         endReason: null,
-        review: { available: false, reason: 'the Attempt is still in flight' },
+        review: { available: true, reason: null },
         escalation: { refused: 'opus-high is the top Tier; there is no higher Tier to escalate to', tiers: [] },
         needsMark: false,
         routeAgain: null,
@@ -444,6 +444,12 @@ const STUB_API: Record<string, unknown> = {
   '/api/ticket?repo=acme%2Fwidgets&issue=6': DETAIL_6,
   '/api/ticket?repo=acme%2Fwidgets&issue=1': DETAIL_1,
   '/api/ticket?repo=acme%2Fwidgets&issue=14': DETAIL_14,
+  '/api/review-pick?attempt=att_40': {
+    attempt: 'att_40',
+    score: { size: 'S', verifiable: true, source: 'label', unscored: false },
+    pick: { name: 'opus-medium', route: OPUS },
+    ladder: LADDER,
+  },
   '/api/review-pick?attempt=att_50b': {
     attempt: 'att_50b',
     score: { size: 'S', verifiable: true, source: 'label', unscored: false },
@@ -496,7 +502,7 @@ function acting(issue: number, patch: Record<string, unknown> = {}) {
     endedAt: null,
     inFlight: true,
     endReason: null,
-    review: { available: false, reason: 'the Attempt is still in flight' },
+    review: { available: true, reason: null },
     escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
     needsMark: false,
     routeAgain: null,
@@ -921,7 +927,7 @@ test('only a reviewable Attempt has an enabled Review button; the others say why
   const project = await renderProject();
   await waitForText('acme/widgets#7');
   assert.equal((await attemptButton(project, project.container, 'att_1')).disabled, true);
-  assert.ok(project.container.querySelector('[data-attempt="att_1"]')?.textContent?.includes('the Attempt is still in flight'));
+  assert.ok(project.container.querySelector('[data-attempt="att_1"]')?.textContent?.includes("the Attempt's PR is merged"));
   await project.unmount();
 
   const recent = await renderAt('/recent', 'acme/widgets#8');
@@ -1483,7 +1489,7 @@ test('an Implementing card shows its Attempt on a Tier and Route with how long i
   for (const expected of ['#40 Still being built', 'haiku-high', 'claude-code:claude-haiku-5-5:high', 'in flight 2h 5m']) {
     assert.ok(forty.textContent?.includes(expected), `#40 shows "${expected}": ${forty.textContent ?? ''}`);
   }
-  assert.deepEqual(await rowButtons(page, page.container, 40), ['Done', 'Escalate', 'Abandon', 'Mark']);
+  assert.deepEqual(await rowButtons(page, page.container, 40), ['Done', 'Escalate', 'Abandon', 'Review', 'Mark']);
   const top = found(page.container, '[data-issue="41"]');
   for (const expected of ['Off-Ladder', 'claude-code:claude-opus-5-5:max', 'in flight under 1m']) {
     assert.ok(top.textContent?.includes(expected), `#41 shows "${expected}": ${top.textContent ?? ''}`);
@@ -1957,6 +1963,17 @@ test('a Ticket detail ends, abandons, escalates and marks its in-flight Attempt'
     { path: '/api/escalate', body: { attempt: 'att_40', to: null, note: null } },
     { path: '/api/mark', body: { attempt: 'att_40', blame: 'environment' } },
   ]);
+  await page.unmount();
+});
+
+test("an in-flight Attempt's Review form says launching it ends the Attempt as done", async () => {
+  const page = await renderProject();
+  const forty = found(page.container, '[data-issue="40"]');
+
+  await chooseAction(page, page.container, 40, 'Review');
+  await waitForText('Router picks opus-medium');
+
+  assert.ok(forty.textContent?.includes('Ends Attempt att_40 as done'), forty.textContent ?? '');
   await page.unmount();
 });
 

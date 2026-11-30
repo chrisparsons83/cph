@@ -85,7 +85,10 @@ export interface ProjectedAttempt {
   resolvedModel: string | null;
   /** The Review of this Attempt, if one has started. An Attempt has at most one. */
   review: ProjectedReview | null;
-  /** Ended as done, not Settled and with no Review yet, so a Review can start. */
+  /**
+   * Ended as done, not Settled and with no Review yet: it is waiting for its Review. An Attempt in
+   * flight can be reviewed too (see `reviewBlocker`) but is not waiting for one.
+   */
   reviewable: boolean;
 }
 
@@ -446,7 +449,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     }
   }
   for (const attempt of attempts.values()) {
-    attempt.reviewable = reviewBlocker(attempt) === null;
+    attempt.reviewable = !attempt.open && reviewBlocker(attempt) === null;
   }
 
   for (const ticket of tickets.values()) {
@@ -532,22 +535,26 @@ export function carriedTierName(
   return last.tier;
 }
 
-/** Why a Review can't start on this Attempt, or null when it can. */
+/**
+ * Why a Review can't start on this Attempt, or null when it can. An Attempt still in flight can
+ * be reviewed, since launching the Review ends it as done first, unless its PR is already merged
+ * or closed: that would make it Settled the moment it ended.
+ */
 export function reviewBlocker(attempt: ProjectedAttempt): string | null {
-  if (attempt.open) {
-    return 'the Attempt is still in flight';
-  }
   if (attempt.review !== null) {
     return 'the Attempt already has a Review';
   }
-  if (attempt.endReason === null) {
-    return 'the Attempt ended with no end reason; mark it done first';
+  if (!attempt.open) {
+    if (attempt.endReason === null) {
+      return 'the Attempt ended with no end reason; mark it done first';
+    }
+    if (attempt.endReason !== 'done') {
+      return `the Attempt was ${attempt.endReason}`;
+    }
   }
-  if (attempt.endReason !== 'done') {
-    return `the Attempt was ${attempt.endReason}`;
-  }
-  if (attempt.settled) {
-    return `the Attempt's PR is ${prState(attempt) ?? 'settled'}`;
+  const pr = prState(attempt);
+  if (pr === 'merged' || pr === 'closed') {
+    return `the Attempt's PR is ${pr}`;
   }
   return null;
 }

@@ -6,7 +6,8 @@ import type { EventStore, StoredEvent } from './store.js';
 
 export type EndReason = 'done' | 'escalated' | 'abandoned';
 export type Blame = 'route' | 'spec' | 'environment';
-export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'page' | 'sighup';
+/** How an Attempt ended. `review` is a Review launched on it while it was still in flight, which ends it as done. */
+export type EndVia = 'menu' | 'cph done' | 'cph escalate' | 'cph abandon' | 'page' | 'sighup' | 'review';
 
 export const BLAMES: readonly Blame[] = ['route', 'spec', 'environment'];
 export const END_REASONS: readonly EndReason[] = ['done', 'escalated', 'abandoned'];
@@ -43,6 +44,14 @@ export function recordEnd(store: EventStore, attempt: string, via: EndVia, answe
   }
   const event: EndedEvent = { type: 'attempt.ended', attempt, via, ...answers };
   store.append(event);
+}
+
+/**
+ * Ends an Attempt still in flight as done because a Review was launched on it. The launch planner
+ * calls it, and so does the Review's wrapper, whose tab can start before the planner gets there.
+ */
+export function endForReview(store: EventStore, attempt: string): void {
+  recordEnd(store, attempt, 'review', { reason: 'done', routeAgain: null, blame: null });
 }
 
 /**

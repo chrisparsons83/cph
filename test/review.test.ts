@@ -35,20 +35,19 @@ function addAttempt(
     tier: 'haiku-high',
     tags: [],
   });
-  if (options.open === true) {
-    return;
+  if (options.open !== true) {
+    env.appendEvent({
+      v: 1,
+      id: `evt_${id}_end`,
+      ts: nextTs(),
+      type: 'attempt.ended',
+      attempt: id,
+      via: 'menu',
+      reason: options.reason === undefined ? 'done' : options.reason,
+      routeAgain: null,
+      blame: null,
+    });
   }
-  env.appendEvent({
-    v: 1,
-    id: `evt_${id}_end`,
-    ts: nextTs(),
-    type: 'attempt.ended',
-    attempt: id,
-    via: 'menu',
-    reason: options.reason === undefined ? 'done' : options.reason,
-    routeAgain: null,
-    blame: null,
-  });
   if (options.pr != null) {
     env.appendEvent({
       v: 1,
@@ -98,6 +97,9 @@ test('only a done Attempt that is not Settled and has no Review can be reviewed;
   addAttempt(env, 'att_done');
   addAttempt(env, 'att_open_pr', { pr: 'open' });
   addAttempt(env, 'att_running', { open: true });
+  addAttempt(env, 'att_running_open_pr', { open: true, pr: 'open' });
+  addAttempt(env, 'att_running_merged', { open: true, pr: 'merged' });
+  addAttempt(env, 'att_running_closed', { open: true, pr: 'closed' });
   addAttempt(env, 'att_unmarked', { reason: null });
   addAttempt(env, 'att_escalated', { reason: 'escalated' });
   addAttempt(env, 'att_abandoned', { reason: 'abandoned' });
@@ -110,13 +112,16 @@ test('only a done Attempt that is not Settled and has no Review can be reviewed;
 
   assert.deepEqual(states['att_done'], { available: true, reason: null });
   assert.deepEqual(states['att_open_pr'], { available: true, reason: null });
+  assert.deepEqual(states['att_running'], { available: true, reason: null });
+  assert.deepEqual(states['att_running_open_pr'], { available: true, reason: null });
   for (const [id, reason] of [
-    ['att_running', /in flight/],
     ['att_unmarked', /no end reason/],
     ['att_escalated', /escalated/],
     ['att_abandoned', /abandoned/],
     ['att_merged', /merged/],
     ['att_closed', /closed/],
+    ['att_running_merged', /merged/],
+    ['att_running_closed', /closed/],
     ['att_reviewed', /already has a Review/],
   ] as const) {
     assert.equal(states[id]?.available, false, id);
@@ -231,16 +236,16 @@ test('a Review\'s pending launch sits beside an Attempt\'s pending launch for th
 test('launching a Review for an Attempt that is not reviewable is refused', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  addAttempt(env, 'att_running', { open: true });
   addAttempt(env, 'att_merged', { pr: 'merged' });
+  addAttempt(env, 'att_running_merged', { open: true, pr: 'merged' });
   addAttempt(env, 'att_reviewed');
   addReview(env, 'att_reviewed');
   addAttempt(env, 'att_done');
 
   const ui = await env.startUi();
   for (const body of [
-    { attempt: 'att_running' },
     { attempt: 'att_merged' },
+    { attempt: 'att_running_merged' },
     { attempt: 'att_reviewed' },
     { attempt: 'att_nope' },
     { attempt: 42 },
@@ -321,6 +326,44 @@ test('the wrapper records a Review linked to its Attempt, runs its Route and end
   const ui = await env.startUi();
   const recent = (await ui.getJson('api/recent')).body as { attempts: AttemptRow[] };
   assert.match(recent.attempts.find((row) => row.id === attempt)?.review.reason ?? '', /already has a Review/);
+});
+
+test('a Review launched on an in-flight Attempt ends that Attempt as done first, via review', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addAttempt(env, 'att_running', { open: true });
+  await env.planLaunch();
+
+  await launchReview(env, 'att_running');
+  assert.deepEqual(
+    env.events().filter((event) => event['type'] === 'attempt.ended').map((event) => event['via']),
+    ['review'],
+    'the launch ends the Attempt, before the Review\'s tab starts',
+  );
+  const result = await env.runWrapper({ args: ['--prefill', '/review 42'], endMenuKeys: [] });
+  assert.equal(result.code, 0, result.output);
+
+  const events = env.events();
+  const ended = events.findIndex((event) => event['type'] === 'attempt.ended' && event['attempt'] === 'att_running');
+  const started = events.findIndex((event) => event['type'] === 'review.started');
+  assert.ok(ended >= 0 && started >= 0, 'both were recorded');
+  assert.ok(ended < started, 'the Attempt ends before its Review starts');
+  assert.equal(events[ended]!['reason'], 'done');
+  assert.equal(events[ended]!['via'], 'review');
+  assert.equal(events.filter((event) => event['type'] === 'attempt.ended').length, 1, 'ended once');
+});
+
+test('a failed Review launch leaves an in-flight Attempt in flight', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  addAttempt(env, 'att_running', { open: true });
+
+  const ui = await env.startUi({ env: { STUB_ORCA_LAUNCH_FAIL: '1' } });
+  const result = await ui.postJson('api/review', { attempt: 'att_running' });
+
+  assert.notEqual(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(env.events().filter((event) => event['type'] === 'attempt.ended'), []);
+  assert.deepEqual(env.readPendingLaunches(), []);
 });
 
 test('closing a Review\'s tab records its end without an end menu', async (t) => {

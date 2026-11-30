@@ -156,8 +156,9 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
 
 /**
  * The worktree an Implement Attempt starts in instead of a new one: that of the Ticket's latest
- * ended grill session, while it still exists. Null for any other launch. Throws `NotLaunchable`
- * over uncommitted tracked changes at the grill's handoff, so that handoff is always a commit.
+ * grill session, while it still exists, even if that grill is still open (the Attempt ends it
+ * when it starts). Null for any other launch. Throws `NotLaunchable` over uncommitted tracked
+ * changes at the grill's handoff, so that handoff is always a commit.
  */
 function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.ProcessEnv): string | null {
   if (request.kind !== 'implement') {
@@ -165,10 +166,7 @@ function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.
   }
   const projection = project(store.readEvents());
   const grill = projection.sessions
-    .filter(
-      (session) =>
-        session.kind === 'grill' && session.repo === request.repo && session.issue === request.issue && !session.open,
-    )
+    .filter((session) => session.kind === 'grill' && session.repo === request.repo && session.issue === request.issue)
     .at(-1);
   const worktree = grill?.worktree ?? null;
   if (worktree === null || !isWorktreeRoot(worktree, env)) {

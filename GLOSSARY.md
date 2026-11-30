@@ -15,7 +15,7 @@ The Phase that turns a problem into Tickets: grilling, spec writing, ticket writ
 _Avoid_: Design phase, spec phase
 
 **Planning session**:
-One conversation in the Planning Phase, such as a grilling, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt.
+One conversation in the Planning Phase, such as a grilling, a triage or a wayfinder session. It runs on a fixed Route and is recorded for its usage, but it is never graded and is not an Attempt. An open grill ends when an Attempt starts in its worktree.
 _Avoid_: Planning attempt, grill run
 
 **Build**:
@@ -76,7 +76,7 @@ A commit already on the branch when an Attempt starts in a reused worktree, such
 _Avoid_: Base commit, carried commit
 
 **Review**:
-One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session.
+One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session. Launching a Review on an Attempt that is In flight ends that Attempt as done.
 _Avoid_: Code review step, review attempt
 
 **Prototype branch**:

@@ -1,6 +1,6 @@
 # A Ticket owns one worktree
 
-A grill writes its decision docs (ADR and glossary drafts) in its own worktree, but Implement used to create a fresh one from the default branch, so those docs either never reached Build or needed a separate PR. Implement on a Ticket whose latest ended grill session still has its worktree now starts the Attempt there, on that branch. ADR 0001 already makes a conversation boundary a record boundary, so the grill, the Attempt and the Review share a worktree and are still recorded separately. The Attempt's base is the handoff commit (the worktree's HEAD at launch), not the branch point with the default branch.
+A grill writes its decision docs (ADR and glossary drafts) in its own worktree, but Implement used to create a fresh one from the default branch, so those docs either never reached Build or needed a separate PR. Implement on a Ticket whose latest grill session still has its worktree, ending that session if it is still open, now starts the Attempt there, on that branch. ADR 0001 already makes a conversation boundary a record boundary, so the grill, the Attempt and the Review share a worktree and are still recorded separately. The Attempt's base is the handoff commit (the worktree's HEAD at launch), not the branch point with the default branch.
 
 ## Considered Options
 
@@ -16,4 +16,4 @@ A grill writes its decision docs (ADR and glossary drafts) in its own worktree, 
 - One branch serves one Ticket: a grill that produces a spec with child Tickets gives those children their own worktrees.
 - The grill's branch name becomes the PR head. It must not be renamed after `attempt.started`, which the Review looks the Attempt up by.
 - Planning cost stays outside the Ticket's cost and the Attempt's Grade.
-- Diagnose, and a Ticket with no ended grill session or whose grill worktree is gone, still get a new worktree.
+- Diagnose, and a Ticket with no grill session or whose grill worktree is gone, still get a new worktree.

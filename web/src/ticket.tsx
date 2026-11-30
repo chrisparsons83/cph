@@ -12,7 +12,7 @@ import {
   type TicketPlanningSession,
   type TicketReview,
 } from './api.ts';
-import { AttemptPanel, useAttemptPanel } from './attempt-forms.tsx';
+import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
@@ -266,7 +266,7 @@ function CostCells({ cost }: { cost: Cost }) {
 /** One Attempt's row: its Route, Grade, end, Blame and elapsed time, its Review, and its forms. */
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
   const { panel, open, close } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
-  const { available, reason } = attempt.review;
+  const { reason } = attempt.review;
   const refused = attempt.escalation?.refused ?? null;
   const actions: CardAction[] = [];
   if (attempt.inFlight) {
@@ -277,9 +277,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
     );
   }
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
-  if (!attempt.inFlight) {
-    actions.push({ label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined });
-  }
+  actions.push(reviewAction(attempt.review, open));
   return (
     <li
       data-attempt={attempt.id}
@@ -317,7 +315,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       {attempt.reviewRun !== null && <ReviewLine review={attempt.reviewRun} />}
       <AttemptNeeds attempt={attempt} />
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
-      {!attempt.inFlight && reason !== null && <p className="muted text-xs">{reason}</p>}
+      {reason !== null && <p className="muted text-xs">{reason}</p>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>
   );
