@@ -77,6 +77,8 @@ export interface TestEnv {
   setIssue(patch: Record<string, unknown>): void;
   /** What the stub \`orca-ide repo list --json\` returns as \`result.repos\`. */
   setRepos(repos: Array<Record<string, unknown>>): void;
+  /** What the stub \`orca-ide worktree list --json\` returns as \`result.worktrees\`; \`worktree rm\` drops the row it removes. */
+  setWorktrees(worktrees: Array<Record<string, unknown>>): void;
   /** What the stub \`gh issue list\` returns. */
   setIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh api graphql\` returns for the closed issues a board read asks about. */
@@ -231,6 +233,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'repo.json'), JSON.stringify({ nameWithOwner: 'acme/widgets' }));
   writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos: [] } }));
   writeFileSync(join(fixtures, 'issues.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'worktrees.json'), JSON.stringify({ ok: true, result: { worktrees: [] } }));
   writeFileSync(join(fixtures, 'closed-issues.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify([]));
@@ -428,6 +431,9 @@ export function createTestEnv(): TestEnv {
     },
     setRepos(repos: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'repos.json'), JSON.stringify({ ok: true, result: { repos } }));
+    },
+    setWorktrees(worktrees: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'worktrees.json'), JSON.stringify({ ok: true, result: { worktrees } }));
     },
     setIssues(issues: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'issues.json'), JSON.stringify(issues));
@@ -849,6 +855,31 @@ if (name === 'claude') {
 } else if (name === 'orca-ide') {
   if (args[0] === 'repo' && args[1] === 'list') {
     process.stdout.write(read('repos.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'worktree' && args[1] === 'list') {
+    process.stdout.write(read('worktrees.json'));
+    process.exit(0);
+  }
+  if (args[0] === 'worktree' && args[1] === 'rm') {
+    if (process.env.STUB_ORCA_RM_FAIL) fail(process.env.STUB_ORCA_RM_FAIL);
+    // As Orca does: the git worktree goes, from its main worktree, and Orca forgets the row.
+    const listed = JSON.parse(read('worktrees.json'));
+    const selector = args[args.indexOf('--worktree') + 1];
+    const row = listed.result.worktrees.find((entry) => 'id:' + entry.id === selector);
+    if (!row) fail('no worktree matches ' + selector);
+    const common = childProcess
+      .execFileSync(process.env.REAL_GIT, ['-C', row.path, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' })
+      .trim();
+    const removed = childProcess.spawnSync(
+      process.env.REAL_GIT,
+      ['-C', path.dirname(common), 'worktree', 'remove', ...(args.includes('--force') ? ['--force'] : []), row.path],
+      { encoding: 'utf8' },
+    );
+    if (removed.status !== 0) fail(removed.stderr.trim());
+    listed.result.worktrees = listed.result.worktrees.filter((entry) => entry !== row);
+    fs.writeFileSync(path.join(fixtures, 'worktrees.json'), JSON.stringify(listed));
+    process.stdout.write(JSON.stringify({ ok: true, result: { removed: true } }) + '\\n');
     process.exit(0);
   }
   if (args[0] === 'worktree' && args[1] === 'show') {

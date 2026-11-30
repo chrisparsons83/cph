@@ -90,6 +90,10 @@ export interface ProjectedAttempt {
    * flight can be reviewed too (see `reviewBlocker`) but is not waiting for one.
    */
   reviewable: boolean;
+  /** The `worktree.removed` event for this Attempt's worktree, once a merge cleaned it up. */
+  worktreeRemoved: StoredEvent | null;
+  /** Why the newest cleanup kept this Attempt's worktree; null once removed, or when none kept it. */
+  worktreeKept: string | null;
 }
 
 /** A Review over one done Attempt's branch, as `review.started` and `review.ended` record it. */
@@ -336,6 +340,8 @@ export function project(events: readonly StoredEvent[]): Projection {
         resolvedModel: null,
         review: null,
         reviewable: false,
+        worktreeRemoved: null,
+        worktreeKept: null,
       });
       let ticket = tickets.get(key);
       if (ticket === undefined) {
@@ -379,6 +385,12 @@ export function project(events: readonly StoredEvent[]): Projection {
       case 'retro.skipped':
         attempt.retroSkipped = true;
         break;
+      case 'worktree.removed':
+        attempt.worktreeRemoved ??= event;
+        break;
+      case 'worktree.kept':
+        attempt.worktreeKept = typeof event['reason'] === 'string' ? event['reason'] : null;
+        break;
       case 'grader.verdict': {
         const verdict = verdictOf(event);
         if (verdict === null) break;
@@ -408,6 +420,7 @@ export function project(events: readonly StoredEvent[]): Projection {
     attempt.effectiveBlame = effectiveBlame(attempt);
     attempt.cost = costOf(attempt.observed);
     attempt.resolvedModel = resolvedModelOf(attempt.observed);
+    if (attempt.worktreeRemoved !== null) attempt.worktreeKept = null;
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 

@@ -1,0 +1,386 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
+
+let seq = 0;
+function ago(days: number): string {
+  return new Date(Date.now() - days * DAY).toISOString();
+}
+
+function append(env: TestEnv, type: string, ts: string, body: Record<string, unknown>): void {
+  seq += 1;
+  env.appendEvent({ v: 1, id: `evt_${seq}`, ts, type, ...body });
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/** A Project with one linked worktree per Ticket, each on its own branch with one commit past main. */
+interface Fixture {
+  env: TestEnv;
+  /** The worktree path of each Ticket, by issue number. */
+  worktrees: Map<number, string>;
+  /** The branch tip of each Ticket's worktree, which its PR's head is unless a test says otherwise. */
+  heads: Map<number, string>;
+}
+
+function setup(t: TestContext, issues: number[] = [42]): Fixture {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  git(env.worktree, 'checkout', '-q', 'main');
+  const worktrees = new Map<number, string>();
+  const heads = new Map<number, string>();
+  for (const issue of issues) {
+    const path = join(env.root, `wt-${issue}`);
+    git(env.worktree, 'worktree', 'add', '-q', '-b', `issue-${issue}-work`, path, 'main');
+    git(path, 'commit', '-q', '--allow-empty', '-m', `work on ${issue}`);
+    worktrees.set(issue, path);
+    heads.set(issue, git(path, 'rev-parse', 'HEAD'));
+  }
+  env.setRepos([
+    { id: 'repo-1', displayName: 'widgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' }, path: env.worktree },
+  ]);
+  env.setWorktrees([
+    { id: `repo-1::${env.worktree}`, path: env.worktree, branch: 'refs/heads/main', isMainWorktree: true },
+    ...issues.map((issue) => ({
+      id: `repo-1::${worktrees.get(issue)!}`,
+      path: worktrees.get(issue)!,
+      branch: `refs/heads/issue-${issue}-work`,
+      isMainWorktree: false,
+    })),
+  ]);
+  env.setPrs(
+    issues.map((issue) => ({
+      number: 500 + issue,
+      url: `https://github.com/acme/widgets/pull/${500 + issue}`,
+      state: 'MERGED',
+      mergedAt: ago(0.5),
+      mergeCommit: null,
+      commits: [],
+      headRefOid: heads.get(issue)!,
+    })),
+  );
+  return { env, worktrees, heads };
+}
+
+/** An Attempt on `issue` in its worktree that ended as `reason`, its PR last seen in `prState`. */
+function attempt(
+  fixture: Fixture,
+  issue: number,
+  options: {
+    id?: string;
+    reason?: string | null;
+    prState?: string | null;
+    worktree?: string;
+    branch?: string;
+    repo?: string;
+    startedDaysAgo?: number;
+  } = {},
+): string {
+  const { env } = fixture;
+  const id = options.id ?? `att_${issue}`;
+  const startedAt = options.startedDaysAgo ?? 2;
+  append(env, 'attempt.started', ago(startedAt), {
+    attempt: id,
+    ticket: { repo: options.repo ?? 'acme/widgets', issue, key: `${options.repo ?? 'acme/widgets'}#${issue}` },
+    phase: 'build',
+    kind: 'implement',
+    spec: { title: `Ticket ${issue}`, bodySha256: 'x', issueUpdatedAt: ago(3) },
+    worktree: options.worktree ?? fixture.worktrees.get(issue),
+    branch: options.branch ?? `issue-${issue}-work`,
+    route: SONNET,
+    tier: 'sonnet-high',
+    tags: [],
+  });
+  const reason = options.reason === undefined ? 'done' : options.reason;
+  if (reason !== null) {
+    append(env, 'attempt.ended', ago(startedAt - 0.1), { attempt: id, via: 'menu', reason, routeAgain: null, blame: null });
+  }
+  const prState = options.prState === undefined ? 'merged' : options.prState;
+  if (prState !== null) {
+    append(env, 'attempt.observed', ago(startedAt - 0.2), {
+      attempt: id,
+      transcripts: [],
+      followUpTurns: 0,
+      commits: { harness: [], hand: [], uncertain: false },
+      pr: {
+        number: 500 + issue,
+        url: `https://github.com/acme/widgets/pull/${500 + issue}`,
+        state: prState,
+        mergedAt: prState === 'merged' ? ago(0.5) : null,
+        mergeSha: null,
+      },
+    });
+  }
+  return id;
+}
+
+async function refresh(ui: UiServer): Promise<Record<string, unknown>> {
+  const response = await ui.postJson('api/board/refresh', { repo: 'acme/widgets' });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  return response.body as Record<string, unknown>;
+}
+
+function removals(env: TestEnv): Array<Record<string, unknown>> {
+  return env.events().filter((event) => event['type'] === 'worktree.removed');
+}
+
+function orcaRemoves(env: TestEnv): string[][] {
+  return env.logs('orca-ide').filter((call) => call.argv[0] === 'worktree' && call.argv[1] === 'rm').map((call) => call.argv);
+}
+
+function branches(env: TestEnv): string[] {
+  return git(env.worktree, 'branch', '--format=%(refname:short)').split('\n');
+}
+
+test('a Refresh removes a merged, clean Ticket worktree once, with its branch', async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(42)!;
+  attempt(fixture, 42);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), [['worktree', 'rm', '--worktree', `id:repo-1::${path}`, '--json']]);
+  assert.equal(existsSync(path), false);
+  assert.equal(branches(env).includes('issue-42-work'), false);
+  const removed = removals(env);
+  assert.equal(removed.length, 1);
+  assert.deepEqual(
+    { ...removed[0], v: undefined, id: undefined, ts: undefined },
+    {
+      v: undefined,
+      id: undefined,
+      ts: undefined,
+      type: 'worktree.removed',
+      repo: 'acme/widgets',
+      issue: 42,
+      attempt: 'att_42',
+      path,
+      branch: 'issue-42-work',
+      forced: false,
+      branchDeleted: true,
+      processes: [],
+    },
+  );
+
+  await refresh(ui);
+
+  assert.equal(orcaRemoves(env).length, 1, 'a second Refresh does nothing more');
+  assert.equal(removals(env).length, 1);
+});
+
+test('escalated, abandoned and closed-unmerged Attempts keep their worktree for the next Attempt', async (t) => {
+  const fixture = setup(t, [1, 2, 3]);
+  const { env } = fixture;
+  attempt(fixture, 1, { reason: 'escalated', prState: null });
+  attempt(fixture, 2, { reason: 'abandoned', prState: null });
+  attempt(fixture, 3, { prState: 'closed' });
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(removals(env), []);
+  for (const path of fixture.worktrees.values()) {
+    assert.equal(existsSync(path), true);
+  }
+});
+
+test('a worktree with anything in flight is kept until that ends', async (t) => {
+  const fixture = setup(t, [1, 2, 3, 4]);
+  const { env } = fixture;
+  const path = (issue: number): string => fixture.worktrees.get(issue)!;
+  // 1: a newer Attempt is running in the merged Ticket's worktree.
+  attempt(fixture, 1, { id: 'att_1a', startedDaysAgo: 3 });
+  attempt(fixture, 1, { id: 'att_1b', startedDaysAgo: 1, reason: null, prState: null });
+  for (const issue of [2, 3, 4]) attempt(fixture, issue);
+  append(env, 'review.started', ago(1), {
+    review: 'rev_2',
+    attempt: 'att_2',
+    ticket: { repo: 'acme/widgets', issue: 2, key: 'acme/widgets#2' },
+    worktree: path(2),
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+  append(env, 'session.started', ago(1), {
+    session: 'ses_3',
+    kind: 'grill',
+    project: { repo: 'acme/widgets' },
+    issue: 3,
+    worktree: path(3),
+    route: SONNET,
+  });
+  append(env, 'retro.started', ago(1), {
+    retro: 'ret_4',
+    attempt: 'att_4',
+    project: { repo: 'acme/widgets' },
+    issue: null,
+    worktree: path(4),
+    route: SONNET,
+  });
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), []);
+
+  append(env, 'review.ended', ago(0.1), { review: 'rev_2', via: 'exit' });
+  append(env, 'session.ended', ago(0.1), { session: 'ses_3', via: 'exit' });
+  append(env, 'retro.ended', ago(0.1), { retro: 'ret_4', via: 'exit' });
+  await refresh(ui);
+
+  assert.deepEqual(
+    removals(env).map((event) => event['issue']).sort(),
+    [2, 3, 4],
+    'each is removed once what ran in it ended; the running Attempt still holds 1',
+  );
+});
+
+test('the main worktree is never removed, even when an Attempt recorded it', async (t) => {
+  const fixture = setup(t, []);
+  const { env } = fixture;
+  // Clean, on the branch it recorded, and level with its merged PR: only being the main worktree keeps it.
+  env.setPrs([{ number: 542, state: 'MERGED', mergedAt: ago(0.5), commits: [], headRefOid: env.mainSha }]);
+  attempt(fixture, 42, { worktree: env.worktree, branch: 'main' });
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(removals(env), []);
+});
+
+test('a worktree with uncommitted changes or commits the PR lacks is kept, and the card says why', async (t) => {
+  const fixture = setup(t, [1, 2]);
+  const { env } = fixture;
+  env.setClosedIssues([1, 2].map((number) => ({ number, title: `Ticket ${number}`, url: `https://github.com/acme/widgets/issues/${number}`, labels: [] })));
+  writeFileSync(join(fixture.worktrees.get(1)!, 'notes.txt'), 'not committed\n');
+  git(fixture.worktrees.get(2)!, 'commit', '-q', '--allow-empty', '-m', 'after the merge');
+  attempt(fixture, 1);
+  attempt(fixture, 2);
+  const ui = await env.startUi();
+
+  const board = await refresh(ui);
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(removals(env), []);
+  assert.equal(env.events().filter((event) => event['type'] === 'worktree.kept').length, 2, 'an unchanged reason is not written again');
+  const cards = board['tickets'] as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    cards.map((card) => [card['issue'], card['stage'], card['worktreeKept'], card['worktreeRemovedAt']]),
+    [
+      [1, 'merged', 'uncommitted changes', null],
+      [2, 'merged', "commits the PR doesn't have", null],
+    ],
+  );
+  const detail = await ui.getJson('api/ticket?repo=acme/widgets&issue=2');
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  assert.equal((detail.body as Record<string, unknown>)['worktreeKept'], "commits the PR doesn't have");
+});
+
+test('Remove anyway forces a kept worktree out, deletes its branch and records the removal', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  attempt(fixture, 1);
+  const ui = await env.startUi();
+
+  const early = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 1 });
+  assert.equal(early.status, 400, 'nothing has kept it yet');
+  await refresh(ui);
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 1 });
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(orcaRemoves(env), [['worktree', 'rm', '--worktree', `id:repo-1::${path}`, '--force', '--json']]);
+  assert.equal(existsSync(path), false);
+  assert.equal(branches(env).includes('issue-1-work'), false);
+  assert.deepEqual(
+    removals(env).map((event) => [event['issue'], event['forced'], event['branchDeleted']]),
+    [[1, true, true]],
+  );
+  const detail = await ui.getJson('api/ticket?repo=acme/widgets&issue=1');
+  const ticket = detail.body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], null);
+  assert.equal(ticket['worktreeRemovedAt'], removals(env)[0]!['ts']);
+});
+
+test('processes left running in a removed worktree are stopped, but never cph itself', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  mkdirSync(join(path, 'web'));
+  const polite = spawn('sleep', ['60'], { cwd: join(path, 'web'), stdio: 'ignore' });
+  // Ignores SIGTERM, as a wedged dev server might; an ignored signal stays ignored across exec.
+  const stubborn = spawn('sh', ['-c', 'trap "" TERM; exec sleep 60'], { cwd: path, stdio: 'ignore' });
+  const exits = [polite, stubborn].map(
+    (child) => new Promise<NodeJS.Signals | null>((resolve) => child.once('exit', (_code, signal) => resolve(signal))),
+  );
+  t.after(() => {
+    polite.kill('SIGKILL');
+    stubborn.kill('SIGKILL');
+  });
+  attempt(fixture, 1);
+  // `cph ui --dev` started from the worktree must not stop itself.
+  const ui = await env.startUi({ cwd: path });
+
+  await refresh(ui);
+
+  assert.deepEqual(await Promise.all(exits), ['SIGTERM', 'SIGKILL']);
+  const stopped = removals(env)[0]!['processes'] as Array<{ pid: number; command: string }>;
+  assert.deepEqual(
+    stopped.map((entry) => entry.pid).sort(),
+    [polite.pid, stubborn.pid].sort(),
+  );
+  assert.equal(stopped.find((entry) => entry.pid === polite.pid)?.command, 'sleep 60');
+  assert.equal((await ui.getJson('api/board?repo=acme/widgets')).status, 200, 'cph ui is still answering');
+});
+
+test("refreshing one Project never touches another Project's worktrees", async (t) => {
+  const fixture = setup(t, [1, 2]);
+  const { env } = fixture;
+  env.setRepos([
+    { id: 'repo-1', displayName: 'widgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' }, path: env.worktree },
+    { id: 'repo-2', displayName: 'gadgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/gadgets' }, path: env.worktree },
+  ]);
+  attempt(fixture, 1);
+  attempt(fixture, 2, { repo: 'acme/gadgets' });
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(removals(env).map((event) => [event['repo'], event['issue']]), [['acme/widgets', 1]]);
+  assert.equal(existsSync(fixture.worktrees.get(2)!), true);
+});
+
+test('a kept worktree removed outside cph clears its chip on the next Refresh', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  attempt(fixture, 1);
+  const ui = await env.startUi();
+  await refresh(ui);
+
+  git(env.worktree, 'worktree', 'remove', '--force', path);
+  env.setWorktrees([{ id: `repo-1::${env.worktree}`, path: env.worktree, branch: 'refs/heads/main', isMainWorktree: true }]);
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(
+    removals(env).map((event) => [event['outside'], event['branchDeleted']]),
+    [[true, false]],
+    'the branch stays: whoever removed the worktree decides about it',
+  );
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], null);
+});

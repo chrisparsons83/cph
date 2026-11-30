@@ -84,6 +84,49 @@ export function listProjects(env: NodeJS.ProcessEnv = process.env, cwd = process
   return projects;
 }
 
+/** A worktree Orca lists for a repo. */
+export interface ListedWorktree {
+  /** Orca's id, which `--worktree id:<id>` selects. */
+  id: string;
+  /** As Orca spells it: a WSL path comes as UNC. */
+  path: string;
+  /** The checked-out branch without `refs/heads/`; null for a detached HEAD. */
+  branch: string | null;
+  isMainWorktree: boolean;
+}
+
+/** `orca-ide worktree list --repo id:<repoId> --json`. */
+export function listWorktrees(repoId: string, env: NodeJS.ProcessEnv, cwd: string): ListedWorktree[] {
+  const cli = orcaCommand(env);
+  const result = runCommand(cli, ['worktree', 'list', '--repo', `id:${repoId}`, '--limit', '1000', '--json'], { cwd, env });
+  const rows = record(record(parseJsonOutput(result.stdout, `${cli} worktree list`))['result'])['worktrees'];
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return rows.flatMap((entry) => {
+    const row = record(entry);
+    const id = stringOrNull(row['id']);
+    const path = stringOrNull(row['path']);
+    if (id === null || path === null) {
+      return [];
+    }
+    const branch = stringOrNull(row['branch']);
+    return [{ id, path, branch: branch?.replace(/^refs\/heads\//, '') ?? null, isMainWorktree: row['isMainWorktree'] === true }];
+  });
+}
+
+/**
+ * `orca-ide worktree rm`: Orca stops the workspace's terminals, closes its tabs, deregisters it
+ * and removes the git worktree, keeping the local branch. Archive hooks are never run.
+ */
+export function removeWorktree(id: string, options: { force: boolean }, env: NodeJS.ProcessEnv, cwd: string): void {
+  runCommand(orcaCommand(env), ['worktree', 'rm', '--worktree', `id:${id}`, ...(options.force ? ['--force'] : []), '--json'], {
+    cwd,
+    env,
+    timeoutMs: 120_000,
+  });
+}
+
 /** `owner/repo` from Orca's remote identity, or null when the remote isn't GitHub. */
 function githubSlug(identity: Record<string, unknown>): string | null {
   const key = stringOrNull(identity['canonicalKey']);
