@@ -555,7 +555,12 @@ function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
         { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined },
         { label: 'Mark', onSelect: () => open('mark') },
       ]}
-      footer={refused !== null && <p className="muted text-xs">{refused}</p>}
+      footer={
+        <>
+          {refused !== null && <p className="muted text-xs">{refused}</p>}
+          {reason !== null && <p className="muted text-xs">{reason}</p>}
+        </>
+      }
     />
   );
 }

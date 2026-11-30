@@ -315,7 +315,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       {attempt.reviewRun !== null && <ReviewLine review={attempt.reviewRun} />}
       <AttemptNeeds attempt={attempt} />
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
-      {!attempt.inFlight && reason !== null && <p className="muted text-xs">{reason}</p>}
+      {reason !== null && <p className="muted text-xs">{reason}</p>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} />
     </li>
   );

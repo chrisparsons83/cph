@@ -1,4 +1,4 @@
-import { canonical } from './attempt.js';
+import { canonical, endForReview } from './attempt.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type Tier } from './config.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
@@ -57,7 +57,8 @@ export function previewReview(attemptId: string, options: ReviewOptions, config:
 /**
  * The launch planner's Review path: checks the Attempt is reviewable, works out the Route,
  * writes a pending launch marked as a Review, then asks Orca to open a new agent tab in the
- * Attempt's existing worktree. It never creates a worktree.
+ * Attempt's existing worktree. It never creates a worktree. An Attempt still in flight is ended
+ * as done, `via: review`, once Orca has accepted the launch, so a failed one leaves it in flight.
  */
 export function planAndLaunchReview(request: ReviewRequest, options: ReviewOptions): { launch: PendingReview } {
   const config = configFromEnv(options.env);
@@ -123,6 +124,7 @@ export function planAndLaunchReview(request: ReviewRequest, options: ReviewOptio
     deletePendingLaunch(store, key);
     throw error;
   }
+  endForReview(store, attempt.id);
 
   return { launch };
 }

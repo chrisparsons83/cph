@@ -534,23 +534,24 @@ export function carriedTierName(
 
 /**
  * Why a Review can't start on this Attempt, or null when it can. An Attempt still in flight can
- * be reviewed: launching the Review ends it as done first.
+ * be reviewed, since launching the Review ends it as done first, unless its PR is already merged
+ * or closed: that would make it Settled the moment it ended.
  */
 export function reviewBlocker(attempt: ProjectedAttempt): string | null {
   if (attempt.review !== null) {
     return 'the Attempt already has a Review';
   }
-  if (attempt.open) {
-    return null;
+  if (!attempt.open) {
+    if (attempt.endReason === null) {
+      return 'the Attempt ended with no end reason; mark it done first';
+    }
+    if (attempt.endReason !== 'done') {
+      return `the Attempt was ${attempt.endReason}`;
+    }
   }
-  if (attempt.endReason === null) {
-    return 'the Attempt ended with no end reason; mark it done first';
-  }
-  if (attempt.endReason !== 'done') {
-    return `the Attempt was ${attempt.endReason}`;
-  }
-  if (attempt.settled) {
-    return `the Attempt's PR is ${prState(attempt) ?? 'settled'}`;
+  const pr = prState(attempt);
+  if (pr === 'merged' || pr === 'closed') {
+    return `the Attempt's PR is ${pr}`;
   }
   return null;
 }

@@ -47,6 +47,14 @@ export function recordEnd(store: EventStore, attempt: string, via: EndVia, answe
 }
 
 /**
+ * Ends an Attempt still in flight as done because a Review was launched on it. The launch planner
+ * calls it, and so does the Review's wrapper, whose tab can start before the planner gets there.
+ */
+export function endForReview(store: EventStore, attempt: string): void {
+  recordEnd(store, attempt, 'review', { reason: 'done', routeAgain: null, blame: null });
+}
+
+/**
  * Appends an `attempt.annotated` correction (`cph mark` and the page's mark form). Refuses one
  * with no fields, or for an Attempt the log never started; earlier lines are never touched.
  */

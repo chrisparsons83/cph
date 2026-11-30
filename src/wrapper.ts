@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { canonical, findEnd, NO_ANSWERS, recordEnd, type EndAnswers } from './attempt.js';
+import { canonical, endForReview, findEnd, NO_ANSWERS, recordEnd, type EndAnswers } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
 import { collectOne } from './collector.js';
 import type { Harness, Route, RouteChoice } from './config.js';
@@ -444,9 +444,8 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
     tags: review.tags,
     override: review.override,
   };
-  // A Review launched on an Attempt still in flight ends that Attempt as done before the Review
-  // starts. recordEnd does nothing when the Attempt has already ended.
-  recordEnd(store, review.attempt, 'review', { reason: 'done', routeAgain: null, blame: null });
+  // The Attempt must have ended before its Review starts. Nothing is written if it already has.
+  endForReview(store, review.attempt);
   store.append(event);
   deletePendingLaunch(store, review.key);
 
