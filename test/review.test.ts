@@ -328,6 +328,62 @@ test('the wrapper records a Review linked to its Attempt, runs its Route and end
   assert.match(recent.attempts.find((row) => row.id === attempt)?.review.reason ?? '', /already has a Review/);
 });
 
+/** The PR a Review opened on the Attempt's branch, as `gh` lists it. */
+const OPENED_PR = {
+  number: 61,
+  url: 'https://github.com/acme/widgets/pull/61',
+  state: 'OPEN',
+  mergedAt: null,
+  mergeCommit: null,
+  commits: [],
+};
+
+/** The Ticket's card on the Project board, read without a Refresh. */
+async function boardCard(env: TestEnv): Promise<{ stage: string; prLink: unknown }> {
+  env.setIssues([
+    {
+      number: 42,
+      title: 'Build the widget',
+      url: 'https://github.com/acme/widgets/issues/42',
+      labels: [{ name: 'ready-for-agent' }],
+      blockedBy: { nodes: [], totalCount: 0 },
+    },
+  ]);
+  const ui = await env.startUi();
+  const board = (await ui.getJson('api/board?repo=acme/widgets')).body as { tickets: Array<{ stage: string; prLink: unknown }> };
+  await ui.stop();
+  return board.tickets[0]!;
+}
+
+for (const how of ['its Harness exits', 'its tab closes'] as const) {
+  test(`when a Review ends because ${how}, its Attempt's PR is collected and the Ticket reaches PR open`, async (t) => {
+    const env = createTestEnv();
+    t.after(() => env.cleanup());
+    const attempt = await doneAttempt(env);
+    await launchReview(env, attempt);
+    // The Review opens the PR while it runs.
+    env.setPrs([OPENED_PR]);
+
+    if (how === 'its tab closes') {
+      const session = env.startWrapper({ args: ['--prefill', '/review 42'], env: { STUB_CLAUDE_HANG: '1' } });
+      await session.waitFor(/claude stub running/);
+      session.signal('SIGHUP');
+      assert.equal((await session.exited).code, 129);
+    } else {
+      const result = await env.runWrapper({ args: ['--prefill', '/review 42'], endMenuKeys: [] });
+      assert.equal(result.code, 0, result.output);
+    }
+
+    const events = env.events();
+    const ended = events.findIndex((event) => event['type'] === 'review.ended');
+    const collected = events.slice(ended + 1).find((event) => event['type'] === 'attempt.observed');
+    assert.equal(collected?.['attempt'], attempt, 'the Attempt is collected after its Review ends');
+    const card = await boardCard(env);
+    assert.equal(card.stage, 'pr-open');
+    assert.deepEqual(card.prLink, { number: 61, url: 'https://github.com/acme/widgets/pull/61' });
+  });
+}
+
 test('a Review launched on an in-flight Attempt ends that Attempt as done first, via review', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

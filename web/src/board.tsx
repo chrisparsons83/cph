@@ -10,23 +10,17 @@ import {
   type AttemptRow,
   type BoardContainer,
   type BoardTicket,
-  type BuildKind,
   type PageIdeaResult,
-  type PageLaunchResult,
-  type PagePlanningRequest,
 } from './api.ts';
-import { AttemptPanel, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
-import { KIND_LABELS, LaunchView } from './launch-view.tsx';
 import { cn } from './lib/utils.ts';
+import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import {
-  CardActions,
   NEEDS_YOU_FLAGS,
-  PlanMenu,
   PrLine,
   ScoreLine,
   SessionChip,
@@ -36,7 +30,6 @@ import {
   STAGE_LABELS,
   TICKET_STAGES,
   TicketChips,
-  type CardAction,
 } from './ticket-parts.tsx';
 
 /** Whether any Needs-you flag decorates a Ticket. */
@@ -44,12 +37,10 @@ function flagged({ needsYou }: BoardTicket): boolean {
   return NEEDS_YOU_FLAGS.some((flag) => needsYou[flag]);
 }
 
-/** A card acting on an Attempt is keyed by it, so a new Attempt gets a fresh card. */
-function attemptKey(ticket: BoardTicket): string {
-  return `${ticket.issue}-${ticket.attempt?.id}`;
+/** A card is keyed by its stage and Attempt, so a change of either closes what it had open. */
+function cardKey(ticket: BoardTicket): string {
+  return `${ticket.issue}-${ticket.stage}-${ticket.attempt?.id}`;
 }
-
-type Plan = (request: Omit<PagePlanningRequest, 'repo'>) => void;
 
 /**
  * One Project's Tickets as a single list in workflow order, each carrying its stage meter. The
@@ -59,7 +50,6 @@ type Plan = (request: Omit<PagePlanningRequest, 'repo'>) => void;
 export function ProjectBoard({ repo }: { repo: string }) {
   const { data, error } = useQuery(boardQuery(repo));
   const invalidate = useInvalidateAfterAction();
-  const [launchView, setLaunchView] = useState<{ issue: number; kind: BuildKind } | null>(null);
   const created = useLocation({ select: (location) => location.state.created });
   /** What the last action did, until the next one; at first, the New idea that led back here. */
   const [notice, setNotice] = useState<ReactNode>(() => (created === undefined ? null : <CreatedNotice repo={repo} created={created} />));
@@ -78,14 +68,6 @@ export function ProjectBoard({ repo }: { repo: string }) {
   if (data === undefined) return error ? <p className="danger">{error.message}</p> : <p className="muted">Loading the board…</p>;
   const shown = stage === null ? data.tickets : data.tickets.filter((ticket) => ticket.stage === stage);
   const needsYou = shown.filter(flagged).length;
-  const start = (issue: number, kind: BuildKind) => {
-    setNotice(null);
-    setLaunchView({ issue, kind });
-  };
-  const launched = (result: PageLaunchResult) => {
-    setLaunchView(null);
-    setNotice(`${KIND_LABELS[result.kind]} ${result.key} on ${result.tier ?? routeName(result.route)}. Opening in Orca…`);
-  };
   return (
     <div className="space-y-4">
       <BoardToolbar repo={repo} asOf={data.asOf} onPlan={plan} />
@@ -102,16 +84,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
         </header>
         <Cards empty={stage === null ? 'No Tickets on the board.' : `No Tickets in ${STAGE_LABELS[stage].toLowerCase()}.`}>
           {shown.map((ticket) => (
-            <TicketCard
-              key={attemptKey(ticket)}
-              ticket={ticket}
-              onPlan={plan}
-              launch={launchView?.issue === ticket.issue ? launchView : null}
-              onStart={start}
-              onCloseLaunch={() => setLaunchView(null)}
-              onLaunched={launched}
-              onMessage={setNotice}
-            />
+            <TicketCard key={cardKey(ticket)} ticket={ticket} onPlan={plan} onMessage={setNotice} />
           ))}
         </Cards>
       </section>
@@ -119,46 +92,55 @@ export function ProjectBoard({ repo }: { repo: string }) {
   );
 }
 
-/** One Ticket's card, chosen by the stage it has reached. */
+/** One Ticket's card: its stage's button and forms, and what that stage has to say. */
 function TicketCard({
   ticket,
   onPlan,
-  launch,
-  onStart,
-  onCloseLaunch,
-  onLaunched,
   onMessage,
 }: {
   ticket: BoardTicket;
   onPlan: Plan;
-  launch: { issue: number; kind: BuildKind } | null;
-  onStart: (issue: number, kind: BuildKind) => void;
-  onCloseLaunch: () => void;
-  onLaunched: (result: PageLaunchResult) => void;
   onMessage: (message: string | null) => void;
 }) {
-  switch (ticket.stage) {
-    case 'planning':
-      return <PlanningCard ticket={ticket} onPlan={onPlan} />;
-    case 'ready':
-      return (
-        <ReadyCard
-          ticket={ticket}
-          launchKind={launch?.kind ?? null}
-          onStart={(kind) => onStart(ticket.issue, kind)}
-          onCloseLaunch={onCloseLaunch}
-          onLaunched={onLaunched}
-        />
-      );
-    case 'implementing':
-      return <ImplementingCard ticket={ticket} onMessage={onMessage} />;
-    case 'in-review':
-      return <InReviewCard ticket={ticket} onMessage={onMessage} />;
-    case 'pr-open':
-      return <PrOpenCard ticket={ticket} onMessage={onMessage} />;
-    case 'merged':
-      return <MergedCard ticket={ticket} onMessage={onMessage} />;
-  }
+  const { button, panel } = useTicketStageActions(ticket, { onPlan, onMessage });
+  const { stage, attempt, review, pr, elapsedMs } = ticket;
+  const reviewing = stage === 'in-review' && review?.open === true ? review : null;
+  /** The ended Attempt of a Ticket In review, while no Review is in flight. */
+  const waiting = stage === 'in-review' && reviewing === null ? attempt : null;
+  const prUnknown = waiting?.endReason === 'done' && (pr?.state ?? null) === null;
+  const refused = stage === 'implementing' ? (attempt?.escalation?.refused ?? null) : null;
+  const reason = stage === 'implementing' ? (attempt?.review.reason ?? null) : (waiting?.review.reason ?? null);
+  return (
+    <CardFrame
+      ticket={ticket}
+      actions={button}
+      body={
+        <>
+          {stage === 'ready' && <ScoreLine ticket={ticket} className="flex flex-wrap gap-x-3 gap-y-1 text-xs" />}
+          {stage === 'implementing' && attempt !== null && <AttemptLine attempt={attempt} elapsedMs={elapsedMs} />}
+          {reviewing !== null && (
+            <p className="text-xs">
+              Review in flight on {reviewing.tier}
+              {elapsedMs !== null && ` for ${duration(elapsedMs)}`}
+            </p>
+          )}
+        </>
+      }
+      chips={
+        <>
+          {stage === 'planning' && needsInfo(ticket.labels) && <Badge>needs info</Badge>}
+          {prUnknown && <Badge>PR unknown</Badge>}
+        </>
+      }
+      footer={
+        <>
+          {refused !== null && <p className="muted text-xs">{refused}</p>}
+          {reason !== null && <p className="muted text-xs">{reason}</p>}
+          {panel}
+        </>
+      }
+    />
+  );
 }
 
 function Notice({ children }: { children: ReactNode }) {
@@ -456,120 +438,6 @@ function CardFrame({
   );
 }
 
-/** A Ticket still being shaped: its Planning session, the Plan menu and any Needs-you flags. */
-function PlanningCard({ ticket, onPlan }: { ticket: BoardTicket; onPlan: Plan }) {
-  return (
-    <CardFrame
-      ticket={ticket}
-      actions={<PlanMenu issue={ticket.issue} session={ticket.session} onPlan={onPlan} />}
-      chips={needsInfo(ticket.labels) && <Badge>needs info</Badge>}
-    />
-  );
-}
-
-function ReadyCard({
-  ticket,
-  launchKind,
-  onStart,
-  onCloseLaunch,
-  onLaunched,
-}: {
-  ticket: BoardTicket;
-  launchKind: BuildKind | null;
-  onStart: (kind: BuildKind) => void;
-  onCloseLaunch: () => void;
-  onLaunched: (result: PageLaunchResult) => void;
-}) {
-  const actions: CardAction[] = ticket.kinds.map((kind) => ({ label: KIND_LABELS[kind], onSelect: () => onStart(kind) }));
-  return (
-    <CardFrame
-      ticket={ticket}
-      actions={<CardActions issue={ticket.issue} actions={actions} />}
-      body={<ScoreLine ticket={ticket} className="flex flex-wrap gap-x-3 gap-y-1 text-xs" />}
-      footer={
-        launchKind !== null && (
-          <LaunchView key={launchKind} repo={ticket.repo} issue={ticket.issue} kind={launchKind} onCancel={onCloseLaunch} onLaunched={onLaunched} />
-        )
-      }
-    />
-  );
-}
-
-interface AttemptCardProps {
-  ticket: BoardTicket;
-  onMessage: (message: string | null) => void;
-}
-
-/** The frame both Attempt cards share: the issue, its chips, the card's action menu and the open form. */
-function AttemptCard({
-  ticket,
-  attempt,
-  panel,
-  onClose,
-  body,
-  chips,
-  actions,
-  footer,
-}: {
-  ticket: BoardTicket;
-  attempt: AttemptRow;
-  panel: Panel | null;
-  onClose: (message?: string) => void;
-  body?: ReactNode;
-  chips?: ReactNode;
-  actions: CardAction[];
-  footer?: ReactNode;
-}) {
-  return (
-    <CardFrame
-      ticket={ticket}
-      actions={<CardActions issue={ticket.issue} actions={actions} />}
-      body={body}
-      chips={chips}
-      footer={
-        <>
-          {footer}
-          <AttemptPanel attempt={attempt} panel={panel} onClose={onClose} />
-        </>
-      }
-    />
-  );
-}
-
-/** The Attempt in flight, on its Tier and Route, with the actions that end or correct it. */
-function ImplementingCard({ ticket, onMessage }: AttemptCardProps) {
-  const { panel, open, close } = useAttemptPanel(onMessage);
-  const { attempt } = ticket;
-  // Only an Attempt puts a Ticket in this stage.
-  if (attempt === null) {
-    return null;
-  }
-  const refused = attempt.escalation?.refused ?? null;
-  const { reason } = attempt.review;
-  return (
-    <AttemptCard
-      ticket={ticket}
-      attempt={attempt}
-      panel={panel}
-      onClose={close}
-      body={<AttemptLine attempt={attempt} elapsedMs={ticket.elapsedMs} />}
-      actions={[
-        { label: 'Done', onSelect: () => open('done') },
-        { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
-        { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
-        reviewAction(attempt.review, open),
-        { label: 'Mark', onSelect: () => open('mark') },
-      ]}
-      footer={
-        <>
-          {refused !== null && <p className="muted text-xs">{refused}</p>}
-          {reason !== null && <p className="muted text-xs">{reason}</p>}
-        </>
-      }
-    />
-  );
-}
-
 function AttemptLine({ attempt, elapsedMs }: { attempt: AttemptRow; elapsedMs: number | null }) {
   return (
     <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
@@ -577,88 +445,6 @@ function AttemptLine({ attempt, elapsedMs }: { attempt: AttemptRow; elapsedMs: n
       <span className="muted break-all">{routeName(attempt.route)}</span>
       {elapsedMs !== null && <span>in flight {duration(elapsedMs)}</span>}
     </p>
-  );
-}
-
-/**
- * What comes next for an ended Attempt: its Review, the Review in flight, or first a mark when it
- * ended with no end reason.
- */
-function InReviewCard({ ticket, onMessage }: AttemptCardProps) {
-  const { panel, open, close } = useAttemptPanel(onMessage);
-  const { attempt, review, pr, elapsedMs } = ticket;
-  // Only an Attempt puts a Ticket in this stage.
-  if (attempt === null) {
-    return null;
-  }
-  const reviewing = review?.open === true ? review : null;
-  const unmarked = attempt.endReason === null;
-  const prUnknown = reviewing === null && attempt.endReason === 'done' && (pr?.state ?? null) === null;
-  const { reason } = attempt.review;
-  const actions: CardAction[] = [];
-  if (reviewing === null) {
-    actions.push(reviewAction(attempt.review, open));
-  }
-  if (unmarked) {
-    actions.push({ label: 'Mark', onSelect: () => open('mark') });
-  }
-  return (
-    <AttemptCard
-      ticket={ticket}
-      attempt={attempt}
-      panel={panel}
-      onClose={close}
-      body={
-        reviewing !== null && (
-          <p className="text-xs">
-            Review in flight on {reviewing.tier}
-            {elapsedMs !== null && ` for ${duration(elapsedMs)}`}
-          </p>
-        )
-      }
-      chips={prUnknown && <Badge>PR unknown</Badge>}
-      actions={actions}
-      footer={reviewing === null && reason !== null && <p className="muted text-xs">{reason}</p>}
-    />
-  );
-}
-
-/** A done, reviewed Attempt whose PR is open: Mark to correct the Attempt's end. The frame links the PR. */
-function PrOpenCard({ ticket, onMessage }: AttemptCardProps) {
-  const { panel, open, close } = useAttemptPanel(onMessage);
-  const { attempt } = ticket;
-  // Only an Attempt puts a Ticket in this stage.
-  if (attempt === null) {
-    return null;
-  }
-  return (
-    <AttemptCard
-      ticket={ticket}
-      attempt={attempt}
-      panel={panel}
-      onClose={close}
-      actions={[{ label: 'Mark', onSelect: () => open('mark') }]}
-    />
-  );
-}
-
-/** A Ticket whose winning Attempt merged this week. The frame links the PR and says when it merged. */
-function MergedCard({ ticket, onMessage }: AttemptCardProps) {
-  const { panel, close } = useAttemptPanel(onMessage);
-  const { attempt } = ticket;
-  // Only an Attempt puts a Ticket in this stage.
-  if (attempt === null) {
-    return null;
-  }
-  // A Merged Ticket entered its stage when the PR merged.
-  return (
-    <AttemptCard
-      ticket={ticket}
-      attempt={attempt}
-      panel={panel}
-      onClose={close}
-      actions={[]}
-    />
   );
 }
 

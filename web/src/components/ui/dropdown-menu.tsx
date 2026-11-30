@@ -5,6 +5,10 @@ import { cn } from '@/lib/utils.ts';
 /** Closes the menu an item lives in; null outside a menu, so an item can still be clicked directly. */
 const CloseMenu = createContext<(() => void) | null>(null);
 
+/** A bare "more" button, the trigger a menu has unless it is given another. */
+const OVERFLOW_TRIGGER =
+  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-muted aria-expanded:text-foreground';
+
 /**
  * A small dropdown menu in the shadcn/ui idiom. It stays a plain button and a popover rather than
  * a portal, so it works in the page's one document and keeps the card's DOM position.
@@ -14,11 +18,15 @@ export function DropdownMenu({
   children,
   disabled = false,
   title,
+  triggerClassName = OVERFLOW_TRIGGER,
+  icon = <MoreHorizontalIcon />,
 }: {
   label: string;
   children: ReactNode;
   disabled?: boolean;
   title?: string;
+  triggerClassName?: string;
+  icon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   /** Which side of the trigger the menu opens toward, so it stays on screen. */
@@ -76,9 +84,9 @@ export function DropdownMenu({
         title={title}
         disabled={disabled}
         onClick={() => setOpen((was) => !was)}
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-muted aria-expanded:text-foreground"
+        className={triggerClassName}
       >
-        <MoreHorizontalIcon />
+        {icon}
       </button>
       {open && (
         <div

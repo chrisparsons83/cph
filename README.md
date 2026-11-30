@@ -14,20 +14,25 @@ the page from a phone (see [Phone access over Tailscale](#phone-access-over-tail
 serves a checkout's front end through Vite with hot reload. Pick a project (an Orca repo with a
 GitHub remote; others are hidden) to see its **Project board**: every Ticket on one list in
 workflow order, each with a six-step meter showing how far it has come and a stage rail above the
-list that counts and filters the six stages. Each card's actions live in an overflow menu, so a row
-stays quiet. The six stages are:
+list that counts and filters the six stages. Each card has at most one button, for its stage's main
+action; where there is more to do, a chevron beside it opens the rest. The six stages are:
 
 - **Planning**: everything not ready for Build, whether it has no triage label, `needs-triage` or
-  `needs-info`;
+  `needs-info`. **Grill**, with **Triage**, **Diagnose** and **Send to wayfinder** behind the
+  chevron;
 - **Ready** (`ready-for-agent`), each with its Size/Verifiable score (or unscored), the Router's
-  Starting Tier and its open blockers;
+  Starting Tier and its open blockers, and **Implement**;
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
-  the board was read, with **Done**, **Escalate**, **Abandon**, **Review** and **Mark**;
-- **In review**, with **Review** for a done Attempt that has none, or the Tier of the Review in
-  flight and how long it had run. An unmarked Attempt has a **Mark** action (Review waits for
-  it), and a done one whose PR GitHub can't report has a **PR unknown** chip;
-- **PR open**, linking to the PR, with **Mark**; and
-- **Merged**, for seven days after the PR merged, linking to it and showing when it merged. A
+  the board was read, with **Review**, and **Done**, **Escalate**, **Abandon** and **Mark** behind
+  the chevron;
+- **In review**, with **Review** for a done Attempt, or **Mark** for an unmarked one (Review waits
+  for it). While a Review is in flight there is no button, and the card shows the Review's Tier and
+  how long it had run. A done Attempt whose PR GitHub can't report has a **PR unknown** chip;
+- **PR open**, with **Open PR**, and **Mark** behind the chevron; and
+- **Merged**, for seven days after the PR merged, linking to it and showing when it merged, with
+  **Score** if the Ticket is Unscored and no button otherwise. **Score** asks for Size and
+  Verifiable, pre-filled with whichever the issue has, and writes the `size:*` / `verifiable:*`
+  labels; it changes nothing recorded about the Attempt. A
   Refresh first ends any open Review of the merged Attempt (`review.ended`, `via: merged`), then
   removes the Ticket's worktree: Orca closes its tabs and terminals and removes the git worktree,
   cph deletes the local branch and stops any process still running inside it (SIGTERM, then
@@ -42,7 +47,7 @@ stays quiet. The six stages are:
 Wayfinder maps and specs are not Tickets, so they live on their own **Maps and specs** section
 (`/projects/<owner>/<repo>/maps`), in the nav beside Board, with each open sub-issue.
 
-A card's overflow menu opens the same forms as the In flight list and the **Recent** page. Where
+A card's button opens the same forms as the In flight list and the **Recent** page. Where
 Escalate or Review is refused, the action is disabled and the card says why. The board header
 counts the Tickets with a **Needs-you** flag: an unmarked Attempt, a grader disagreement, or a
 retro candidate. A card carries those chips too. The flags are read over all of the Ticket's
@@ -52,7 +57,9 @@ candidate chip goes once its line is cleared (see **Report** below).
 A card's title opens its **Ticket detail page** (`/projects/<owner>/<repo>/tickets/<number>`),
 which holds the Ticket's whole history: every Attempt with its Tier and Route, Grade, end reason,
 Blame, elapsed time and cost; each Review with its own Grade, Review result and cost; its PRs; and
-the action forms for Triage, Grill, Implement or Diagnose, Done, Escalate, Abandon, Mark and Review.
+the same stage button as its card. Each Attempt in the history keeps its own menu of Done,
+Escalate, Abandon, Mark and Review. A merged Ticket that is off the board offers **Score** there
+too.
 Under each Attempt are the same **Start retro** / **Skip** and Grade ruling lines Needs you shows,
 and an ungraded Attempt has its own **Grade** button.
 A **Cost** section totals the Ticket over Planning, Attempts and Reviews, listing each Planning
@@ -151,35 +158,38 @@ Attempt's worktree (`review:<path>`, so it never collides with an Attempt's key)
 calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --surface terminal
 --prompt "/review N" --focus`: a new tab in the Attempt's existing worktree, never a new one.
 
-Each Ready card has **Implement** and **Diagnose** buttons (Diagnose first on a `bug`). Either
-opens a launch view showing the Router's pick, with a Tier dropdown for an Override and an
+A Ready card's **Implement** button opens a launch view showing the Router's pick, with a Tier
+dropdown for an Override and an
 Off-Ladder option that takes a harness, model and effort. A missing Size or Verifiable is asked
 for there; values entered are recorded with source `flag` and written back to the issue as
 `size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left blank launches unscored on the default Tier.
 Launching goes through the launch planner, which asks Orca to create the worktree in that
-project's repo (`--repo id:<orca repo> --activate`), or, for an Implement after a grill, to open a
-tab in the grill's worktree.
+project's repo (`--repo id:<orca repo> --activate`), or, after a grill or a diagnosis, to open a
+tab in that session's worktree.
 
 **New idea**, on the board's toolbar, opens the New idea page
-(`/projects/<owner>/<repo>/tickets/new`): a title, an optional description, and images or video,
-picked or pasted. It starts no Planning session and logs no event. The server writes the
+(`/projects/<owner>/<repo>/tickets/new`): the Project to file it in (the page's own by default), a
+title, an optional description, and images or video, picked or pasted. It starts no Planning session and logs no event. The server writes the
 attachments to a temp dir, creates the `needs-triage` label if the repo lacks it, runs
 `gh issue create --repo <repo> --title … --body … --label needs-triage --attach <file>…` (`gh`
 appends the attachments after the description), then deletes the temp files. Attaching needs
 `gh` 2.99 or newer. The page refuses images over 10 MB and videos over 100 MB, and the server
-reads at most 150 MB in one request, base64 included. The page then returns to the board with
-**Created #N**. If an attachment fails to upload after an earlier one made it, the issue still
+reads at most 150 MB in one request, base64 included. The page then goes to the chosen Project's
+board with **Created #N**. If an attachment fails to upload after an earlier one made it, the issue still
 exists, and the notice names the files it lacks; if the first one fails, no issue is created and
 the page keeps what was written.
 
 The **Planning** buttons start Planning sessions on the fixed Planning Route (`planning` in the
 config), with no launch view: there is nothing to route.
 
-A Planning card, and a Planning Ticket's detail page, carry a **Plan** overflow menu with three
-actions. **Triage** (`/triage N`) creates no worktree: it opens a terminal in the project's main
+A Planning card, and a Planning Ticket's detail page, carry the **Grill** button, with the other
+three actions behind its chevron. **Triage** (`/triage N`) creates no worktree: it opens a terminal in the project's main
 worktree with `orca-ide agent launch --worktree path:<main worktree> --surface terminal --focus`.
-**Grill this issue** creates a worktree linked to the issue (`--issue N --name grill-N`) and starts
-`/grill-with-docs N`; it is recorded as a `grill` session. **Send to wayfinder** creates a worktree
+**Grill** creates a worktree linked to the issue (`--issue N --name grill-N`) and starts
+`/grill-with-docs N`; it is recorded as a `grill` session. **Diagnose** does the same with
+`--name diagnose-N` and `/diagnose-to-ticket N`, recorded as a `diagnose` session; that skill is
+installed outside this repo, and ends with the issue labelled `ready-for-agent` with a score, or
+`needs-info`. **Send to wayfinder** creates a worktree
 linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder N`; it is recorded as a
 `wayfinder` session, and changes no labels and no issue body, leaving the skill to chart the map
 and link the issue. **Triage queue** on the board's toolbar opens `/triage` for the whole queue.
@@ -189,9 +199,9 @@ with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
 
 The pending launch is keyed `owner/repo#<issue>` for a session about one issue (a Ticket or a
 Wayfinder ticket) and `worktree:<path>` otherwise (Orca's WSL UNC paths are read as their
-`/home/...` spelling). At most one Planning session per Ticket: while one is open the Plan menu is
-disabled and shows the session's kind, and while one is open or its launch still waits for its tab
-any second Plan action for that Ticket is refused.
+`/home/...` spelling). At most one Planning session per Ticket: while one is open the Planning
+button is disabled and names the session's kind, and while one is open or its launch still waits for
+its tab any second Planning action for that Ticket is refused.
 
 When the Router picks a Tier that doesn't spend Claude quota (Flash-high on dsh-tui) and the
 launch would run it (no carried Claude Tier or Claude Override), the launch view and `cph start`
@@ -209,7 +219,8 @@ sits under; a map or spec answers 404),
 `GET /api/in-flight`, `GET /api/recent`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
-`POST /api/planning` (`{ button: grill|grill-issue|triage|wayfinder, repo, issue?, map? }`),
+`POST /api/planning` (`{ button: grill|grill-issue|triage|diagnose|wayfinder, repo, issue?, map? }`),
+`POST /api/score` (`{ repo, issue, size: S|M|L, verifiable }`: writes the issue's score labels),
 `POST /api/idea` (`{ repo, title, description?, attachments?: [{ name, data }] }`, `data` in
 base64),
 `POST /api/end` (`{ attempt, reason: done|abandoned, routeAgain?, blame? }`),
@@ -223,18 +234,18 @@ carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry
 whose `Host` isn't loopback or the address named with `--host` are refused, and a POST must be
 `application/json` with no foreign `Origin`.
 
-Routed launches start through one launch planner. `cph start N --kind implement|diagnose` reads the
-Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
+Routed launches start through one launch planner. `cph start N` (`--kind implement`, the only Build
+kind) reads the Ticket's labels, picks the starting Tier (or takes `--tier` / an Off-Ladder `--route`), writes
 a pending-launch record into the store, then calls
 `orca-ide worktree create --no-parent --name <kind>-N --issue N --agent <claude|dsh> --prompt <skill command>`.
 The page path adds `--repo id:<repoId> --activate`. `--no-parent` makes each Attempt a top-level worktree,
-not a child of the worktree that ran the launch. The prompt is `/implement N` or `/diagnosing-bugs N`.
+not a child of the worktree that ran the launch. The prompt is `/implement N`.
 
-Implement on a Ticket whose latest `grill` session still has its worktree creates none (see
-`docs/adr/0003-a-ticket-owns-one-worktree.md`). A grill still open there is ended when the Attempt
-starts (`session.ended` with `via: attempt`). It writes the pending launch keyed
+Implement on a Ticket whose latest `grill` or `diagnose` session still has its worktree creates
+none (see `docs/adr/0003-a-ticket-owns-one-worktree.md`). Such a session still open there is ended
+when the Attempt starts (`session.ended` with `via: attempt`). It writes the pending launch keyed
 `attempt:<path>` and calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree>
---surface terminal --prompt "/implement N" --focus`, so the Attempt starts on the grill's branch.
+--surface terminal --prompt "/implement N" --focus`, so the Attempt starts on that session's branch.
 Uncommitted tracked changes there refuse the first Implement (untracked files don't), as does a
 launch already waiting for its tab; a later Attempt, such as an Escalation, starts on whatever the
 previous one left. `attempt.started` then records `base.sha` as the worktree's HEAD at launch,
@@ -267,15 +278,17 @@ In a worktree with a waiting Review record, the wrapper appends `review.started`
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
 branch HEAD), runs that Route the same way, and appends `review.ended` when the Harness exits
 (`via: exit`) or the tab closes (`via: sighup`); a Refresh appends it once the Attempt's PR merged
-(`via: merged`), and the first end counts. A Review has no end menu and is not an Attempt.
+(`via: merged`), and the first end counts. A Review has no end menu and is not an Attempt. As it
+ends by `exit` or `sighup`, the wrapper collects the Attempt it reviewed, so the PR the Review
+opened shows on the board without a Refresh.
 If the Attempt it reviews is still in flight (the tab started before the launch had ended it), the
 wrapper ends it as done (`via: review`) before `review.started`.
 
-For a waiting Planning record, the wrapper appends `session.started` (kind `grill`, `triage` or `wayfinder`,
+For a waiting Planning record, the wrapper appends `session.started` (kind `grill`, `triage`, `diagnose` or `wayfinder`,
 project, issue or null, worktree, launch, Route, prompt hash and Headroom at start), runs the
 Planning Route, and appends `session.ended` with `via: exit` when the Harness exits (then collects
-the session) or `via: sighup` when the tab closes. A grill an Attempt has already ended
-(`via: attempt`) still records its own end then, and the first one counts. There is no end menu, and
+the session) or `via: sighup` when the tab closes. A grill or diagnosis an Attempt has already
+ended (`via: attempt`) still records its own end then, and the first one counts. There is no end menu, and
 a Planning session is never an Attempt: it is never graded and never counts toward a Ticket or a Tier.
 
 **Start retro** first collects the Attempt's Project, then creates a fresh worktree from its default
@@ -403,7 +416,7 @@ input; a DeepSeek model the table lacks is listed as unpriced tokens rather than
 Notional dollars (Claude Code's own estimate, explained by the info icon beside the column
 heading) are never added to dollars. A Ticket cost table follows: each Ticket with an Attempt in
 the window, named by the title its newest Attempt recorded. Its cost is counted over all its parts,
-whenever each ran: Planning (the Planning sessions keyed to that Ticket, grill or triage), Attempts
+whenever each ran: Planning (the Planning sessions keyed to that Ticket: grill, diagnose or triage), Attempts
 and Reviews. One total is shown beside those three parts and the winning (newest done, preferring a
 merged PR) Attempt's Attempt-only cost. A `wayfinder`-kind session is never Ticket cost, and neither
 is the grader. A Map cost table follows: one row per Wayfinder map with a Planning session in the

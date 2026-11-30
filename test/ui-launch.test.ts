@@ -80,53 +80,62 @@ test('the pick API refuses a bad repo, issue or score', async (t) => {
   }
 });
 
-for (const [kind, prompt] of [
-  ['implement', '/implement 42'],
-  ['diagnose', '/diagnosing-bugs 42'],
-] as const) {
-  test(`the launch API starts ${kind} on the Router pick in the project's Orca repo`, async (t) => {
-    const env = createTestEnv();
-    t.after(() => env.cleanup());
-    withWidgetsProject(env);
+test("the launch API starts implement on the Router pick in the project's Orca repo", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
 
-    const ui = await env.startUi();
-    const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind });
+  const ui = await env.startUi();
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
 
-    assert.equal(launched.status, 200, JSON.stringify(launched.body));
-    assert.deepEqual(launched.body, {
-      key: 'acme/widgets#42',
-      kind,
-      tier: 'haiku-high',
-      route: HAIKU,
-      tags: [],
-      prompt,
-    });
-
-    const [launch] = env.readPendingLaunches();
-    assert.ok(launch, 'the planner wrote a pending-launch record');
-    assert.equal(launch['kind'], kind);
-    assert.equal(launch['prompt'], prompt);
-    assert.equal(launch['override'], false);
-
-    assert.deepEqual(orcaCreate(env)?.argv, [
-      'worktree',
-      'create',
-      '--repo',
-      'id:r1',
-      '--activate',
-      '--no-parent',
-      '--name',
-      `${kind}-42`,
-      '--issue',
-      '42',
-      '--agent',
-      'claude',
-      '--prompt',
-      prompt,
-    ]);
-    assert.deepEqual(labelEdits(env), [], 'a fully labelled issue gets no label edits');
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.deepEqual(launched.body, {
+    key: 'acme/widgets#42',
+    kind: 'implement',
+    tier: 'haiku-high',
+    route: HAIKU,
+    tags: [],
+    prompt: '/implement 42',
   });
-}
+
+  const [launch] = env.readPendingLaunches();
+  assert.ok(launch, 'the planner wrote a pending-launch record');
+  assert.equal(launch['kind'], 'implement');
+  assert.equal(launch['prompt'], '/implement 42');
+  assert.equal(launch['override'], false);
+
+  assert.deepEqual(orcaCreate(env)?.argv, [
+    'worktree',
+    'create',
+    '--repo',
+    'id:r1',
+    '--activate',
+    '--no-parent',
+    '--name',
+    'implement-42',
+    '--issue',
+    '42',
+    '--agent',
+    'claude',
+    '--prompt',
+    '/implement 42',
+  ]);
+  assert.deepEqual(labelEdits(env), [], 'a fully labelled issue gets no label edits');
+});
+
+test('the launch API refuses diagnose, saying where Diagnose went', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  withWidgetsProject(env);
+
+  const ui = await env.startUi();
+  const refused = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'diagnose' });
+
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match((refused.body as { error: string }).error, /diagnose is no longer a Build kind: it is a Planning session/);
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.equal(orcaCreate(env), undefined);
+});
 
 test('choosing another Tier logs the override and keeps the Router pick', async (t) => {
   const env = createTestEnv();
@@ -151,7 +160,7 @@ test('an Off-Ladder Route takes a harness, model and effort and asks Orca for th
 
   const ui = await env.startUi();
   const route = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'max' };
-  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'diagnose', route });
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement', route });
 
   assert.equal(launched.status, 200, JSON.stringify(launched.body));
   const [launch] = env.readPendingLaunches();
@@ -269,26 +278,6 @@ test('the launch API refuses bad launches, foreign pages and non-JSON posts', as
 
   assert.deepEqual(env.readPendingLaunches(), []);
   assert.equal(orcaCreate(env), undefined);
-});
-
-test('ready Tickets list Implement first, and Diagnose first when labelled bug', async (t) => {
-  const env = createTestEnv();
-  t.after(() => env.cleanup());
-  const issue = (number: number, labels: string[]) => ({
-    number,
-    title: `Issue ${number}`,
-    url: `https://github.com/acme/widgets/issues/${number}`,
-    labels: labels.map((name) => ({ name })),
-    blockedBy: { nodes: [], totalCount: 0 },
-  });
-  env.setIssues([issue(1, ['ready-for-agent']), issue(2, ['ready-for-agent', 'Bug'])]);
-
-  const ui = await env.startUi();
-  const { tickets } = (await ui.getJson('api/board?repo=acme/widgets')).body as { tickets: Array<{ kinds: string[] }> };
-  assert.deepEqual(tickets.map((ticket) => ticket.kinds), [
-    ['implement', 'diagnose'],
-    ['diagnose', 'implement'],
-  ]);
 });
 
 test('after an abandon with Blame = spec, the pick API starts on the carried Tier and so does the launch', async (t) => {

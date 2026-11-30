@@ -1,7 +1,8 @@
 import { canonical, normalizeNote } from './attempt.js';
 import { CphError } from './errors.js';
-import { runCommand, tryRunCommand } from './exec.js';
+import { runCommand } from './exec.js';
 import { isWorktreeRoot, trackedChanges } from './git.js';
+import { editScoreLabels } from './issues.js';
 import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
@@ -11,15 +12,24 @@ import {
   pendingReviewKey,
   readPendingLaunch,
   deletePendingLaunch,
+  ownsTicketWorktree,
   type BuildKind,
   type PendingLaunch,
 } from './pending.js';
 import { carriedTierName, project } from './projection.js';
 import { headroomNote, readSamples, spendsClaudeQuota, type HeadroomNote } from './quota.js';
-import { isUnscored, pickTier, scoreFromLabels, type Size, type TicketScore } from './router.js';
+import {
+  isUnscored,
+  pickTier,
+  scoreFromLabels,
+  sizeLabel,
+  verifiableLabel,
+  type Size,
+  type TicketScore,
+} from './router.js';
 import { EventStore } from './store.js';
 
-/** A launch the planner refuses because of the state the grill's worktree is in. */
+/** A launch the planner refuses because of the state the Ticket's worktree is in. */
 export class NotLaunchable extends CphError {}
 
 export interface LaunchRequest {
@@ -81,7 +91,7 @@ export interface LaunchResult {
 /**
  * The one path every routed launch starts through: works out the Route and the skill-command
  * prompt, writes a pending-launch record, then asks Orca to create the worktree, or to open a
- * tab in the one the Ticket's grill left. The wrapper only routes a launch when that record is
+ * tab in the one the Ticket's grill or diagnosis left. The wrapper only routes a launch when that record is
  * waiting for it.
  */
 export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): LaunchResult {
@@ -107,7 +117,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   }
 
   const escalationNote = normalizeNote(request.escalationNote);
-  const prompt = promptFor(request.kind, request.issue, escalationNote);
+  const prompt = promptFor(request.issue, escalationNote);
   const launch = writePendingLaunch<PendingLaunch>(store, {
     key,
     kind: request.kind,
@@ -155,24 +165,21 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
 }
 
 /**
- * The worktree an Implement Attempt starts in instead of a new one: that of the Ticket's latest
- * grill session, while it still exists, even if that grill is still open (the Attempt ends it
- * when it starts). Null for any other launch. Throws `NotLaunchable` over uncommitted tracked
- * changes at the grill's handoff, so that handoff is always a commit.
+ * The worktree an Attempt starts in instead of a new one: that of the Ticket's latest grill or
+ * diagnose session, while it still exists, even if that session is still open (the Attempt ends it
+ * when it starts). Null when there is none. Throws `NotLaunchable` over uncommitted tracked
+ * changes at the session's handoff, so that handoff is always a commit.
  */
 function handoffWorktree(request: LaunchRequest, store: EventStore, env: NodeJS.ProcessEnv): string | null {
-  if (request.kind !== 'implement') {
-    return null;
-  }
   const projection = project(store.readEvents());
-  const grill = projection.sessions
-    .filter((session) => session.kind === 'grill' && session.repo === request.repo && session.issue === request.issue)
+  const handoffSession = projection.sessions
+    .filter((session) => ownsTicketWorktree(session.kind) && session.repo === request.repo && session.issue === request.issue)
     .at(-1);
-  const worktree = grill?.worktree ?? null;
+  const worktree = handoffSession?.worktree ?? null;
   if (worktree === null || !isWorktreeRoot(worktree, env)) {
     return null;
   }
-  // Only the grill's handoff must be a commit. A later Attempt starts on whatever the one
+  // Only the session's handoff must be a commit. A later Attempt starts on whatever the one
   // before it left, so the same check would refuse an Escalation that means to carry that work on.
   const reusedPath = canonical(worktree);
   const first = !projection.attempts.some(
@@ -273,33 +280,20 @@ function writeBackScore(request: LaunchRequest, labels: readonly string[], optio
   const missing = missingScore(labels);
   const add: string[] = [];
   if (missing.size && request.size != null) {
-    add.push(`size:${request.size.toLowerCase()}`);
+    add.push(sizeLabel(request.size));
   }
   if (missing.verifiable && request.verifiable != null) {
-    add.push(`verifiable:${request.verifiable ? 'yes' : 'no'}`);
+    add.push(verifiableLabel(request.verifiable));
   }
-  if (add.length === 0) {
-    return;
-  }
-  // `--add-label` fails on a label the repo doesn't have yet, so make sure each exists. gh
-  // refuses to create one that already exists, which is fine.
-  const ghOptions = { cwd: options.cwd, env: options.env, timeoutMs: 60_000 };
-  for (const label of add) {
-    tryRunCommand('gh', ['label', 'create', label, '--repo', request.repo], ghOptions);
-  }
-  runCommand(
-    'gh',
-    ['issue', 'edit', String(request.issue), '--repo', request.repo, '--add-label', add.join(',')],
-    ghOptions,
-  );
+  editScoreLabels(request.repo, request.issue, { add }, options.env, options.cwd);
 }
 
 /**
  * The skill command the session starts on, which is also the prompt Orca passes to the wrapper.
  * An escalation note follows the command, so the next Attempt's prompt carries it.
  */
-export function promptFor(kind: BuildKind, issue: number, escalationNote: string | null = null): string {
-  const command = kind === 'implement' ? `/implement ${issue}` : `/diagnosing-bugs ${issue}`;
+export function promptFor(issue: number, escalationNote: string | null = null): string {
+  const command = `/implement ${issue}`;
   if (escalationNote === null) {
     return command;
   }

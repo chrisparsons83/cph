@@ -1,7 +1,7 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
-import { BUILD_KINDS, isPlanningKind, type BuildKind, type PlanningKind } from './pending.js';
+import { ATTEMPT_KINDS, isPlanningKind, type AttemptKind, type BuildKind, type PlanningKind } from './pending.js';
 import type { StoredEvent } from './store.js';
 import { plural } from './text.js';
 import type { ReviewResult } from './transcripts.js';
@@ -23,8 +23,8 @@ export interface ProjectedAttempt {
   /** `owner/repo` and issue number of the Ticket, when the start event names them. */
   repo: string | null;
   issue: number | null;
-  /** Implement or diagnose, as the launch planner started it. */
-  kind: BuildKind | null;
+  /** As the launch planner started it. */
+  kind: AttemptKind | null;
   /** The worktree path the Attempt runs in. */
   worktree: string | null;
   started: StoredEvent;
@@ -308,7 +308,7 @@ export function project(events: readonly StoredEvent[]): Projection {
         ticket: key,
         repo: typeof ticketFields.repo === 'string' ? ticketFields.repo : null,
         issue: typeof ticketFields.issue === 'number' ? ticketFields.issue : null,
-        kind: (BUILD_KINDS as readonly unknown[]).includes(kind) ? (kind as BuildKind) : null,
+        kind: (ATTEMPT_KINDS as readonly unknown[]).includes(kind) ? (kind as AttemptKind) : null,
         worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
         started: event,
         tier,

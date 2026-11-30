@@ -6,7 +6,7 @@ import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
 import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest, PageSkipResult } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
-import type { PageRefreshRequest, PageRemoveWorktreeRequest } from '../../src/ui-board.ts';
+import type { PageRefreshRequest, PageRemoveWorktreeRequest, PageScoreRequest } from '../../src/ui-board.ts';
 import type { PageIdeaRequest, PageIdeaResult } from '../../src/ui-idea.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
@@ -48,7 +48,6 @@ export type { Grade, OpenDisagreement, OpenRetroCandidate } from '../../src/proj
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
 export type { Harness, RouteChoice } from '../../src/config.ts';
-export type { BuildKind } from '../../src/pending.ts';
 export type { MapCostRow, NeedsYouItem, ReportModel, TicketCostRow, TierRow } from '../../src/report.ts';
 export type { Cost } from '../../src/cost.ts';
 export type { Size } from '../../src/router.ts';
@@ -152,6 +151,11 @@ export function removeWorktree(request: PageRemoveWorktreeRequest): Promise<{ re
   return postJson<{ removed: true }>('/api/worktree/remove', request);
 }
 
+/** Writes a Ticket's Size and Verifiable onto its issue. */
+export function scoreTicket(request: PageScoreRequest): Promise<PageScoreRequest> {
+  return postJson<PageScoreRequest>('/api/score', request);
+}
+
 /** The Router's pick for an issue, given any scores entered on the page for missing labels. */
 export function pickQuery(repo: string, issue: number, size: Size | null, verifiable: boolean | null) {
   const params = new URLSearchParams({ repo, issue: String(issue) });
@@ -168,7 +172,7 @@ export function createIdea(request: PageIdeaRequest): Promise<PageIdeaResult> {
   return postJson<PageIdeaResult>('/api/idea', request);
 }
 
-/** Starts a Planning session on the fixed Planning Route: Grill, Triage or wayfinder. */
+/** Starts a Planning session on the fixed Planning Route: Grill, Triage, Diagnose or wayfinder. */
 export function launchPlanning(request: PagePlanningRequest): Promise<PagePlanningResult> {
   return postJson<PagePlanningResult>('/api/planning', request);
 }

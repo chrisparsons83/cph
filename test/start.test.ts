@@ -123,20 +123,16 @@ test('cph start then the wrapper launches the planned Route, logs its kind and d
   assert.deepEqual(launch.argv.slice(0, 4), ['--model', 'claude-haiku-5-5', '--effort', 'high']);
 });
 
-test('cph start --kind diagnose prompts with the diagnosis skill', async (t) => {
+test('cph start refuses --kind diagnose, saying where Diagnose went, and launches nothing', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
-  await env.planLaunch({ kind: 'diagnose' });
+  const result = await env.runCli(['start', '42', '--kind', 'diagnose']);
 
-  assert.equal(pending(env)['prompt'], '/diagnosing-bugs 42');
-  assert.equal(pending(env)['kind'], 'diagnose');
-  const args = orcaCreate(env)?.argv ?? [];
-  assert.deepEqual(args.slice(args.indexOf('--prompt')), ['--prompt', '/diagnosing-bugs 42']);
-
-  const result = await env.runWrapper({ args: ['--prefill', '/diagnosing-bugs 42'] });
-  assert.equal(result.code, 0, result.output);
-  assert.equal(startedEvent(env)['kind'], 'diagnose');
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /diagnose is no longer a Build kind: it is a Planning session/);
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.deepEqual(env.logs('orca-ide'), []);
 });
 
 test('--size and --verifiable beat the labels and are recorded with source flag', async (t) => {
@@ -362,7 +358,7 @@ test('cph start refuses bad input before writing a record or calling Orca', asyn
   const cases: Array<{ name: string; args: string[]; message: RegExp }> = [
     { name: 'no issue', args: [], message: /usage: cph start/ },
     { name: 'bad issue', args: ['forty-two'], message: /positive number/ },
-    { name: 'bad kind', args: ['42', '--kind', 'grill'], message: /--kind must be implement or diagnose/ },
+    { name: 'bad kind', args: ['42', '--kind', 'grill'], message: /--kind must be implement, not "grill"/ },
     { name: 'bad size', args: ['42', '--size', 'xl'], message: /--size must be s, m or l/ },
     { name: 'bad verifiable', args: ['42', '--verifiable', 'maybe'], message: /--verifiable must be yes or no/ },
     {

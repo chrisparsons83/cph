@@ -2,6 +2,7 @@ import { recordEnd, type EndVia } from './attempt.js';
 import { configFromEnv, tierByName, type Config } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import { planAndLaunch, type LaunchOptions, type LaunchRequest, type LaunchResult } from './launch.js';
+import { DIAGNOSE_NOT_A_BUILD_KIND } from './pending.js';
 import { project } from './projection.js';
 import type { EventStore, StoredEvent } from './store.js';
 
@@ -22,7 +23,8 @@ export type EscalationCheck = { refused: string } | { request: EscalationRequest
 
 /**
  * Works out the Tier the Attempt escalates to. `to` names a higher Tier; null means the next one
- * up. Refuses an Off-Ladder Attempt, the top Tier and a `to` that is not higher.
+ * up. Refuses an Off-Ladder Attempt, an old diagnose Attempt, the top Tier and a `to` that is not
+ * higher.
  */
 export function checkEscalation(
   events: readonly StoredEvent[],
@@ -40,6 +42,9 @@ export function checkEscalation(
   }
   if (kind === null || repo === null || issue === null) {
     return { refused: `Attempt ${attempt} has no kind or Ticket in the event log` };
+  }
+  if (kind === 'diagnose') {
+    return { refused: `Attempt ${attempt} is a diagnose Attempt, and ${DIAGNOSE_NOT_A_BUILD_KIND}` };
   }
   const fromIndex = config.ladder.findIndex((tier) => tier.name === fromTier);
   if (fromIndex === -1) {

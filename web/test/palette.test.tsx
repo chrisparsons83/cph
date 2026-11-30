@@ -26,7 +26,7 @@ type PaletteName = keyof typeof PALETTE;
 
 /** The palette colour #130 maps each token to, in the light theme and the dark. */
 const MAPPING: Record<string, { light: PaletteName; dark: PaletteName }> = {
-  background: { light: 'white', dark: 'black' },
+  background: { light: 'white', dark: 'navy' },
   foreground: { light: 'navy', dark: 'white' },
   card: { light: 'white', dark: 'navy' },
   'card-foreground': { light: 'navy', dark: 'white' },

@@ -20,7 +20,7 @@ Usage:
                         serve the page on localhost (default port 4747), and also on
                         --host for a phone over Tailscale, and open it; --dev serves
                         the checkout's web/ through Vite with hot reload
-  cph start <issue> [--kind implement|diagnose] [--size s|m|l]
+  cph start <issue> [--kind implement] [--size s|m|l]
             [--verifiable yes|no] [--tier name]
             [--route harness:model:effort] [--note text]
                         plan a session, then create its Orca worktree

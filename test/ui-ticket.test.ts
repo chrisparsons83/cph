@@ -97,6 +97,7 @@ function ghIssue(number: number, labels: string[], patch: Record<string, unknown
 
 interface AttemptBody {
   id: string;
+  kind: string | null;
   tier: string | null;
   route: Record<string, string>;
   grade: string | null;
@@ -133,7 +134,6 @@ interface TicketBody {
   onBoard: boolean;
   map: number | null;
   score: { size: string | null; verifiable: boolean | null; unscored: boolean };
-  kinds: string[];
   startingTier: { name: string; route: Record<string, string> };
   blockers: { allClosed: boolean; open: Array<{ number: number; title: string }> };
   path: Array<{ attempt: string; rowName: string; grade: string | null; endReason: string | null; open: boolean; needsMark: boolean }>;
@@ -193,7 +193,6 @@ test('the detail endpoint gives one Ticket its whole Attempt and Review history,
   assert.equal(ticket.url, 'https://github.com/acme/widgets/issues/7');
   assert.deepEqual(ticket.labels, ['ready-for-agent', 'size:s', 'verifiable:yes', 'bug']);
   assert.deepEqual(ticket.score, { size: 'S', verifiable: true, unscored: false });
-  assert.deepEqual(ticket.kinds, ['diagnose', 'implement']);
   assert.deepEqual(ticket.startingTier.name, 'flash-high');
   assert.deepEqual(ticket.blockers, { allClosed: true, open: [] });
   assert.deepEqual(ticket.pr, {
@@ -248,6 +247,29 @@ test('the detail endpoint gives one Ticket its whole Attempt and Review history,
   assert.equal(ticket.review?.available, false);
 });
 
+test('an Attempt logged as diagnose still shows on the Ticket detail as one', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(8, ['ready-for-agent'])]);
+  append(env, 'attempt.started', ago(2), {
+    attempt: 'att_d',
+    ticket: { repo: 'acme/widgets', issue: 8, key: 'acme/widgets#8' },
+    phase: 'build',
+    kind: 'diagnose',
+    worktree: '/w/diagnose-8',
+    route: OPUS,
+    tier: 'opus-medium',
+    tags: [],
+  });
+  ended(env, 'att_d', ago(1.9), 'abandoned');
+
+  const ticket = await readTicket(await env.startUi(), 8);
+
+  assert.deepEqual(
+    ticket.attempts.map((attempt) => [attempt.id, attempt.kind, attempt.grade]),
+    [['att_d', 'diagnose', 'failed']],
+  );
+});
+
 test('the detail endpoint gives each Planning session, Attempt and Review its cost, and the Ticket total', async (t) => {
   const env = setup(t);
   env.setIssues([ghIssue(8, ['ready-for-agent', 'size:s', 'verifiable:yes'])]);
@@ -294,6 +316,27 @@ test('the detail endpoint gives each Planning session, Attempt and Review its co
   assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_8', 'triage', 0.5]]);
   assert.equal(ticket.attempts[0]?.cost.notionalCostUSD, 1);
   assert.equal(ticket.attempts[0]?.reviewRun?.cost.notionalCostUSD, 0.4);
+});
+
+test("a diagnose session's cost is part of the Ticket cost's Planning part, and it is never graded", async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(8, ['ready-for-agent', 'size:s', 'verifiable:yes'])]);
+  append(env, 'session.started', ago(2), {
+    session: 'ses_d',
+    kind: 'diagnose',
+    project: { repo: 'acme/widgets' },
+    issue: 8,
+    worktree: '/w/diagnose-8',
+    route: OPUS,
+  });
+  append(env, 'session.ended', ago(1.9), { session: 'ses_d', via: 'exit', exitCode: 0 });
+  append(env, 'session.observed', ago(1.8), { session: 'ses_d', tokens: [], notionalCostUSD: 0.7, quota: null });
+
+  const ticket = await readTicket(await env.startUi(), 8);
+
+  assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_d', 'diagnose', 0.7]]);
+  assert.equal(ticket.cost.planning.notionalCostUSD, 0.7);
+  assert.deepEqual(ticket.attempts, [], 'a session is never an Attempt, so there is nothing to grade');
 });
 
 test('a Ticket merged more than seven days ago is off the board, and still has its whole detail', async (t) => {

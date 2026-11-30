@@ -16,8 +16,8 @@ import {
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
+import type { MenuAction } from './components/ui/split-button.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
-import type { CardAction } from './ticket-parts.tsx';
 
 /** The action whose form is open under an Attempt. */
 export type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
@@ -42,9 +42,19 @@ export function useAttemptPanel(onMessage: (message: string | null) => void, ini
   };
 }
 
-/** The Review item in an Attempt's actions, disabled with the reason while it can't be reviewed. */
-export function reviewAction({ available, reason }: AttemptRow['review'], open: (panel: Panel) => void): CardAction {
+/** The Review action on an Attempt, disabled with the reason while it can't be reviewed. */
+export function reviewAction({ available, reason }: AttemptRow['review'], open: (panel: Panel) => void): MenuAction {
   return { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined };
+}
+
+/** Done, Escalate (disabled with the refusal when it can't) and Abandon: how an in-flight Attempt ends. */
+export function endActions({ escalation }: Pick<AttemptRow, 'escalation'>, open: (panel: Panel) => void): MenuAction[] {
+  const refused = escalation?.refused ?? null;
+  return [
+    { label: 'Done', onSelect: () => open('done') },
+    { label: 'Escalate', onSelect: () => open('escalate'), disabled: refused !== null, title: refused ?? undefined },
+    { label: 'Abandon', onSelect: () => open('abandon'), destructive: true },
+  ];
 }
 
 /** The open form for an Attempt, if any: the same one wherever the Attempt is acted on. */

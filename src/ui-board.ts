@@ -1,5 +1,6 @@
 import { attemptPrNumbers, readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
-import { readIssueContent, type IssueContent } from './issues.js';
+import { readIssueContent, writeScore, type IssueContent } from './issues.js';
+import { isSize, type CompleteScore } from './router.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
 import { NotRemovable, removeKeptWorktree } from './worktree-cleanup.js';
@@ -35,6 +36,28 @@ export function issueContentForPage(url: URL, context: Context): IssueContent {
   const repo = parseRepo(url.searchParams.get('repo'));
   const issue = parseIssue(url.searchParams.get('issue'));
   return readIssueContent(repo, issue, context.env, context.cwd, attemptPrNumbers(repo, issue, context.env));
+}
+
+/** What the page's Score form sends: both of the Router's inputs for one Ticket. */
+export interface PageScoreRequest extends CompleteScore {
+  repo: string;
+  issue: number;
+}
+
+/** `POST /api/score`: writes a Ticket's Size and Verifiable onto its issue. Nothing is logged. */
+export function scoreFromPage(body: unknown, context: Context): PageScoreRequest {
+  const value = objectBody(body, 'the score');
+  const repo = parseRepo(value['repo']);
+  const issue = parseIssue(typeof value['issue'] === 'number' ? String(value['issue']) : null);
+  const { size, verifiable } = value;
+  if (!isSize(size)) {
+    throw new BadRequest('size must be S, M or L');
+  }
+  if (typeof verifiable !== 'boolean') {
+    throw new BadRequest('verifiable must be true or false');
+  }
+  writeScore(repo, issue, { size, verifiable }, context.env, context.cwd);
+  return { repo, issue, size, verifiable };
 }
 
 /** What the page's Remove anyway sends, once confirmed: one Ticket whose worktree a Refresh kept. */

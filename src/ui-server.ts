@@ -11,7 +11,14 @@ import { listProjects } from './orca.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
-import { boardForPage, issueContentForPage, refreshFromPage, removeWorktreeFromPage, ticketForPage } from './ui-board.js';
+import {
+  boardForPage,
+  issueContentForPage,
+  refreshFromPage,
+  removeWorktreeFromPage,
+  scoreFromPage,
+  ticketForPage,
+} from './ui-board.js';
 import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
@@ -80,6 +87,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/board/refresh': (body) => refreshFromPage(body, context()),
     '/api/worktree/remove': (body) => removeWorktreeFromPage(body, context()),
     '/api/launch': (body) => launchFromPage(body, context()),
+    '/api/score': (body) => scoreFromPage(body, context()),
     '/api/review': (body) => launchReviewFromPage(body, context()),
     '/api/planning': (body) => launchPlanningFromPage(body, context()),
     '/api/idea': (body) => ideaFromPage(body, context()),

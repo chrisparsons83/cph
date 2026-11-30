@@ -18,9 +18,18 @@ import type { EventStore } from './store.js';
 /** Version of the pending-launch file schema, independent of the Ladder config version. */
 export const PENDING_LAUNCH_VERSION = 1;
 
-export type BuildKind = 'implement' | 'diagnose';
+export type BuildKind = 'implement';
 
-export const BUILD_KINDS: readonly BuildKind[] = ['implement', 'diagnose'];
+export const BUILD_KINDS: readonly BuildKind[] = ['implement'];
+
+/** What an Attempt in the event log may have run: `diagnose` was a Build kind before it became a Planning session. */
+export type AttemptKind = BuildKind | 'diagnose';
+
+export const ATTEMPT_KINDS: readonly AttemptKind[] = [...BUILD_KINDS, 'diagnose'];
+
+/** How a launch asked for the old Diagnose Build kind is refused. */
+export const DIAGNOSE_NOT_A_BUILD_KIND =
+  'diagnose is no longer a Build kind: it is a Planning session, started with Diagnose on a Planning card in cph ui';
 
 /** The Router fields, and its pick, as they stood when the launch was planned. */
 export interface PlannedRouter {
@@ -38,7 +47,7 @@ export interface PendingSpec {
 
 /**
  * One planned launch, written before Orca creates the worktree, or opens a tab in the one the
- * Ticket's grill left. The wrapper treats its presence as the only reason to route a launch.
+ * Ticket's grill or diagnosis left. The wrapper treats its presence as the only reason to route a launch.
  */
 export interface PendingLaunch {
   v: number;
@@ -94,12 +103,17 @@ export interface PendingReview {
 }
 
 /** The kinds of Planning session the page starts. */
-export type PlanningKind = 'grill' | 'triage' | 'wayfinder';
+export type PlanningKind = 'grill' | 'triage' | 'wayfinder' | 'diagnose';
 
-export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage', 'wayfinder'];
+export const PLANNING_KINDS: readonly PlanningKind[] = ['grill', 'triage', 'wayfinder', 'diagnose'];
 
 export function isPlanningKind(value: unknown): value is PlanningKind {
   return (PLANNING_KINDS as readonly unknown[]).includes(value);
+}
+
+/** Whether a session's worktree becomes its Ticket's, so the next Attempt opens in it (ADR 0003). */
+export function ownsTicketWorktree(kind: PlanningKind | null): boolean {
+  return kind === 'grill' || kind === 'diagnose';
 }
 
 /**
@@ -262,7 +276,6 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
 function isRoutedRecord(record: Record<string, unknown>): boolean {
   return (
     (record['kind'] === 'implement' ||
-      record['kind'] === 'diagnose' ||
       (record['kind'] === 'review' && typeof record['attempt'] === 'string')) &&
     typeof record['router'] === 'object' &&
     record['router'] !== null &&
