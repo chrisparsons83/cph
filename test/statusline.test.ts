@@ -99,12 +99,12 @@ test("cph statusline adds every session's spend since the last tick to each wind
   const line = async (session: string, fiveHour: number, sevenDay: number, cost: number): Promise<string> =>
     (await env.runCli(['statusline'], { input: statusInput(session, fiveHour, sevenDay, now, cost) })).output.trim();
 
-  assert.equal(await line('sess-b', 67, 31, 10), '5h 67.0% · 7d 31.0%', "a session's first sample is its baseline");
-  assert.equal(await line('sess-b', 67, 31, 10.8), '5h 67.4% · 7d 31.4%');
-  assert.equal(await line('sess-a', 67, 31, 5.8), '5h 67.8% · 7d 31.8%', "both sessions' spend counts");
-  assert.equal(await line('sess-b', 67, 31, 30), '5h 67.9% · 7d 31.9%', 'never the next point before the server says so');
-  assert.equal(await line('sess-b', 68, 32, 30.5), '5h 68.0% · 7d 32.0%');
-  assert.equal(await line('sess-idle', 66, 30, 2), '5h 68.0% · 7d 32.0%', 'an older reading never pulls the line back');
+  assert.equal(await line('sess-b', 67, 31, 10), '5h ~67.0% · 7d ~31.0%', "a session's first sample is its baseline");
+  assert.equal(await line('sess-b', 67, 31, 10.8), '5h ~67.4% · 7d ~31.4%');
+  assert.equal(await line('sess-a', 67, 31, 5.8), '5h ~67.8% · 7d ~31.8%', "both sessions' spend counts");
+  assert.equal(await line('sess-b', 67, 31, 30), '5h ~67.9% · 7d ~31.9%', 'never the next point before the server says so');
+  assert.equal(await line('sess-b', 68, 32, 30.5), '5h ~68.0% · 7d ~32.0%');
+  assert.equal(await line('sess-idle', 66, 30, 2), '5h ~68.0% · 7d ~32.0%', 'an older reading never pulls the line back');
 });
 
 test('cph statusline exits 0 on a reset time or cost it cannot read', async (t) => {

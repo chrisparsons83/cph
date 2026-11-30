@@ -27,6 +27,7 @@ import {
   openRetroCandidate,
   prState,
   project,
+  projectWithQuota,
   reviewBlocker,
   rowName,
   type CostBreakdown,
@@ -37,7 +38,6 @@ import {
   type ProjectedReview,
   type Projection,
 } from './projection.js';
-import { fitQuota, readSamples } from './quota.js';
 import { EventStore, type StoredEvent } from './store.js';
 import type { ReviewResult } from './transcripts.js';
 import { cleanUpMergedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
@@ -330,7 +330,7 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
   const open = readOpenIssues(repo, env, cwd);
   const store = new EventStore({ env });
   const events = store.readEvents();
-  const projection = project(events, fitQuota(readSamples(store)));
+  const projection = projectWithQuota(events, store);
   const histories = attemptsByIssue(repo, projection);
 
   // A merge usually closes its issue, so every closed one that may still be shown is asked for in

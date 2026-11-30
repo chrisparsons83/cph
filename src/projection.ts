@@ -2,8 +2,8 @@ import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
 import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
 import { ATTEMPT_KINDS, isPlanningKind, type AttemptKind, type BuildKind, type PlanningKind } from './pending.js';
-import type { QuotaRates } from './quota.js';
-import type { StoredEvent } from './store.js';
+import { fitQuota, readSamples, type QuotaRates } from './quota.js';
+import type { EventStore, StoredEvent } from './store.js';
 import { plural } from './text.js';
 import type { ReviewResult } from './transcripts.js';
 import { GRADER_PROMPT_VERSION, verdictOf, type GraderVerdict } from './verdict.js';
@@ -505,6 +505,11 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     recordedSessions,
     graderRuns: [...graderRuns.values()].map((run) => ({ ts: run.ts, cost: costOf(run, rates) })),
   };
+}
+
+/** Projects already-read events with the Quota rates the store's samples fit. */
+export function projectWithQuota(events: readonly StoredEvent[], store: EventStore): Projection {
+  return project(events, fitQuota(readSamples(store)));
 }
 
 /** What a `session.started` or `retro.started` event says of the conversation it opens. */

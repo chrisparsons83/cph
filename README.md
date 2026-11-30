@@ -124,8 +124,8 @@ Ticket shows its score, the Tiers its Attempts went through with each Grade, its
 and broken down into Planning, Attempts and Reviews, and the winning Attempt's Attempt-only cost;
 clicking a Tier filters the list to the Tickets that went through it. A **Map cost** table below the
 Tickets lists each Wayfinder map with a Planning session in the window, over all its Planning
-sessions. The **~7d quota** heading explains the Quota estimate and that a dash means no status-line
-sample covered the Attempt, and the report says so outright when no sample covered the window.
+sessions. The **~7d quota** heading explains the Quota estimate and that a dash means no quota
+figure could be made, and the report says so outright when it could make none.
 
 **Needs you** shows one card per Attempt, with a link to its Ticket detail and one line for each
 thing it needs:
@@ -496,7 +496,8 @@ status-line command. Set it in `~/.claude/settings.json`:
 It reads the session JSON on stdin, appends `{timestamp, sessionId, fiveHour, sevenDay,
 sessionCostUSD}` to `quota.jsonl` (each window's `usedPct` and `resetsAt`, and the session's notional
 `cost.total_cost_usd` when the input gives one; a line is skipped when neither the quota nor the cost
-changed since the last one) and prints a short line such as `5h 67.4% · 7d 31.8%`. It always exits 0.
+changed since the last one) and prints a short line such as `5h ~67.4% · 7d ~31.8%`, where the `~`
+marks an estimated fraction and a bare whole number is Anthropic's own reading. It always exits 0.
 `rate_limits` only appears for Claude.ai subscriptions, after the first response; without it
 nothing is recorded and the line is the model's name. A Claude Attempt's `attempt.started` carries
 `headroomAtStart` from the newest sample: each window's `usedPct` (Headroom is `100 - usedPct`)
@@ -507,9 +508,9 @@ Anthropic reports usage only in whole points, so the fractions are estimated. Fo
 reset, and the rate is the points from the first tick to the last over what every session spent between
 them (a session whose cost drops starts a new baseline). A window instance needs 3 ticks; until then
 the previous instance's rate is used, and with neither there is none. The status line then shows each
-window's latest reading plus the spend since its tick times the rate, held below the next whole point;
-with no rate it shows whole numbers. Spend outside Claude Code, such as claude.ai chat, pulls ticks
-forward and inflates the rate.
+window's latest reading plus the spend since its tick times the rate, held below the next whole point
+and never past 100%; with no rate it shows whole numbers. Spend outside Claude Code, such as claude.ai
+chat, pulls ticks forward and inflates the rate.
 
 ## Install
 

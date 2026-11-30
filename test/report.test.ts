@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import type { ReportModel as FullReport } from '../src/report.js';
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type TestEnv } from './helpers/harness.js';
+import { appendHalfPointPerDollarSamples, createTestEnv, type TestEnv } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -851,28 +851,13 @@ test('cph report gives each Wayfinder map a Map cost row, kept out of Ticket cos
   assert.match(text, /^acme\/widgets#500 +Big map +3 +2\.0% +.+\$0\.00 +~\$7\.00$/m);
 });
 
-/**
- * Samples that fit a 7d rate of 0.5 points per notional dollar (2 points between ticks over $4),
- * in the window instance that began four days ago.
- */
-function fittedHalfPointPerDollar(env: TestEnv): void {
-  const readings: Array<[number, number]> = [[20, 0], [21, 1], [22, 3], [23, 5]];
-  readings.forEach(([usedPct, cost], index) => {
-    env.appendQuotaSample({
-      at: new Date(Date.parse(ago(3.9)) + index * 60_000).toISOString(),
-      cost,
-      sevenDay: [usedPct, ago(-3)],
-    });
-  });
-}
-
-/** One of everything that shows 7d quota points, spent while the rate above holds. */
+/** One of everything that shows 7d quota points, spent while that fitted rate holds. */
 function seedEstimates(env: TestEnv): void {
   env.setClosedIssues([
     { number: 500, title: 'Big map', url: 'https://github.com/acme/widgets/issues/500', labels: ['wayfinder:map'], parent: null },
     { number: 7, title: 'Ticket 7', url: 'https://github.com/acme/widgets/issues/7', labels: ['ready-for-agent'], parent: null },
   ]);
-  fittedHalfPointPerDollar(env);
+  appendHalfPointPerDollarSamples(env);
   start(env, 'att_7', 7, ago(3));
   end(env, 'att_7', ago(2.9));
   spent(env, 'att_7', ago(2.9), { model: 'claude-sonnet-5-5', notional: 3, quota: [30, 34] });

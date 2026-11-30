@@ -11,7 +11,7 @@ import {
   breakdownTotal,
   openDisagreement,
   openRetroCandidate,
-  project,
+  projectWithQuota,
   routeName,
   rowName,
   transcriptsOf,
@@ -25,7 +25,6 @@ import {
   type WinningAttempt,
 } from './projection.js';
 import { DEEPSEEK_PRICES } from './pricing.js';
-import { fitQuota, readSamples } from './quota.js';
 import { readSessionMaps, type MapRef } from './issues.js';
 import { EventStore } from './store.js';
 import { plural } from './text.js';
@@ -760,7 +759,7 @@ export function runReport(args: string[], context: CommandContext): number {
 export function readReport(env: NodeJS.ProcessEnv, days: number, now = new Date(), cwd = process.cwd()): ReportModel {
   const store = new EventStore({ env });
   sweep(store, env);
-  const projection = project(store.readEvents(), fitQuota(readSamples(store)));
+  const projection = projectWithQuota(store.readEvents(), store);
   return buildReport(projection, configFromEnv(env), now, days, readSessionMaps(projection.sessions, env, cwd));
 }
 

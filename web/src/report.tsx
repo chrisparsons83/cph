@@ -79,8 +79,8 @@ export function ReportView({
         <p className="muted">{DOLLARS_NOTE}</p>
         {quotaMeasured === 0 && (
           <p className="muted">
-            No status-line quota sample covered this window&rsquo;s Attempts, so <strong>{QUOTA_LABEL}</strong> is blank. Set{' '}
-            <code>cph statusline</code> as Claude Code&rsquo;s status-line command to record it.
+            No quota figure could be made for this window&rsquo;s Attempts, so <strong>{QUOTA_LABEL}</strong> is blank. Set{' '}
+            <code>cph statusline</code> as Claude Code&rsquo;s status-line command to record the samples it needs.
           </p>
         )}
         <p>{graderText(data.grader, data.priceTable)}</p>
@@ -374,7 +374,7 @@ function Tickets({ tickets, tier, onTier }: { tickets: TicketCostRow[]; tier: st
                 <TableCell
                   title={
                     ticket.cost.sevenDayMeasured === 0
-                      ? 'No status-line quota sample covered this Ticket’s parts, so the dash is missing data, not zero.'
+                      ? 'No quota figure could be made for this Ticket’s parts, so the dash is missing data, not zero.'
                       : undefined
                   }
                 >
@@ -457,15 +457,15 @@ function costText(cost: Cost): string {
   return `${quota(cost.sevenDayPct)} · ${usd(cost.deepseekUSD)} · ${notional(cost.notionalCostUSD)}`;
 }
 
-/** What the quota column holds, and what a dash in it means: no status-line sample covered the Attempt. */
+/** What the quota column holds, and what a dash in it means: no quota figure could be made. */
 function QuotaInfo() {
   return (
     <InfoTip label={`About ${QUOTA_LABEL}`}>
       <strong className="block">{QUOTA_LABEL}</strong>
       <span className="muted">
-        Percentage points of Claude&rsquo;s 7-day subscription quota the work used, estimated from its notional cost and{' '}
-        <code>cph statusline</code> samples, or in measured whole points where no estimate can be made. A dash means no
-        sample covered it: the data is missing, not zero.
+        Quota points of Claude&rsquo;s 7-day subscription quota the work used, estimated from its notional cost and{' '}
+        <code>cph statusline</code> samples, or measured in whole points where no estimate can be made. A dash means no
+        quota figure could be made: the data is missing, not zero.
       </span>
     </InfoTip>
   );

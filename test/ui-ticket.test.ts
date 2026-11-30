@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 
-import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
+import { appendHalfPointPerDollarSamples, createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -321,10 +321,7 @@ test('the detail endpoint gives each Planning session, Attempt and Review its co
 test("the detail endpoint's quota figures are Quota estimates once a 7d rate can be fitted", async (t) => {
   const env = setup(t);
   env.setIssues([ghIssue(8, ['ready-for-agent', 'size:s', 'verifiable:yes'])]);
-  // 2 points between ticks over $4: half a point per notional dollar.
-  [0, 1, 3, 5].forEach((cost, index) => {
-    env.appendQuotaSample({ at: new Date(Date.parse(ago(3.9)) + index * 60_000).toISOString(), cost, sevenDay: [20 + index, ago(-3)] });
-  });
+  appendHalfPointPerDollarSamples(env);
   started(env, 'att_8', 8, ago(3));
   ended(env, 'att_8', ago(2.9), 'done');
   append(env, 'attempt.observed', ago(2.8), {

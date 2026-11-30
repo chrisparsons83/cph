@@ -228,9 +228,9 @@ function rateOver(instance: WindowInstance | undefined): number | null {
 }
 
 /**
- * The short line the status bar shows, such as `5h 67.4% · 7d 31.8%`: each window's live
- * estimate, fitted from `history` (the samples recorded before this one). A window with no rate
- * shows the sample's own reading as a whole number.
+ * The short line the status bar shows, such as `5h ~67.4% · 7d ~31.8%`: each window's live
+ * estimate, fitted from `history` (the samples recorded before this one). The `~` marks an
+ * estimate; a window with no rate shows the sample's own reading as a whole number, unmarked.
  */
 export function statusLine(sample: QuotaSample, history: readonly QuotaSample[] = []): string {
   const rates = fitQuota([...history, sample]);
@@ -239,7 +239,8 @@ export function statusLine(sample: QuotaSample, history: readonly QuotaSample[] 
     const reading = sample[window];
     if (reading === null) return [];
     const used = rates.usedNow(window, reading, now);
-    return [`${label} ${used === null ? Math.round(reading.usedPct) : used.toFixed(1)}%`];
+    const value = used === null ? String(Math.round(reading.usedPct)) : `~${used.toFixed(1)}`;
+    return [`${label} ${value}%`];
   };
   return [...part('5h', 'fiveHour'), ...part('7d', 'sevenDay')].join(' · ');
 }

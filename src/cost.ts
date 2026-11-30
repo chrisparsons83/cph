@@ -55,14 +55,15 @@ export function addCostInto(target: Cost, other: Cost): void {
 }
 
 /**
- * The cost of the work one snapshot counted; all zero for no snapshot. Without `rates` the quota
- * figure is the measured one.
+ * The cost of the work one recorded figure counted: an observed snapshot, or a stored event such
+ * as a `grader.run`. All zero when there is neither. Without `rates` the quota figure is the
+ * measured one.
  */
-export function costOf(observed: Record<string, unknown> | null, rates: QuotaRates | null = null): Cost {
-  const { usd, unpricedTokens } = priceBuckets(bucketsOf(observed));
-  const recorded = observed?.['notionalCostUSD'];
+export function costOf(source: Record<string, unknown> | null, rates: QuotaRates | null = null): Cost {
+  const { usd, unpricedTokens } = priceBuckets(bucketsOf(source));
+  const recorded = source?.['notionalCostUSD'];
   const notionalCostUSD = typeof recorded === 'number' ? recorded : 0;
-  const quota = rates?.estimate(notionalCostUSD, workedAt(observed)) ?? sevenDayUsedPct(observed);
+  const quota = rates?.estimate(notionalCostUSD, workedAt(source)) ?? sevenDayUsedPct(source);
   return {
     sevenDayPct: quota,
     sevenDayMeasured: quota === null ? 0 : 1,
@@ -72,9 +73,9 @@ export function costOf(observed: Record<string, unknown> | null, rates: QuotaRat
   };
 }
 
-/** When a snapshot's work was done: its last activity, else when its event was written. */
-function workedAt(observed: Record<string, unknown> | null): Date {
-  const at = observed?.['lastActivityAt'] ?? observed?.['ts'];
+/** When a recorded figure's work was done: its last activity, else when its event was written. */
+function workedAt(source: Record<string, unknown> | null): Date {
+  const at = source?.['lastActivityAt'] ?? source?.['ts'];
   return new Date(typeof at === 'string' ? at : Number.NaN);
 }
 

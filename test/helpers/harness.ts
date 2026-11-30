@@ -471,6 +471,24 @@ export function createTestEnv(): TestEnv {
   };
 }
 
+/**
+ * Appends 7d samples that fit half a Quota point per notional dollar: 2 points over $4, in the
+ * window instance that resets three days from now.
+ */
+export function appendHalfPointPerDollarSamples(env: TestEnv): void {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const resetsAt = new Date(now + 3 * day).toISOString();
+  const readings: Array<[usedPct: number, cost: number]> = [[20, 0], [21, 1], [22, 3], [23, 5]];
+  readings.forEach(([usedPct, cost], index) => {
+    env.appendQuotaSample({
+      at: new Date(now - 3.9 * day + index * 60_000).toISOString(),
+      cost,
+      sevenDay: [usedPct, resetsAt],
+    });
+  });
+}
+
 interface StartedUi {
   ready: Promise<UiServer>;
   kill(): void;

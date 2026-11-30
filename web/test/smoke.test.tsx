@@ -2008,7 +2008,7 @@ test('the Ticket detail shows the same lines under each Attempt, and a Grade but
   await page.unmount();
 });
 
-test('the quota heading says a dash is missing status-line data, not zero', async () => {
+test('the quota heading says a dash means no figure could be made, not zero', async () => {
   const page = await renderAt('/report', 'acme/widgets#13');
   await page.act(() => labelled(page.container, 'About ~7d quota').click());
   const tip = document.querySelector('[role="dialog"]');
@@ -2019,9 +2019,9 @@ test('the quota heading says a dash is missing status-line data, not zero', asyn
   await page.unmount();
 });
 
-test('the Report says when no status-line quota sample covered the window', async () => {
+test('the Report says when no quota figure could be made for the window', async () => {
   const page = await renderAt('/report?days=90', 'last 90 days');
-  assert.match(page.container.textContent ?? '', /No status-line quota sample covered this window/);
+  assert.match(page.container.textContent ?? '', /No quota figure could be made for this window/);
   await page.unmount();
 });
 
