@@ -276,7 +276,9 @@ test('a worktree with uncommitted changes or commits the PR lacks is kept, and t
   assert.equal(env.events().filter((event) => event['type'] === 'worktree.kept').length, 2, 'an unchanged reason is not written again');
   const cards = board['tickets'] as Array<Record<string, unknown>>;
   assert.deepEqual(
-    cards.map((card) => [card['issue'], card['stage'], card['worktreeKept'], card['worktreeRemovedAt']]),
+    cards
+      .map((card) => [card['issue'], card['stage'], card['worktreeKept'], card['worktreeRemovedAt']])
+      .sort(([left], [right]) => Number(left) - Number(right)),
     [
       [1, 'merged', 'uncommitted changes', null],
       [2, 'merged', "commits the PR doesn't have", null],
@@ -404,4 +406,31 @@ test('a kept worktree Orca stops listing but whose folder remains keeps its chip
   assert.equal(sleeper.signalCode, null);
   const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
   assert.equal(ticket['worktreeKept'], 'uncommitted changes');
+});
+
+test("a worktree on a detached HEAD still has its Attempt's branch checked and deleted", async (t) => {
+  const fixture = setup(t, [1, 2]);
+  const { env } = fixture;
+  const [clean, ahead] = [fixture.worktrees.get(1)!, fixture.worktrees.get(2)!];
+  git(clean, 'checkout', '-q', '--detach');
+  git(ahead, 'commit', '-q', '--allow-empty', '-m', 'after the merge');
+  git(ahead, 'checkout', '-q', '--detach', 'HEAD~1');
+  env.setWorktrees([
+    { id: `repo-1::${env.worktree}`, path: env.worktree, branch: 'refs/heads/main', isMainWorktree: true },
+    { id: `repo-1::${clean}`, path: clean, branch: null, isMainWorktree: false },
+    { id: `repo-1::${ahead}`, path: ahead, branch: null, isMainWorktree: false },
+  ]);
+  attempt(fixture, 1);
+  attempt(fixture, 2);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(removals(env).map((event) => [event['issue'], event['branch'], event['branchDeleted']]), [
+    [1, 'issue-1-work', true],
+  ]);
+  assert.equal(branches(env).includes('issue-1-work'), false);
+  assert.equal(branches(env).includes('issue-2-work'), true);
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=2')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], "commits the PR doesn't have");
 });

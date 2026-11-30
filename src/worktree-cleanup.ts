@@ -1,24 +1,16 @@
-import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 
 import { canonical } from './attempt.js';
 import { CphError, messageOf } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
-import { listProjects, listWorktrees, localPath, removeWorktree, type ListedWorktree, type Project } from './orca.js';
+import { findProject, listWorktrees, localPath, removeWorktree, type ListedWorktree, type Project } from './orca.js';
 import { prState, project, type ProjectedAttempt, type Projection } from './projection.js';
+import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
 import type { EventStore } from './store.js';
 
 /** Remove anyway was asked for a worktree it doesn't apply to; nothing was touched. */
 export class NotRemovable extends CphError {}
-
-/** How long a stray process gets after SIGTERM before SIGKILL. */
-const TERM_GRACE_MS = 3_000;
-
-/** A process left running in a removed worktree, as `worktree.removed` records it. */
-export interface StoppedProcess {
-  pid: number;
-  command: string;
-}
 
 /** A merged Ticket's worktree is gone: its Orca tabs, git worktree, local branch and stray processes. */
 export interface WorktreeRemovedEvent {
@@ -57,7 +49,12 @@ interface Candidate {
   /** The Attempt's recorded worktree path. */
   path: string;
   row: ListedWorktree;
-  /** The branch to delete once the worktree is gone: the Attempt's, when the worktree is still on it. */
+  /** The branch the Attempt recorded starting on. */
+  recorded: string | null;
+  /**
+   * The branch to delete once the worktree is gone: the Attempt's, when the worktree is still on
+   * it or on a detached HEAD.
+   */
   branch: string | null;
 }
 
@@ -74,7 +71,7 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
   if (merged.length === 0) {
     return;
   }
-  const orcaProject = listProjects(env, cwd).find((candidate) => candidate.repo === repo);
+  const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {
     return;
   }
@@ -82,7 +79,7 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
 
   for (const attempt of merged) {
     const path = attempt.worktree!;
-    const row = rows.find((candidate) => samePath(localPath(candidate.path), path));
+    const row = findListed(rows, path);
     if (row === undefined) {
       // Removed outside cph after it was kept: there is nothing left to keep. cph removed nothing,
       // so it stops nothing; a folder Orca merely forgot still holds the work it was kept for.
@@ -100,14 +97,20 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
       continue;
     }
     const candidate = candidateOf(attempt, repo, path, row);
+    const mainPath = mainPathOf(rows, orcaProject, cwd);
     let reason: string | null;
+    let removed: string | null = null;
     try {
       reason = keepReason(candidate, env);
       if (reason === null) {
-        remove(store, candidate, mainPathOf(rows, orcaProject, cwd), { force: false }, env, cwd);
+        removed = detach(candidate, mainPath, { force: false }, env, cwd);
       }
     } catch (error) {
+      // Only a failure before Orca removed the worktree keeps it; one after it is a real error.
       reason = messageOf(error);
+    }
+    if (removed !== null) {
+      finishRemoval(store, candidate, mainPath, removed, { force: false }, env);
     }
     if (reason !== null && reason !== attempt.worktreeKept) {
       const kept: WorktreeKeptEvent = {
@@ -141,19 +144,22 @@ export function removeKeptWorktree(
   if (inFlightIn(projection, path)) {
     throw new NotRemovable(`something is in flight in ${path}`);
   }
-  const orcaProject = listProjects(env, cwd).find((candidate) => candidate.repo === repo);
+  const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {
     throw new NotRemovable(`${repo} is not one of Orca's repos`);
   }
   const rows = listWorktrees(orcaProject.id, env, cwd);
-  const row = rows.find((candidate) => samePath(localPath(candidate.path), path));
+  const row = findListed(rows, path);
   if (row === undefined) {
     throw new NotRemovable(`Orca no longer lists ${path}`);
   }
   if (isMainWorktree(row, orcaProject)) {
     throw new NotRemovable(`${path} is the repo's main worktree, which is never removed`);
   }
-  remove(store, candidateOf(attempt, repo, path, row), mainPathOf(rows, orcaProject, cwd), { force: true }, env, cwd);
+  const candidate = candidateOf(attempt, repo, path, row);
+  const mainPath = mainPathOf(rows, orcaProject, cwd);
+  const removed = detach(candidate, mainPath, { force: true }, env, cwd);
+  finishRemoval(store, candidate, mainPath, removed, { force: true }, env);
   return { removed: true };
 }
 
@@ -177,8 +183,8 @@ function mergedAndDone(attempt: ProjectedAttempt): boolean {
 
 function candidateOf(attempt: ProjectedAttempt, repo: string, path: string, row: ListedWorktree): Candidate {
   const recorded = stringOrNull(attempt.started['branch']);
-  const branch = row.branch !== null && (recorded === null || recorded === row.branch) ? row.branch : null;
-  return { attempt, repo, issue: attempt.issue!, path, row, branch };
+  const branch = row.branch === null ? recorded : recorded === null || recorded === row.branch ? row.branch : null;
+  return { attempt, repo, issue: attempt.issue!, path, row, recorded, branch };
 }
 
 /** The repo's main worktree, where the branch is deleted from: as Orca lists it, else its repo path. */
@@ -186,6 +192,11 @@ function mainPathOf(rows: ListedWorktree[], orcaProject: Project, cwd: string): 
   const main = rows.find((row) => row.isMainWorktree);
   if (main !== undefined) return localPath(main.path);
   return orcaProject.path === null ? cwd : localPath(orcaProject.path);
+}
+
+/** Orca's row for the worktree at `path`, which Orca may spell as UNC. */
+function findListed(rows: ListedWorktree[], path: string): ListedWorktree | undefined {
+  return rows.find((candidate) => samePath(localPath(candidate.path), path));
 }
 
 function isMainWorktree(row: ListedWorktree, orcaProject: Project): boolean {
@@ -204,8 +215,7 @@ function inFlightIn(projection: Projection, path: string): boolean {
 
 /** Why removing the worktree could lose work, or null when it can't. */
 function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null {
-  const { path, row, attempt } = candidate;
-  const recorded = stringOrNull(attempt.started['branch']);
+  const { path, row, recorded } = candidate;
   if (row.branch !== null && recorded !== null && row.branch !== recorded) {
     return `it is on ${row.branch}, not ${recorded}`;
   }
@@ -217,14 +227,25 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null
   if (head === null) {
     return "GitHub didn't give the PR's head commit";
   }
-  const ancestor = captureCommand('git', ['merge-base', '--is-ancestor', 'HEAD', head], { cwd: path, env });
-  if (ancestor.status === 1) {
-    return "commits the PR doesn't have";
+  // On a detached HEAD the branch is still deleted, so its commits count too.
+  const refs = ['HEAD'];
+  if (row.branch === null && candidate.branch !== null && hasBranch(candidate.branch, path, env)) {
+    refs.push(`refs/heads/${candidate.branch}`);
   }
-  if (ancestor.status !== 0) {
-    return "the PR's head commit isn't in this clone";
+  for (const ref of refs) {
+    const ancestor = captureCommand('git', ['merge-base', '--is-ancestor', ref, head], { cwd: path, env });
+    if (ancestor.status === 1) {
+      return "commits the PR doesn't have";
+    }
+    if (ancestor.status !== 0) {
+      return "the PR's head commit isn't in this clone";
+    }
   }
   return null;
+}
+
+function hasBranch(branch: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
+  return captureCommand('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, env }).status === 0;
 }
 
 /** The merged PR's head commit, from GitHub. */
@@ -243,15 +264,17 @@ function prHead(candidate: Candidate, env: NodeJS.ProcessEnv): string | null {
   return stringOrNull(record(parseJsonOutput(viewed.stdout, `gh pr view ${number}`))['headRefOid']);
 }
 
-/** Orca removes the worktree; then the branch goes, then anything still running in it. */
-function remove(
-  store: EventStore,
+/**
+ * Orca removes the worktree, its tabs and terminals. Returns the worktree's real path, which
+ * `finishRemoval` stops processes under.
+ */
+function detach(
   candidate: Candidate,
   mainPath: string,
   options: { force: boolean },
   env: NodeJS.ProcessEnv,
   cwd: string,
-): void {
+): string {
   // Read before Orca deletes the folder, since a process's working directory is its real path.
   const real = canonical(candidate.path);
   if (isInside(canonical(mainPath), real)) {
@@ -263,6 +286,18 @@ function remove(
   }
   const orcaCwd = isInside(canonical(cwd), real) ? mainPath : cwd;
   removeWorktree(candidate.row.id, options, env, orcaCwd);
+  return real;
+}
+
+/** Once Orca removed the worktree: the branch goes, then anything still running in it. */
+function finishRemoval(
+  store: EventStore,
+  candidate: Candidate,
+  mainPath: string,
+  real: string,
+  options: { force: boolean },
+  env: NodeJS.ProcessEnv,
+): void {
   // GitHub reported the PR merged, so a squash merge's "not fully merged" refusal doesn't apply.
   const branchDeleted =
     candidate.branch !== null && tryRunCommand('git', ['branch', '-D', candidate.branch], { cwd: mainPath, env }) !== null;
@@ -288,105 +323,6 @@ function appendRemoved(
     ...outcome,
   };
   store.append(removed);
-}
-
-/**
- * Stops every process whose working directory is inside `path`: SIGTERM, then SIGKILL for any
- * still alive after a grace period. This process and its ancestors are never signalled.
- */
-export function stopProcessesIn(path: string): StoppedProcess[] {
-  const spared = ancestry(process.pid);
-  const found = listProcesses().filter(
-    (entry) => !spared.has(entry.pid) && isInside(entry.cwd, path),
-  );
-  const stopped: StoppedProcess[] = [];
-  for (const entry of found) {
-    if (signal(entry.pid, 'SIGTERM')) {
-      stopped.push({ pid: entry.pid, command: entry.command });
-    }
-  }
-  const deadline = Date.now() + TERM_GRACE_MS;
-  let alive = stopped.filter((entry) => isAlive(entry.pid));
-  while (alive.length > 0 && Date.now() < deadline) {
-    sleep(100);
-    alive = alive.filter((entry) => isAlive(entry.pid));
-  }
-  for (const entry of alive) {
-    signal(entry.pid, 'SIGKILL');
-  }
-  return stopped;
-}
-
-function listProcesses(): Array<{ pid: number; cwd: string; command: string }> {
-  let entries: string[];
-  try {
-    entries = readdirSync('/proc');
-  } catch {
-    return [];
-  }
-  return entries.flatMap((entry) => {
-    if (!/^\d+$/.test(entry)) return [];
-    try {
-      // A deleted directory reads back with this suffix.
-      const cwd = readlinkSync(`/proc/${entry}/cwd`).replace(/ \(deleted\)$/, '');
-      const command = readFileSync(`/proc/${entry}/cmdline`, 'utf8').split('\0').join(' ').trim();
-      return [{ pid: Number(entry), cwd, command }];
-    } catch {
-      // Gone already, or not ours to read.
-      return [];
-    }
-  });
-}
-
-/** `pid` and every process above it. */
-function ancestry(pid: number): Set<number> {
-  const result = new Set<number>();
-  let current = pid;
-  while (current > 1 && !result.has(current)) {
-    result.add(current);
-    const parent = parentOf(current);
-    if (parent === null) break;
-    current = parent;
-  }
-  return result;
-}
-
-function parentOf(pid: number): number | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    // The command name is in parentheses and may hold spaces; the parent pid is two fields after it.
-    const parent = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
-    return Number.isInteger(parent) ? parent : null;
-  } catch {
-    return null;
-  }
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) !== 'Z';
-  } catch {
-    return false;
-  }
-}
-
-function signal(pid: number, name: NodeJS.Signals): boolean {
-  try {
-    process.kill(pid, name);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-/** `path` is `folder` or somewhere under it. */
-function isInside(path: string, folder: string): boolean {
-  return path === folder || path.startsWith(`${folder}/`);
 }
 
 function samePath(left: string, right: string): boolean {

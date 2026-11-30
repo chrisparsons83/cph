@@ -84,6 +84,11 @@ export function listProjects(env: NodeJS.ProcessEnv = process.env, cwd = process
   return projects;
 }
 
+/** The Orca Project for `owner/repo`, if Orca has one. */
+export function findProject(repo: string, env: NodeJS.ProcessEnv, cwd: string): Project | undefined {
+  return listProjects(env, cwd).find((candidate) => candidate.repo === repo);
+}
+
 /** A worktree Orca lists for a repo. */
 export interface ListedWorktree {
   /** Orca's id, which `--worktree id:<id>` selects. */
