@@ -145,19 +145,14 @@ interface SessionStart {
   headroomAtStart: QuotaAtStart | null;
 }
 
-/** A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu. */
-type SessionEndedEvent = ({ type: 'session.ended'; session: string } | { type: 'retro.ended'; retro: string }) & {
-  via: MenulessEnd;
-  exitCode: number | null;
-};
-
-/** A grill session still open when an Attempt starts in its worktree: the Attempt ends it. */
-interface GrillEndedByAttemptEvent {
-  type: 'session.ended';
-  session: string;
-  via: 'attempt';
-  exitCode: null;
-}
+/**
+ * A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu.
+ * A grill still open when an Attempt starts in its worktree is also ended by it, `via: attempt`.
+ */
+type SessionEndedEvent = (
+  | { type: 'session.ended'; session: string; via: MenulessEnd | 'attempt' }
+  | { type: 'retro.ended'; retro: string; via: MenulessEnd }
+) & { exitCode: number | null };
 
 /** The binary Orca asks for when it launches each agent. */
 const HARNESS_BINARY: Record<Harness, string> = {
@@ -304,13 +299,14 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
 /**
  * Ends every open grill session in this worktree with `via: attempt`, before the Attempt that
  * reuses it starts. Its handoff is what the Attempt starts on, so the grill is over. The grill's
- * own tab, if still open, later records nothing: the first end wins.
+ * own tab, if still open, appends a second `session.ended` when it exits or closes; the
+ * projection keeps the first.
  */
 function endOpenGrillsIn(store: EventStore, worktree: string): void {
   const target = canonical(worktree);
   for (const session of project(store.readEvents()).sessions) {
     if (session.kind === 'grill' && session.open && session.worktree !== null && canonical(session.worktree) === target) {
-      const end: GrillEndedByAttemptEvent = { type: 'session.ended', session: session.id, via: 'attempt', exitCode: null };
+      const end: SessionEndedEvent = { type: 'session.ended', session: session.id, via: 'attempt', exitCode: null };
       store.append(end);
     }
   }
@@ -624,8 +620,8 @@ const SIGHUP_EXIT = 129;
 
 /**
  * Runs the Harness, then the end menu. Closing the tab (SIGHUP) at any point still records
- * that the Attempt ended, with no reason. An Attempt already ended from the shell
- * (`cph done`, `cph abandon`) skips the menu.
+ * that the Attempt ended, with no reason. An Attempt already ended elsewhere (`cph done`,
+ * `cph abandon`, the page, or a Review launched on it) skips the menu.
  */
 async function runAttempt(
   store: EventStore,

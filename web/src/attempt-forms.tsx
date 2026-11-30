@@ -17,6 +17,7 @@ import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
+import type { CardAction } from './ticket-parts.tsx';
 
 /** The action whose form is open under an Attempt. */
 export type Panel = 'review' | 'done' | 'abandon' | 'escalate' | 'mark';
@@ -39,6 +40,11 @@ export function useAttemptPanel(onMessage: (message: string | null) => void, ini
       onMessage(message);
     },
   };
+}
+
+/** The Review item in an Attempt's actions, disabled with the reason while it can't be reviewed. */
+export function reviewAction({ available, reason }: AttemptRow['review'], open: (panel: Panel) => void): CardAction {
+  return { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined };
 }
 
 /** The open form for an Attempt, if any: the same one wherever the Attempt is acted on. */

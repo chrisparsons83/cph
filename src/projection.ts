@@ -85,7 +85,10 @@ export interface ProjectedAttempt {
   resolvedModel: string | null;
   /** The Review of this Attempt, if one has started. An Attempt has at most one. */
   review: ProjectedReview | null;
-  /** Ended as done, not Settled and with no Review yet, so a Review can start. */
+  /**
+   * Ended as done, not Settled and with no Review yet: it is waiting for its Review. An Attempt in
+   * flight can be reviewed too (see `reviewBlocker`) but is not waiting for one.
+   */
   reviewable: boolean;
 }
 
