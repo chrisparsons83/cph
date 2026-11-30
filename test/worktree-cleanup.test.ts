@@ -384,3 +384,24 @@ test('a kept worktree removed outside cph clears its chip on the next Refresh', 
   const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
   assert.equal(ticket['worktreeKept'], null);
 });
+
+test('a kept worktree Orca stops listing but whose folder remains keeps its chip, and nothing is stopped', async (t) => {
+  const fixture = setup(t, [1]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(1)!;
+  writeFileSync(join(path, 'notes.txt'), 'not committed\n');
+  attempt(fixture, 1);
+  const ui = await env.startUi();
+  await refresh(ui);
+
+  const sleeper = spawn('sleep', ['30'], { cwd: path, stdio: 'ignore' });
+  t.after(() => sleeper.kill('SIGKILL'));
+  env.setWorktrees([{ id: `repo-1::${env.worktree}`, path: env.worktree, branch: 'refs/heads/main', isMainWorktree: true }]);
+  await refresh(ui);
+
+  assert.deepEqual(removals(env), []);
+  assert.equal(sleeper.exitCode, null);
+  assert.equal(sleeper.signalCode, null);
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeKept'], 'uncommitted changes');
+});

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 
 import { canonical } from './attempt.js';
 import { CphError, messageOf } from './errors.js';
@@ -84,12 +84,13 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
     const path = attempt.worktree!;
     const row = rows.find((candidate) => samePath(localPath(candidate.path), path));
     if (row === undefined) {
-      // Removed outside cph after it was kept: there is nothing left to keep.
-      if (attempt.worktreeKept !== null) {
+      // Removed outside cph after it was kept: there is nothing left to keep. cph removed nothing,
+      // so it stops nothing; a folder Orca merely forgot still holds the work it was kept for.
+      if (attempt.worktreeKept !== null && !existsSync(path)) {
         appendRemoved(store, { attempt, repo, issue: attempt.issue!, path, branch: null }, {
           forced: false,
           branchDeleted: false,
-          processes: stopProcessesIn(canonical(path)),
+          processes: [],
           outside: true,
         });
       }
@@ -103,7 +104,7 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
     try {
       reason = keepReason(candidate, env);
       if (reason === null) {
-        remove(store, candidate, orcaProject, { force: false }, env, cwd);
+        remove(store, candidate, mainPathOf(rows, orcaProject, cwd), { force: false }, env, cwd);
       }
     } catch (error) {
       reason = messageOf(error);
@@ -144,14 +145,15 @@ export function removeKeptWorktree(
   if (orcaProject === undefined) {
     throw new NotRemovable(`${repo} is not one of Orca's repos`);
   }
-  const row = listWorktrees(orcaProject.id, env, cwd).find((candidate) => samePath(localPath(candidate.path), path));
+  const rows = listWorktrees(orcaProject.id, env, cwd);
+  const row = rows.find((candidate) => samePath(localPath(candidate.path), path));
   if (row === undefined) {
     throw new NotRemovable(`Orca no longer lists ${path}`);
   }
   if (isMainWorktree(row, orcaProject)) {
     throw new NotRemovable(`${path} is the repo's main worktree, which is never removed`);
   }
-  remove(store, candidateOf(attempt, repo, path, row), orcaProject, { force: true }, env, cwd);
+  remove(store, candidateOf(attempt, repo, path, row), mainPathOf(rows, orcaProject, cwd), { force: true }, env, cwd);
   return { removed: true };
 }
 
@@ -177,6 +179,13 @@ function candidateOf(attempt: ProjectedAttempt, repo: string, path: string, row:
   const recorded = stringOrNull(attempt.started['branch']);
   const branch = row.branch !== null && (recorded === null || recorded === row.branch) ? row.branch : null;
   return { attempt, repo, issue: attempt.issue!, path, row, branch };
+}
+
+/** The repo's main worktree, where the branch is deleted from: as Orca lists it, else its repo path. */
+function mainPathOf(rows: ListedWorktree[], orcaProject: Project, cwd: string): string {
+  const main = rows.find((row) => row.isMainWorktree);
+  if (main !== undefined) return localPath(main.path);
+  return orcaProject.path === null ? cwd : localPath(orcaProject.path);
 }
 
 function isMainWorktree(row: ListedWorktree, orcaProject: Project): boolean {
@@ -238,14 +247,16 @@ function prHead(candidate: Candidate, env: NodeJS.ProcessEnv): string | null {
 function remove(
   store: EventStore,
   candidate: Candidate,
-  orcaProject: Project,
+  mainPath: string,
   options: { force: boolean },
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): void {
   // Read before Orca deletes the folder, since a process's working directory is its real path.
   const real = canonical(candidate.path);
-  const mainPath = orcaProject.path === null ? cwd : localPath(orcaProject.path);
+  if (isInside(canonical(mainPath), real)) {
+    throw new NotRemovable(`no main worktree to delete ${candidate.branch ?? 'the branch'} from`);
+  }
   if (isInside(canonical(process.cwd()), real)) {
     // cph itself runs from this worktree (`cph ui --dev` started there): it moves out first.
     process.chdir(mainPath);
