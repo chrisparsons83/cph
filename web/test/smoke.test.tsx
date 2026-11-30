@@ -909,7 +909,7 @@ function choose(element: HTMLSelectElement | HTMLInputElement | HTMLTextAreaElem
 const STAGE_BUTTONS: Array<[number, string, { main: string; more: string[] | null } | null]> = [
   [1, 'Planning', { main: 'Grill', more: ['Triage', 'Diagnose', 'Send to wayfinder'] }],
   [4, 'Ready', { main: 'Implement', more: ['Implement on…'] }],
-  [6, 'Ready, Unscored', { main: 'Implement', more: ['Implement on…'] }],
+  [6, 'Ready, Unscored', { main: 'Implement', more: null }],
   [40, 'Implementing', { main: 'Review', more: ['Done', 'Escalate', 'Abandon', 'Mark'] }],
   [50, 'In review', { main: 'Review', more: null }],
   [51, 'In review with a Review in flight', null],

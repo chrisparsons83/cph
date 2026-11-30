@@ -42,6 +42,7 @@ export function useAttemptPanel(onMessage: (message: string | null) => void, ini
     },
     open(next: Panel) {
       onMessage(null);
+      end.reset();
       setPanel(panel === next ? null : next);
     },
     close(message: string | null = null) {

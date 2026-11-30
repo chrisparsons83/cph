@@ -55,12 +55,11 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
         blocked: ticket.session === null ? undefined : 'a planning session is open',
       };
     case 'ready': {
-      // An Unscored Ticket's launch form asks for the missing Size or Verifiable.
-      const scored = ticket.score.size !== null && ticket.score.verifiable !== null;
+      // An Unscored Ticket's launch form asks for the missing Size or Verifiable, so its main
+      // action already opens the form and needs no Implement on….
+      if (ticket.score.unscored) return { main: { label: 'Implement', onSelect: () => open.form('launch') } };
       return {
-        main: scored
-          ? { label: 'Implement', onSelect: open.implement.start, disabled: open.implement.pending }
-          : { label: 'Implement', onSelect: () => open.form('launch') },
+        main: { label: 'Implement', onSelect: open.implement.start, disabled: open.implement.pending },
         more: [{ label: 'Implement on…', onSelect: () => open.form('launch') }],
       };
     }
@@ -119,6 +118,7 @@ export function useTicketStageActions(
     done,
     form: (next) => {
       onMessage(null);
+      implement.reset();
       setForm(form === next ? null : next);
     },
     implement: {

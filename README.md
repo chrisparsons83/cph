@@ -164,10 +164,12 @@ calls `orca-ide agent launch --agent <claude|dsh> --worktree path:<worktree> --s
 
 A Ready card's **Implement** button launches at once on the Router's Starting Tier when the Ticket
 has both Size and Verifiable, the same launch the form sends with no Override. **Implement on…**,
-behind the chevron, and **Implement** on an Unscored Ticket open a launch view showing the Router's
-pick, with a Tier dropdown for an Override and an Off-Ladder option that takes a harness, model and
-effort. A missing Size or Verifiable is asked for there; values entered are recorded with source `flag` and written back to the issue as
-`size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left blank launches unscored on the default Tier.
+behind the chevron, opens a launch view showing the Router's pick, with a Tier dropdown for an
+Override and an Off-Ladder option that takes a harness, model and effort. On an Unscored Ticket,
+**Implement** itself opens that view (there is no **Implement on…**), and asks there for the
+missing Size or Verifiable; values entered are recorded with source `flag` and written back to the
+issue as `size:*` / `verifiable:*` labels (created in the repo if it lacks them), and a score left
+blank launches unscored on the default Tier.
 Launching goes through the launch planner, which asks Orca to create the worktree in that
 project's repo (`--repo id:<orca repo> --activate`), or, after a grill or a diagnosis, to open a
 tab in that session's worktree.
