@@ -7,7 +7,7 @@ export type GroupEntry = { kind: 'card'; ticket: BoardCard } | { kind: 'row'; ch
 export interface BoardGroup {
   /** Null for Other Tickets. */
   container: BoardContainer | null;
-  /** The Frontier first, then the rest in board order. */
+  /** A container's Frontier first, then the rest in board order; Other Tickets in board order alone. */
   entries: GroupEntry[];
 }
 
@@ -25,9 +25,14 @@ export function isBlocked(entry: GroupEntry): boolean {
   return (stage === 'planning' || stage === 'ready') && !blockers.allClosed;
 }
 
-/** Whether a Ticket shows with the rail on `stage`: All hides Merged, a stage hides Wayfinder work. */
+/** Whether a card is a Ticket the rail counts, not a Wayfinder ticket with no shown map. */
+export function countsAsTicket(ticket: BoardCard): boolean {
+  return !ticket.wayfinder;
+}
+
+/** Whether a card shows with the rail on `stage`: All hides Merged, a Ticket stage hides Wayfinder tickets. */
 export function inRail(ticket: BoardCard, stage: BoardTicket['stage'] | null): boolean {
-  return stage === null ? ticket.stage !== 'merged' : !ticket.wayfinder && ticket.stage === stage;
+  return stage === null ? ticket.stage !== 'merged' : countsAsTicket(ticket) && ticket.stage === stage;
 }
 
 /**
@@ -41,13 +46,14 @@ export function boardGroups(
   stage: BoardTicket['stage'] | null,
 ): BoardGroup[] {
   const shown = tickets.filter((ticket) => inRail(ticket, stage));
-  const known = new Set(containers.map((container) => container.number));
   const group = (container: BoardContainer | null): BoardGroup => {
     const cards: GroupEntry[] = shown
-      .filter((ticket) => (container === null ? ticket.container === null || !known.has(ticket.container) : ticket.container === container.number))
+      .filter((ticket) => ticket.container === (container?.number ?? null))
       .map((ticket) => ({ kind: 'card', ticket }));
     const rows: GroupEntry[] = container === null || stage !== null ? [] : container.children.map((child) => ({ kind: 'row', child }));
     const entries = [...rows, ...cards];
+    // The Frontier is a container's children, so Other Tickets keep the board's order.
+    if (container === null) return { container, entries };
     return { container, entries: [...entries.filter(onFrontier), ...entries.filter((entry) => !onFrontier(entry))] };
   };
   const groups = [...containers.map(group), group(null)];

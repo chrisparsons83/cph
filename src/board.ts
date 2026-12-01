@@ -5,6 +5,7 @@ import { configFromEnv, routeChoice, type Config, type RouteChoice } from './con
 import { addCost, emptyCost, type Cost } from './cost.js';
 import { messageOf, NotFound } from './errors.js';
 import {
+  blockersOf,
   classifyIssues,
   isReadyForBuild,
   readIssueByNumber,
@@ -137,16 +138,19 @@ export interface BoardCard extends BoardTicket {
   wayfinder: boolean;
 }
 
-/** One open Wayfinder ticket under a map or spec: a slim row, never a Ticket card. */
-export interface BoardChild extends IssueSummary {
+/** A map, spec or Wayfinder ticket as the board shows it: its issue and its open Planning session. */
+export interface BoardIssue extends IssueSummary {
   session: PlanningKind | null;
+}
+
+/** One open Wayfinder ticket under a map or spec: a slim row, never a Ticket card. */
+export interface BoardChild extends BoardIssue {
   blockers: TicketBuild['blockers'];
 }
 
 /** A Wayfinder map or spec: a group's header and its Wayfinder tickets. Its Tickets name it from their cards. */
-export interface BoardContainer extends IssueSummary {
+export interface BoardContainer extends BoardIssue {
   kind: ContainerKind;
-  session: PlanningKind | null;
   /** How many of its sub-issues are closed. */
   closed: number;
   children: BoardChild[];
@@ -156,7 +160,7 @@ export interface Board {
   repo: string;
   /** The newest observation of the Project's work, or null before anything was collected. */
   asOf: string | null;
-  /** In stage order, each stage in its own order. Each Ticket is here once. */
+  /** In stage order, each stage in its own order. Each Ticket is here once, and so is each Wayfinder ticket with no shown map (`wayfinder`). */
   tickets: BoardCard[];
   /** Newest issue first. */
   containers: BoardContainer[];
@@ -363,7 +367,7 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
   const issues = classifyIssues(open);
   const shown = (entry: ClassifiedIssue): boolean =>
     !entry.hidden || historyOf(histories, entry.issue.number).some((attempt) => attempt.open);
-  const summary = ({ issue }: ClassifiedIssue): IssueSummary & { session: PlanningKind | null } => ({
+  const summary = ({ issue }: ClassifiedIssue): BoardIssue => ({
     number: issue.number,
     title: issue.title,
     url: issue.url,
@@ -378,8 +382,9 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
       ...summary(entry),
       closed: entry.issue.closedSubIssues,
       children: issues
-        .filter((other) => other.wayfinder && other.issue.parent === entry.issue.number && shown(other))
-        .map((other) => ({ ...summary(other), blockers: ticketBuild(other.issue, config).blockers })),
+        // A Wayfinder ticket with open sub-issues of its own heads its own group instead.
+        .filter((other) => other.wayfinder && other.container === null && other.issue.parent === entry.issue.number && shown(other))
+        .map((other) => ({ ...summary(other), blockers: blockersOf(other.issue) })),
     }))
     .sort((left, right) => right.number - left.number);
   const containerOf = new Map(containers.map((container) => [container.number, container]));

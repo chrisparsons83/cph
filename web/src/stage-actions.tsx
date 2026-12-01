@@ -39,8 +39,8 @@ function ticketStageOf({ stage, pr }: TicketWithStage): BoardTicket['stage'] | n
   return stage ?? (pr?.state === 'merged' ? 'merged' : null);
 }
 
-/** Why a Ready Ticket can't be Implemented yet: an open blocker, or blockers GitHub gave too many of to check. */
-function blockedReason(blockers: BoardTicket['blockers']): string | undefined {
+/** What blocks a child from starting: "blocked by #n, #m", or just "blocked" when GitHub gave too many to check. */
+export function blockedReason(blockers: BoardTicket['blockers']): string | undefined {
   if (blockers.allClosed) return undefined;
   return blockers.open.length === 0 ? 'blocked' : `blocked by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}`;
 }

@@ -233,8 +233,10 @@ test('containers are never Tickets: maps and specs, newest first, hold their Way
     ghIssue(6, ['spec', 'ready-for-agent']),
     ghIssue(7, ['ready-for-agent']),
     ghIssue(8, ['ready-for-agent'], under(6)),
-    ghIssue(9, ['wayfinder:grilling'], { ...under(5), ...blockedBy([3, 'OPEN'], [4, 'CLOSED']) }),
+    // A Wayfinder ticket with open sub-issues heads its own group, so it is not also a row under its map.
+    ghIssue(9, ['wayfinder:grilling'], under(5)),
     ghIssue(10, ['needs-triage'], under(7)),
+    ghIssue(11, ['wayfinder:grilling'], { ...under(5), ...blockedBy([3, 'OPEN'], [4, 'CLOSED']) }),
     ghIssue(12, ['spec']),
     // Under a Wayfinder ticket, but with no wayfinder label of its own: a Ticket like any other.
     ghIssue(14, ['ready-for-agent'], under(9)),
@@ -266,7 +268,7 @@ test('containers are never Tickets: maps and specs, newest first, hold their Way
       ['map', 9, []],
       ['spec', 7, []],
       ['spec', 6, []],
-      ['map', 5, [9]],
+      ['map', 5, [11]],
     ],
   );
   assert.deepEqual(board.containers.at(-1), {
@@ -279,9 +281,9 @@ test('containers are never Tickets: maps and specs, newest first, hold their Way
     closed: 2,
     children: [
       {
-        number: 9,
-        title: 'Issue 9',
-        url: 'https://github.com/acme/widgets/issues/9',
+        number: 11,
+        title: 'Issue 11',
+        url: 'https://github.com/acme/widgets/issues/11',
         labels: ['wayfinder:grilling'],
         session: null,
         blockers: { allClosed: false, open: [{ number: 3, title: 'Issue 3' }] },

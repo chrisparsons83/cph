@@ -16,12 +16,12 @@ import {
 } from './api.ts';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
-import { boardGroups, inRail, isBlocked, onFrontier, type BoardGroup, type GroupEntry } from './board-groups.ts';
+import { boardGroups, countsAsTicket, inRail, isBlocked, onFrontier, type BoardGroup, type GroupEntry } from './board-groups.ts';
 import { duration, relativeTime, repoParams, routeName } from './display.ts';
 import { WorktreeKept } from './worktree.tsx';
 import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
-import { useTicketStageActions, type Plan } from './stage-actions.tsx';
+import { blockedReason, useTicketStageActions, type Plan } from './stage-actions.tsx';
 import {
   NEEDS_YOU_FLAGS,
   PrLine,
@@ -83,7 +83,7 @@ export function ProjectBoard({ repo }: { repo: string }) {
       <section aria-label="Tickets" className="space-y-2">
         <header className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto">
-            {stage === null ? 'All Tickets' : STAGE_LABELS[stage]} <span className="muted font-normal">{shown.filter((ticket) => !ticket.wayfinder).length}</span>
+            {stage === null ? 'All Tickets' : STAGE_LABELS[stage]} <span className="muted font-normal">{shown.filter(countsAsTicket).length}</span>
           </h2>
           <Badge className={needsYou === 0 ? 'muted' : 'border-warning'}>{needsYou} needs you</Badge>
         </header>
@@ -119,7 +119,14 @@ function Group({
         <ul className="space-y-1.5">
           {entries.map((entry) =>
             entry.kind === 'card' ? (
-              <TicketCard key={cardKey(entry.ticket)} entry={entry} onPlan={onPlan} onMessage={onMessage} />
+              <TicketCard
+                key={cardKey(entry.ticket)}
+                ticket={entry.ticket}
+                frontier={container !== null && onFrontier(entry)}
+                blocked={isBlocked(entry)}
+                onPlan={onPlan}
+                onMessage={onMessage}
+              />
             ) : (
               <WayfinderRow key={entry.child.number} repo={repo} container={container!} entry={entry} onPlan={onPlan} />
             ),
@@ -183,24 +190,23 @@ function WayfinderRow({
 
 /** Which open issues a child waits on; just "blocked" when GitHub gave too many to list. */
 function BlockedBy({ blockers }: { blockers: BoardChild['blockers'] }) {
-  return (
-    <span className="danger text-xs">
-      blocked{blockers.open.length > 0 ? ` by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}` : ''}
-    </span>
-  );
+  return <span className="danger text-xs">{blockedReason(blockers)}</span>;
 }
 
 /** One Ticket's card: its stage's button and forms, and what that stage has to say. */
 function TicketCard({
-  entry,
+  ticket,
+  frontier,
+  blocked,
   onPlan,
   onMessage,
 }: {
-  entry: Extract<GroupEntry, { kind: 'card' }>;
+  ticket: BoardCard;
+  frontier: boolean;
+  blocked: boolean;
   onPlan: Plan;
   onMessage: (message: string | null) => void;
 }) {
-  const { ticket } = entry;
   const { button, panel } = useTicketStageActions(ticket, { onPlan, onMessage });
   const { stage, attempt, review, pr, elapsedMs } = ticket;
   const reviewing = stage === 'in-review' && review?.open === true ? review : null;
@@ -212,13 +218,13 @@ function TicketCard({
   return (
     <CardFrame
       ticket={ticket}
-      frontier={onFrontier(entry)}
-      blocked={isBlocked(entry)}
+      frontier={frontier}
+      blocked={blocked}
       actions={button}
       body={
         <>
           {stage === 'ready' && <ScoreLine ticket={ticket} className="flex flex-wrap gap-x-3 gap-y-1 text-xs" />}
-          {stage === 'planning' && isBlocked(entry) && <BlockedBy blockers={ticket.blockers} />}
+          {stage === 'planning' && blocked && <BlockedBy blockers={ticket.blockers} />}
           {stage === 'implementing' && attempt !== null && <AttemptLine attempt={attempt} elapsedMs={elapsedMs} />}
           {reviewing !== null && (
             <p className="text-xs">
@@ -380,8 +386,8 @@ function StageRail({
   selected: BoardTicket['stage'] | null;
   onSelect: (stage: BoardTicket['stage'] | null) => void;
 }) {
-  // Wayfinder work is never counted: it is not a Ticket, whatever its card says.
-  const counted = tickets.filter((ticket) => !ticket.wayfinder);
+  // A Wayfinder ticket is never counted: it is not a Ticket, whatever its card says.
+  const counted = tickets.filter(countsAsTicket);
   const count = (stage: BoardTicket['stage']) => counted.filter((ticket) => ticket.stage === stage).length;
   return (
     <div role="group" aria-label="Ticket stages" className="flex flex-wrap gap-1 rounded-md border border-border bg-card p-1">

@@ -1496,6 +1496,7 @@ test('the Frontier leads each group, and a child with an open blocker is dimmed,
   assert.ok(found(map, '[data-child="14"]').hasAttribute('data-frontier'));
   assert.ok(found(map, '[data-issue="6"]').hasAttribute('data-frontier'));
   assert.equal(found(map, '[data-child="9"]').hasAttribute('data-frontier'), false, 'an open session keeps it off the Frontier');
+  assert.equal(page.container.querySelector('[data-group="other"] [data-frontier]'), null, 'Other Tickets have no Frontier: they keep the board order');
 
   const blockedRow = found(map, '[data-child="15"]') as HTMLElement;
   assert.match(blockedRow.className, /opacity-60/);

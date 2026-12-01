@@ -192,16 +192,21 @@ export function isReadyForBuild(labels: readonly string[]): boolean {
 export function ticketBuild(issue: Issue, config: Config): TicketBuild {
   const score = scoreFromLabels(issue.labels);
   const tier = pickTier(config, score);
+  return {
+    score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
+    startingTier: { name: tier.name, route: routeChoice(tier) },
+    blockers: blockersOf(issue),
+  };
+}
+
+/** The issue's open blockers, and whether every one is known to be closed. */
+export function blockersOf(issue: Issue): TicketBuild['blockers'] {
   const open = issue.blockedBy.nodes
     .filter((blocker) => blocker.state.toUpperCase() !== 'CLOSED')
     .map(({ number, title }) => ({ number, title }));
   // gh returns only the first page of blockers; any beyond it can't be shown as closed.
   const complete = issue.blockedBy.totalCount <= issue.blockedBy.nodes.length;
-  return {
-    score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
-    startingTier: { name: tier.name, route: routeChoice(tier) },
-    blockers: { allClosed: complete && open.length === 0, open },
-  };
+  return { allClosed: complete && open.length === 0, open };
 }
 
 /**
