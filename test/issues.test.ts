@@ -21,6 +21,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
       parent: { number: 5 },
       blockedBy: { nodes: [{ number: 3, title: 'Issue 3', state: 'CLOSED' }], totalCount: 1 },
       closedByPullRequestsReferences: [{ number: 9, url: 'https://github.com/acme/widgets/pull/9' }],
+      subIssuesSummary: { total: 3, completed: 2 },
     },
   ]);
 
@@ -34,6 +35,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
     parent: 5,
     blockedBy: { nodes: [{ number: 3, title: 'Issue 3', state: 'CLOSED' }], totalCount: 1 },
     linkedPrs: [{ number: 9, url: 'https://github.com/acme/widgets/pull/9', title: null, state: null }],
+    closedSubIssues: 2,
   });
   assert.equal(issues.has(8), false, 'an issue the batch cannot give is left out');
   const calls = env.logs('gh');
@@ -42,6 +44,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
   const query = calls[0]!.argv.at(-1) ?? '';
   assert.match(query, /issue7: issue\(number: 7\)/);
   assert.match(query, /issue8: issue\(number: 8\)/);
+  assert.match(query, /subIssuesSummary \{ completed \}/);
 });
 
 test('a batched lookup of no issues asks gh nothing', (t) => {

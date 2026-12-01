@@ -18,7 +18,7 @@ import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts'
 import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
-import { ProjectBoard, ProjectMaps } from './board.tsx';
+import { ProjectBoard } from './board.tsx';
 import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
@@ -69,17 +69,6 @@ function Idea() {
   return <IdeaPage key={`${owner}/${repo}`} repo={`${owner}/${repo}`} />;
 }
 
-const mapsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/projects/$owner/$repo/maps',
-  component: Maps,
-});
-
-function Maps() {
-  const { owner, repo } = mapsRoute.useParams();
-  return <ProjectMaps key={`${owner}/${repo}`} repo={`${owner}/${repo}`} />;
-}
-
 const recentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/recent',
@@ -117,7 +106,7 @@ function Report() {
   );
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ideaRoute, ticketRoute, mapsRoute, recentRoute, reportRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ideaRoute, ticketRoute, recentRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });
@@ -179,7 +168,6 @@ function Layout() {
         </h1>
         <nav aria-label="Primary" className="flex flex-wrap items-center gap-1">
           <BoardLink />
-          <MapsLink />
           <NavLink to="/recent">Recent</NavLink>
           <NavLink to="/report">Report</NavLink>
         </nav>
@@ -214,19 +202,6 @@ function BoardLink() {
   ) : (
     <Link to="/projects/$owner/$repo" params={project} activeOptions={{ exact: true }} className={NAV_LINK}>
       Board
-    </Link>
-  );
-}
-
-/** The Project's Maps and specs page, a section beside the Board rather than a board action. */
-function MapsLink() {
-  const params = useParams({ strict: false });
-  const project =
-    params.owner !== undefined && params.repo !== undefined ? { owner: params.owner, repo: params.repo } : rememberedProject();
-  if (project === null) return null;
-  return (
-    <Link to="/projects/$owner/$repo/maps" params={project} activeOptions={{ exact: true }} className={NAV_LINK}>
-      Maps &amp; specs
     </Link>
   );
 }

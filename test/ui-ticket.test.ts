@@ -440,6 +440,29 @@ test('a Wayfinder ticket shown under its map is on the board and names the map a
   assert.equal(map.status, 404, 'a map holds Tickets but is not one');
 });
 
+test('a Ticket under a map with no wayfinder label names no map, and its Planning sessions are its own cost', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(5, ['wayfinder:map']), ghIssue(20, ['ready-for-agent'], { parent: { number: 5 } })]);
+  append(env, 'session.started', ago(2), {
+    session: 'ses_20',
+    kind: 'grill',
+    project: { repo: 'acme/widgets' },
+    issue: 20,
+    worktree: '/w/main',
+    route: OPUS,
+  });
+  append(env, 'session.ended', ago(1.9), { session: 'ses_20', via: 'exit', exitCode: 0 });
+  append(env, 'session.observed', ago(1.8), { session: 'ses_20', tokens: [], notionalCostUSD: 0.6, quota: null });
+
+  const ticket = await readTicket(await env.startUi(), 20);
+
+  assert.equal(ticket.stage, 'ready');
+  assert.equal(ticket.onBoard, true);
+  assert.equal(ticket.map, null);
+  assert.deepEqual(ticket.planning.map((session) => [session.id, session.kind, session.cost.notionalCostUSD]), [['ses_20', 'grill', 0.6]]);
+  assert.equal(ticket.cost.planning.notionalCostUSD, 0.6);
+});
+
 interface IssueContentBody {
   number: number;
   url: string;

@@ -39,6 +39,12 @@ function ticketStageOf({ stage, pr }: TicketWithStage): BoardTicket['stage'] | n
   return stage ?? (pr?.state === 'merged' ? 'merged' : null);
 }
 
+/** What blocks a child from starting: "blocked by #n, #m", or just "blocked" when GitHub gave too many to check. */
+export function blockedReason(blockers: BoardTicket['blockers']): string | undefined {
+  if (blockers.allClosed) return undefined;
+  return blockers.open.length === 0 ? 'blocked' : `blocked by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}`;
+}
+
 /** What each Ticket stage's button offers, or null when the stage has nothing to do. */
 function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageButton | null {
   const { issue, attempt } = ticket;
@@ -55,12 +61,14 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
         blocked: ticket.session === null ? undefined : 'a planning session is open',
       };
     case 'ready': {
+      const blocked = blockedReason(ticket.blockers);
       // An Unscored Ticket's launch form asks for the missing Size or Verifiable, so its main
       // action already opens the form and needs no Implement on….
-      if (ticket.score.unscored) return { main: { label: 'Implement', onSelect: () => open.form('launch') } };
+      if (ticket.score.unscored) return { main: { label: 'Implement', onSelect: () => open.form('launch') }, blocked };
       return {
         main: { label: 'Implement', onSelect: open.implement.start, disabled: open.implement.pending },
         more: [{ label: 'Implement on…', onSelect: () => open.form('launch') }],
+        blocked,
       };
     }
     case 'implementing': {

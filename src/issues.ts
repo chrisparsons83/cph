@@ -19,6 +19,8 @@ export interface Issue extends IssueSummary {
   blockedBy: { nodes: Array<{ number: number; title: string; state: string }>; totalCount: number };
   /** Its Linked PRs, in the order GitHub gives them. Display only: they never move a Ticket stage. */
   linkedPrs: LinkedPr[];
+  /** How many of its sub-issues are closed. */
+  closedSubIssues: number;
 }
 
 /** A PR as GitHub has it. Title and state only where the read asked for them. */
@@ -43,7 +45,7 @@ export interface ClassifiedIssue {
   issue: Issue;
   /** Labelled `wayfinder:map` or `spec`, or with open sub-issues; null for anything else. */
   container: ContainerKind | null;
-  /** Labelled `wayfinder:*`, or nested under an issue that is: Planning work, whatever else it says. */
+  /** Labelled `wayfinder:*` itself: Planning work, whatever else it says. Its parent's labels never make it so. */
   wayfinder: boolean;
   /** `wontfix` or `ready-for-human`: off the board unless it has an open Attempt. */
   hidden: boolean;
@@ -64,7 +66,7 @@ export interface TicketBuild {
 
 const ISSUE_LIMIT = 500;
 
-const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent,closedByPullRequestsReferences';
+const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent,closedByPullRequestsReferences,subIssuesSummary';
 
 /** `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses. Change the two together. */
 const ISSUE_FRAGMENT = [
@@ -74,6 +76,7 @@ const ISSUE_FRAGMENT = [
   'parent { number }',
   'blockedBy(first: 50) { nodes { number title state } totalCount }',
   'closedByPullRequestsReferences(first: 100) { nodes { number url } }',
+  'subIssuesSummary { completed }',
   '}',
 ].join(' ');
 
@@ -90,23 +93,10 @@ const LABELS = {
 
 /** Sorts each issue among the others: which hold work, which are Wayfinder work, which are hidden. */
 export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
-  const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
   const parents = new Set(issues.map((issue) => issue.parent));
-  const inWayfinder = (issue: Issue): boolean => {
-    const seen = new Set<number>();
-    for (let current: Issue | undefined = issue; current !== undefined && !seen.has(current.number); ) {
-      if (lowered(current.labels).some((label) => label.startsWith(LABELS.wayfinderPrefix))) {
-        return true;
-      }
-      seen.add(current.number);
-      current = current.parent === null ? undefined : byNumber.get(current.parent);
-    }
-    return false;
-  };
-
   return issues.map((issue) => {
     const labels = lowered(issue.labels);
-    const wayfinder = inWayfinder(issue);
+    const wayfinder = isWayfinderWork(issue);
     let container: ContainerKind | null = null;
     if (labels.includes(LABELS.map)) {
       container = 'map';
@@ -117,6 +107,11 @@ export function classifyIssues(issues: readonly Issue[]): ClassifiedIssue[] {
     }
     return { issue, container, wayfinder, hidden: LABELS.hidden.some((name) => labels.includes(name)) };
   });
+}
+
+/** Whether the issue itself carries a `wayfinder:*` label. */
+function isWayfinderWork(issue: Issue): boolean {
+  return lowered(issue.labels).some((label) => label.startsWith(LABELS.wayfinderPrefix));
 }
 
 /** Whether the issue is labelled as a Wayfinder map. */
@@ -168,7 +163,7 @@ export function readSessionMaps(
   return refs;
 }
 
-/** The map an issue is, or the map it sits directly under; null for anything else. */
+/** The map an issue is, or the map a Wayfinder ticket sits directly under; null for anything else, a Ticket under a map included. */
 function mapRefOf(
   repo: string,
   issue: Issue,
@@ -178,7 +173,7 @@ function mapRefOf(
   if (isWayfinderMap(issue)) {
     return { map: `${repo}#${issue.number}`, title: issue.title };
   }
-  if (issue.parent === null) {
+  if (issue.parent === null || !isWayfinderWork(issue)) {
     return null;
   }
   const parent = issues.get(issue.parent) ?? parents.get(issue.parent);
@@ -197,16 +192,21 @@ export function isReadyForBuild(labels: readonly string[]): boolean {
 export function ticketBuild(issue: Issue, config: Config): TicketBuild {
   const score = scoreFromLabels(issue.labels);
   const tier = pickTier(config, score);
+  return {
+    score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
+    startingTier: { name: tier.name, route: routeChoice(tier) },
+    blockers: blockersOf(issue),
+  };
+}
+
+/** The issue's open blockers, and whether every one is known to be closed. */
+export function blockersOf(issue: Issue): TicketBuild['blockers'] {
   const open = issue.blockedBy.nodes
     .filter((blocker) => blocker.state.toUpperCase() !== 'CLOSED')
     .map(({ number, title }) => ({ number, title }));
   // gh returns only the first page of blockers; any beyond it can't be shown as closed.
   const complete = issue.blockedBy.totalCount <= issue.blockedBy.nodes.length;
-  return {
-    score: { size: score.size, verifiable: score.verifiable, unscored: isUnscored(score) },
-    startingTier: { name: tier.name, route: routeChoice(tier) },
-    blockers: { allClosed: complete && open.length === 0, open },
-  };
+  return { allClosed: complete && open.length === 0, open };
 }
 
 /**
@@ -470,6 +470,7 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
         };
       })
     : [];
+  const closedSubIssues = record(issue['subIssuesSummary'])['completed'];
   return {
     number,
     title: typeof issue['title'] === 'string' ? issue['title'] : '',
@@ -481,6 +482,7 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
       totalCount: typeof blockedBy['totalCount'] === 'number' ? blockedBy['totalCount'] : nodes.length,
     },
     linkedPrs: linkedPrsOf(issue['closedByPullRequestsReferences']),
+    closedSubIssues: typeof closedSubIssues === 'number' ? closedSubIssues : 0,
   };
 }
 
