@@ -23,6 +23,7 @@ import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { ideaFromPage } from './ui-idea.js';
+import { versionStatus } from './ui-update.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 
@@ -80,6 +81,7 @@ export function createUiServer(options: UiServerOptions): Server {
       return readReport(env, days, new Date(), here());
     },
     '/api/grading': () => gradingStatus(),
+    '/api/version': () => versionStatus(),
     '/api/pick': (url) => readPick(url, context()),
     '/api/review-pick': (url) => readReviewPick(url, context()),
   };

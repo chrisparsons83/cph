@@ -677,6 +677,9 @@ function board(asOf: string | null) {
   };
 }
 
+/** What /api/version answers; left null, it isn't stubbed, as for a page with no supervisor. */
+let versionStatus: { version: string | null; failedUpdate: { to: string; running: string; message: string } | null } | null = null;
+
 /** Paths the page fetched with GET, in order. */
 const fetched: string[] = [];
 
@@ -740,7 +743,7 @@ before(() => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     fetched.push(path);
-    const body = path === '/api/grading' ? grading : STUB_API[path];
+    const body = path === '/api/grading' ? grading : path === '/api/version' ? (versionStatus ?? undefined) : STUB_API[path];
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
       headers: { 'content-type': 'application/json' },
@@ -2433,4 +2436,42 @@ test("the Ticket detail rereads the issue from GitHub when the tab regains focus
   });
   await until(() => reads() === 2, 'focus reads the issue again');
   await page.unmount();
+});
+
+test('an open page shows a failed update in one line and reloads once cph ui restarts on a new build', async () => {
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { UpdateBanner } = await import('../src/update-banner.tsx');
+  const old = 'a'.repeat(40);
+  const broken = 'b'.repeat(40);
+  versionStatus = { version: old, failedUpdate: null };
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let reloads = 0;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <UpdateBanner reload={() => (reloads += 1)} />
+      </QueryClientProvider>,
+    );
+  });
+  await until(() => queryClient.getQueryData(['version']) !== undefined, 'the version was read');
+  assert.equal(container.textContent, '');
+
+  versionStatus = { version: old, failedUpdate: { to: broken, running: old, message: 'tsc failed' } };
+  await act(async () => queryClient.invalidateQueries({ queryKey: ['version'] }));
+  await until(() => (container.textContent ?? '') !== '', 'the banner shows');
+  assert.equal(container.textContent, 'Update to bbbbbbb failed to build — still running aaaaaaa');
+  assert.equal(reloads, 0);
+
+  versionStatus = { version: 'c'.repeat(40), failedUpdate: null };
+  await act(async () => queryClient.invalidateQueries({ queryKey: ['version'] }));
+  await until(() => reloads === 1, 'the page reloads');
+
+  await act(async () => root.unmount());
+  container.remove();
+  versionStatus = null;
 });

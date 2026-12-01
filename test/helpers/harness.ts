@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -91,6 +92,15 @@ export interface TestEnv {
   claudePrintCalls(): Array<{ argv: string[]; cwd: string; stdin: string }>;
   /** Starts \`cph ui\` on a free port and resolves once it is listening. */
   startUi(options?: RunOptions): Promise<UiServer>;
+  /**
+   * A git checkout of cph holding a copy of this one's \`dist/\`, on branch \`main\`, for a
+   * \`cph ui\` that watches its own checkout. The stub \`pnpm\` builds nothing.
+   */
+  createCphCheckout(): CphCheckout;
+  /** Makes the stub \`pnpm\` fail with this message, or succeed again with null. */
+  failPnpm(message: string | null): void;
+  /** Holds the stub \`pnpm build\` until this file exists, or stops holding with null. */
+  holdPnpmBuild(release: string | null): void;
   cleanup(): void;
 }
 
@@ -123,6 +133,16 @@ export interface UiServer {
   stop(): Promise<void>;
 }
 
+export interface CphCheckout {
+  root: string;
+  /** Its \`dist/cli.js\`, to run as \`cph\`. */
+  cli: string;
+  /** Commits a change to \`file\` (\`pnpm-lock.yaml\` changes the lockfile) and returns the new HEAD. */
+  commit(file?: string): string;
+  /** Runs git in the checkout and returns its trimmed output. */
+  git(args: string[]): string;
+}
+
 export interface PlanOptions {
   issue?: number;
   /** Extra `cph start` flags. */
@@ -139,6 +159,8 @@ export interface RunOptions {
   wrapper?: 'claude' | 'dsh';
   wrapperInstalledAsClaude?: boolean;
   wrapperInstalledAsDsh?: boolean;
+  /** The \`cph\` CLI to run, when not this checkout's \`dist/cli.js\`. */
+  cli?: string;
   /** Text written to the process's stdin, as `runCli` pipes it (Claude Code's status-line JSON). */
   input?: string;
   /** Keys typed at the end menu by `runWrapper`, one per question. Defaults to Enter, which is done. */
@@ -189,6 +211,7 @@ export function createTestEnv(): TestEnv {
   writeExecutable(realBin, 'dsh-tui');
   writeExecutable(bin, 'browser');
   writeExecutable(bin, 'systemctl');
+  writeExecutable(bin, 'pnpm');
 
   function execGit(args: string[], cwd: string): string {
     return execFileSync(REAL_GIT, args, {
@@ -458,9 +481,56 @@ export function createTestEnv(): TestEnv {
         .map((line) => JSON.parse(line) as { argv: string[]; cwd: string; stdin: string });
     },
     startUi(options: RunOptions = {}): Promise<UiServer> {
-      const server = startUiServer(['ui', '--port', '0', ...(options.args ?? [])], options.cwd ?? worktree, environment({ BROWSER: 'browser', ...options.env }));
+      const server = startUiServer(
+        options.cli ?? CLI_PATH,
+        ['ui', '--port', '0', ...(options.args ?? [])],
+        options.cwd ?? worktree,
+        environment({ BROWSER: 'browser', ...options.env }),
+      );
       servers.push(server);
       return server.ready;
+    },
+    createCphCheckout(): CphCheckout {
+      const checkout = mkdtempSync(join(root, 'cph-checkout-'));
+      cpSync(join(REPO_ROOT, 'dist'), join(checkout, 'dist'), { recursive: true });
+      cpSync(join(REPO_ROOT, 'config'), join(checkout, 'config'), { recursive: true });
+      cpSync(join(REPO_ROOT, 'package.json'), join(checkout, 'package.json'));
+      writeFileSync(join(checkout, '.gitignore'), 'dist/\n');
+      writeFileSync(join(checkout, 'pnpm-lock.yaml'), 'lockfileVersion: 1\n');
+      writeFileSync(join(checkout, 'notes.txt'), '0\n');
+      execGit(['init', '-b', 'main'], checkout);
+      execGit(['config', 'user.email', 'cph@example.test'], checkout);
+      execGit(['config', 'user.name', 'cph tests'], checkout);
+      execGit(['add', '.'], checkout);
+      execGit(['commit', '-m', 'base'], checkout);
+      let edits = 0;
+      return {
+        root: checkout,
+        cli: join(checkout, 'dist', 'cli.js'),
+        commit(file = 'notes.txt'): string {
+          edits += 1;
+          appendFileSync(join(checkout, file), `${String(edits)}\n`);
+          execGit(['commit', '-am', `edit ${String(edits)}`], checkout);
+          return execGit(['rev-parse', 'HEAD'], checkout).trim();
+        },
+        git: (args) => execGit(args, checkout).trim(),
+      };
+    },
+    failPnpm(message: string | null): void {
+      const path = join(fixtures, 'pnpm-fail.txt');
+      if (message === null) {
+        rmSync(path, { force: true });
+      } else {
+        writeFileSync(path, message);
+      }
+    },
+    holdPnpmBuild(release: string | null): void {
+      const path = join(fixtures, 'pnpm-hold.txt');
+      if (release === null) {
+        rmSync(path, { force: true });
+      } else {
+        writeFileSync(path, release);
+      }
     },
     cleanup(): void {
       for (const server of servers) {
@@ -494,8 +564,8 @@ interface StartedUi {
   kill(): void;
 }
 
-function startUiServer(args: string[], cwd: string, env: NodeJS.ProcessEnv): StartedUi {
-  const child = spawn(process.execPath, [CLI_PATH, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+function startUiServer(cli: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): StartedUi {
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
 
@@ -951,6 +1021,17 @@ if (name === 'claude') {
   const result = childProcess.spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' });
   process.exit(result.status === null ? 1 : result.status);
 } else if (name === 'browser') {
+  process.exit(0);
+} else if (name === 'pnpm') {
+  const hold = path.join(fixtures, 'pnpm-hold.txt');
+  if (args[0] === 'build' && fs.existsSync(hold)) {
+    const release = fs.readFileSync(hold, 'utf8');
+    while (!fs.existsSync(release)) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  const failing = path.join(fixtures, 'pnpm-fail.txt');
+  if (fs.existsSync(failing)) fail(fs.readFileSync(failing, 'utf8'));
   process.exit(0);
 } else {
   fail('unknown stub ' + name);

@@ -10,6 +10,8 @@ import type { CommandContext } from './end-commands.js';
 import { CphError, messageOf } from './errors.js';
 import { DEFAULT_UI_HOST, isWildcard, parseUiHost, wildcardError } from './ui-host.js';
 import { createUiServer, type UiServerOptions } from './ui-server.js';
+import { attachedHead, CHECKOUT, superviseUi } from './ui-supervisor.js';
+import { adoptSupervision, reportListening } from './ui-update.js';
 
 export const DEFAULT_UI_PORT = 4747;
 
@@ -17,6 +19,9 @@ export const DEFAULT_UI_PORT = 4747;
  * `cph ui [--port N] [--host ADDRESS] [--no-open] [--dev]`: serves the page on localhost (and on
  * the given Tailscale address as well) and opens the browser, then runs until interrupted. In
  * dev, Vite serves `web/` through the same server, so changes hot-reload without a build.
+ *
+ * Built, from a checkout on a branch, it supervises the server as a child instead, rebuilding
+ * and restarting it whenever the checkout's HEAD moves to a new commit.
  */
 export async function runUi(args: string[], context: CommandContext): Promise<number> {
   const { values } = parseArgs({
@@ -34,6 +39,14 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
     throw new CphError(`--port must be a port number, not "${String(values.port)}"`);
   }
   const host = parseUiHost(values.host ?? DEFAULT_UI_HOST);
+  const supervised = adoptSupervision(context.env);
+  if (values.dev !== true && !supervised) {
+    const head = attachedHead(CHECKOUT, context.env);
+    if (head !== null) {
+      const serverArgs = values.host === undefined ? [] : ['--host', values.host];
+      return superviseUi({ serverArgs, port, open: values['no-open'] !== true, head }, context);
+    }
+  }
 
   let vite: ViteDevServer | undefined;
   const devPage: UiServerOptions['devPage'] =
@@ -96,6 +109,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
       ? `cph ui: ${url} (Ctrl-C to stop)\n`
       : `cph ui: ${url} for the phone, ${localUrl} on this machine (Ctrl-C to stop)\n`,
   );
+  reportListening(bound.port, localUrl);
   if (values['no-open'] !== true) {
     openBrowser(localUrl, context.env);
   }
@@ -106,6 +120,10 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
     };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
+    // A supervisor that dies without stopping its server leaves it nothing to answer to.
+    if (supervised) {
+      process.once('disconnect', stop);
+    }
   });
   return 0;
 }
