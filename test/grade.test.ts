@@ -311,7 +311,7 @@ test('a rebuilt cph ui waits for the page’s grading run before it restarts', a
   const release = join(env.root, 'release');
   env.setClaudePrint([{ output: printResult({ grade: 'failed', blame: 'route', reason: 'gave up', confidence: 'high' }), holdUntil: release }]);
   const checkout = env.createCphCheckout();
-  const server = await env.startUi({ cli: checkout.cli, env: { CPH_UI_UPDATE_POLL_MS: '50' } });
+  const server = await env.startUi({ cli: checkout.cli, env: { CPH_UI_UPDATE_DELAY_MS: '200' } });
   t.after(() => server.stop());
   const base = checkout.git(['rev-parse', 'HEAD']);
   assert.equal((await server.postJson('api/grade', {})).status, 200);

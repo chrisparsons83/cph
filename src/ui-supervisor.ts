@@ -1,4 +1,6 @@
 import { fork, spawn, type ChildProcess } from 'node:child_process';
+import { watch, type FSWatcher } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { CommandContext } from './end-commands.js';
@@ -16,8 +18,8 @@ import { SUPERVISED_ENV, VERSION_ENV, type FailedUpdate, type ServerMessage, typ
 export const CHECKOUT = fileURLToPath(new URL('../', import.meta.url));
 const CLI = fileURLToPath(new URL('./cli.js', import.meta.url));
 
-/** How often HEAD is read; a new commit is built once HEAD has rested on it for two reads. */
-const DEFAULT_POLL_MS = 1_000;
+/** How long git's files must be quiet before HEAD is read, so a pull or rebase builds once. */
+const DEFAULT_DELAY_MS = 1_000;
 
 /** The commit HEAD points to in `checkout`, or null when it is detached or unreadable. */
 export function attachedHead(checkout: string, env: NodeJS.ProcessEnv): string | null {
@@ -33,6 +35,53 @@ export function attachedHead(checkout: string, env: NodeJS.ProcessEnv): string |
   }
 }
 
+/**
+ * Calls `changed` whenever git writes HEAD, the current branch's ref or `packed-refs` in
+ * `checkout`, so nothing runs while the checkout sits still. Git replaces each by renaming a
+ * lock file over it, so the folders are watched rather than the files. `rearm` follows HEAD
+ * to another branch, whose ref may live in another folder (`refs/heads/fix/` for `fix/x`).
+ */
+function watchHead(checkout: string, env: NodeJS.ProcessEnv, changed: () => void): { rearm(): void; close(): void } {
+  const git = (args: string[]): string | null => {
+    const result = captureCommand('git', args, { cwd: checkout, env });
+    return result.status === 0 ? result.stdout.trim() || null : null;
+  };
+  const watchFolder = (path: string, names: string[] | null): FSWatcher | null => {
+    try {
+      const watcher = watch(path, { persistent: false }, (_event, name) => {
+        if (names === null || (name !== null && names.includes(name))) changed();
+      });
+      watcher.on('error', () => watcher.close());
+      return watcher;
+    } catch {
+      return null;
+    }
+  };
+  const gitDir = git(['rev-parse', '--path-format=absolute', '--git-dir']);
+  const commonDir = git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  const fixed: Array<FSWatcher | null> = [];
+  if (gitDir !== null) fixed.push(watchFolder(gitDir, gitDir === commonDir ? ['HEAD', 'packed-refs'] : ['HEAD']));
+  if (commonDir !== null && commonDir !== gitDir) fixed.push(watchFolder(commonDir, ['packed-refs']));
+
+  let refFolder: string | null = null;
+  let refWatcher: FSWatcher | null = null;
+  const rearm = (): void => {
+    const ref = git(['symbolic-ref', '-q', 'HEAD']);
+    const folder = ref === null || commonDir === null ? null : dirname(join(commonDir, ref));
+    if (folder === refFolder) return;
+    refWatcher?.close();
+    refFolder = folder;
+    refWatcher = folder === null ? null : watchFolder(folder, null);
+  };
+  rearm();
+  return {
+    rearm,
+    close: () => {
+      for (const watcher of [...fixed, refWatcher]) watcher?.close();
+    },
+  };
+}
+
 export interface SuperviseOptions {
   /** `cph ui`'s flags for the server, without `--port` and `--no-open`. */
   serverArgs: string[];
@@ -45,7 +94,7 @@ export interface SuperviseOptions {
 /** Runs `cph ui` as a supervised child server, replacing it after each successful update. */
 export function superviseUi(options: SuperviseOptions, context: CommandContext): Promise<number> {
   const { env, stdout, stderr } = context;
-  const pollMs = Number(env['CPH_UI_UPDATE_POLL_MS']) || DEFAULT_POLL_MS;
+  const delayMs = Number(env['CPH_UI_UPDATE_DELAY_MS']) || DEFAULT_DELAY_MS;
   const short = (sha: string): string => sha.slice(0, 7);
 
   let running = options.head;
@@ -53,9 +102,11 @@ export function superviseUi(options: SuperviseOptions, context: CommandContext):
   let installed = options.head;
   /** The last commit that failed, which is not tried again until HEAD moves on. */
   let failed: string | null = null;
-  let seen = options.head;
-  let seenSince = Date.now();
   let busy = false;
+  /** Git wrote something while an update was going, so HEAD is read again after it. */
+  let again = false;
+  let quiet: NodeJS.Timeout | undefined;
+  let watcher: { rearm(): void; close(): void } | undefined;
   let stopping = false;
   let port = options.port;
   let localUrl: string | null = null;
@@ -137,10 +188,9 @@ export function superviseUi(options: SuperviseOptions, context: CommandContext):
       const latest = attachedHead(CHECKOUT, env);
       if (latest === null || latest === commit) break;
       commit = latest;
-      seen = latest;
     }
     while ((await grading()) && !stopping) {
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     if (stopping) return;
     // Retired first, so its exit doesn't end cph ui; it must free the port before the next binds.
@@ -156,33 +206,44 @@ export function superviseUi(options: SuperviseOptions, context: CommandContext):
     stdout.write(`cph ui: restarted on ${short(commit)}\n`);
   };
 
-  const poll = (): void => {
-    if (busy || stopping) return;
-    const head = attachedHead(CHECKOUT, env);
-    if (head === null) return;
-    if (head !== seen) {
-      seen = head;
-      seenSince = Date.now();
+  /** Reads HEAD and updates to it when it is a new commit on a branch. */
+  const check = (): void => {
+    if (stopping) return;
+    if (busy) {
+      again = true;
       return;
     }
-    if (head === running || head === failed || Date.now() - seenSince < 2 * pollMs) return;
+    watcher?.rearm();
+    // Mid-rebase HEAD is detached; the rebase's last write brings it back to a branch.
+    const head = attachedHead(CHECKOUT, env);
+    if (head === null || head === running || head === failed) return;
     busy = true;
     update(head)
       .catch((error: unknown) => stderr.write(`cph ui: update failed: ${messageOf(error)}\n`))
       .finally(() => {
         busy = false;
+        if (again) {
+          again = false;
+          check();
+        }
       });
   };
 
+  const changed = (): void => {
+    clearTimeout(quiet);
+    quiet = setTimeout(check, delayMs);
+  };
+
   return new Promise<number>((resolve) => {
-    const timer = setInterval(poll, pollMs);
+    watcher = watchHead(CHECKOUT, env, changed);
     const stop = (): void => {
       stopping = true;
       command?.kill();
       void stopChild(server);
     };
     finish = (code) => {
-      clearInterval(timer);
+      clearTimeout(quiet);
+      watcher?.close();
       process.off('SIGINT', stop);
       process.off('SIGTERM', stop);
       resolve(code);

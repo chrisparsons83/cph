@@ -5,8 +5,8 @@ import { test } from 'node:test';
 
 import { createTestEnv, type CphCheckout, type TestEnv, type UiServer } from './helpers/harness.js';
 
-/** How often the test's `cph ui` reads its checkout's HEAD, so a test sees an update quickly. */
-const POLL = { CPH_UI_UPDATE_POLL_MS: '50' };
+/** How long the test's `cph ui` waits for git to go quiet, so a test sees an update quickly. */
+const POLL = { CPH_UI_UPDATE_DELAY_MS: '200' };
 
 interface VersionStatus {
   version: string | null;
@@ -116,6 +116,17 @@ test('a commit landing during a build is built too before the restart', async (t
   await eventually(() => version(ui), (status) => status.version !== base, 'the server restarts');
   assert.equal((await version(ui)).version, last, 'it restarts once, on the newest commit');
   assert.deepEqual(pnpmCalls(env), ['build', 'build']);
+});
+
+test('switching to a branch in a subfolder of refs/heads keeps watching it', async (t) => {
+  const { env, checkout, ui } = await startWatching(t);
+
+  checkout.git(['checkout', '-q', '-b', 'fix/lid']);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const next = checkout.commit();
+
+  await eventually(() => version(ui), (status) => status.version === next, 'the commit on fix/lid restarts the server');
+  assert.deepEqual(pnpmCalls(env), ['build']);
 });
 
 test('a checkout on a detached HEAD is not watched', async (t) => {
