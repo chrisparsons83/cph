@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import { endFromPage, escalateFromPage, markFromPage } from './ui-end.js';
 import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { ideaFromPage } from './ui-idea.js';
+import { versionStatus } from './ui-update.js';
 import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 
@@ -36,6 +37,11 @@ export interface UiServerOptions {
   host?: UiHost;
   /** In dev, Vite serves the page from source instead of `dist/web`, with hot reload. */
   devPage?: (request: IncomingMessage, response: ServerResponse) => void;
+  /**
+   * Reads the built page into memory once, at start. A supervised server sets it, so the
+   * `pnpm build` that runs under it before a restart, or fails, can't change what it serves.
+   */
+  pinPage?: boolean;
 }
 
 type ApiHandler = (url: URL) => unknown;
@@ -60,6 +66,7 @@ const CONTENT_TYPES: Record<string, string> = {
  */
 export function createUiServer(options: UiServerOptions): Server {
   const { env } = options;
+  const page = options.pinPage === true && options.devPage === undefined ? pinnedPage() : diskPage(WEB_ROOT);
   // A Refresh can remove the worktree `cph ui` was started from, moving cph to the main worktree.
   const here = (): string => (existsSync(options.cwd) ? options.cwd : process.cwd());
   const context = (): { env: NodeJS.ProcessEnv; cwd: string } => ({ env, cwd: here() });
@@ -80,6 +87,7 @@ export function createUiServer(options: UiServerOptions): Server {
       return readReport(env, days, new Date(), here());
     },
     '/api/grading': () => gradingStatus(),
+    '/api/version': () => versionStatus(),
     '/api/pick': (url) => readPick(url, context()),
     '/api/review-pick': (url) => readReviewPick(url, context()),
   };
@@ -136,7 +144,7 @@ export function createUiServer(options: UiServerOptions): Server {
       options.devPage(request, response);
       return;
     }
-    serveStatic(WEB_ROOT, url.pathname, request, response);
+    serveStatic(page, url.pathname, request, response);
   });
 }
 
@@ -205,22 +213,55 @@ function sendError(response: ServerResponse, error: unknown): void {
   sendJson(response, status, { error: messageOf(error) });
 }
 
-function serveStatic(root: string, pathname: string, request: IncomingMessage, response: ServerResponse): void {
-  const index = join(root, 'index.html');
-  if (!existsSync(index)) {
+/** Where the built front end's files come from: `dist/web` on disk, or a copy held in memory. */
+interface WebPage {
+  root: string;
+  /** The file's bytes, or null when there is no such built file. */
+  read(path: string): Buffer | null;
+}
+
+function diskPage(root: string): WebPage {
+  return { root, read: (path) => (isFile(path) ? readFileSync(path) : null) };
+}
+
+let pinned: WebPage | undefined;
+
+/** `dist/web` as it was when this server started, shared by the localhost and Tailscale servers. */
+function pinnedPage(): WebPage {
+  if (pinned === undefined) {
+    const files = new Map<string, Buffer>();
+    if (existsSync(WEB_ROOT)) {
+      for (const name of readdirSync(WEB_ROOT, { recursive: true, encoding: 'utf8' })) {
+        const path = join(WEB_ROOT, name);
+        if (isFile(path)) files.set(path, readFileSync(path));
+      }
+    }
+    pinned = { root: WEB_ROOT, read: (path) => files.get(path) ?? null };
+  }
+  return pinned;
+}
+
+function serveStatic(page: WebPage, pathname: string, request: IncomingMessage, response: ServerResponse): void {
+  const { root } = page;
+  const index = page.read(join(root, 'index.html'));
+  if (index === null) {
     response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
     response.end('The cph front end is not built; run `pnpm build`.\n');
     return;
   }
 
   // Anything that isn't a built file is a front-end route, so it gets the page itself.
-  let file = index;
+  let file = join(root, 'index.html');
+  let body = index;
   const candidate = normalize(join(root, safeDecode(pathname)));
-  if (candidate.startsWith(root.endsWith(sep) ? root : root + sep) && isFile(candidate)) {
-    file = candidate;
+  if (candidate.startsWith(root.endsWith(sep) ? root : root + sep)) {
+    const found = page.read(candidate);
+    if (found !== null) {
+      file = candidate;
+      body = found;
+    }
   }
 
-  const body = readFileSync(file);
   response.writeHead(200, {
     'content-type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
     'content-length': body.length,

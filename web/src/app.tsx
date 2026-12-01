@@ -24,6 +24,7 @@ import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
 import { RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
+import { UpdateBanner } from './update-banner.tsx';
 
 const rootRoute = createRootRoute({ component: Layout });
 
@@ -160,6 +161,7 @@ function Layout() {
   useRememberProject();
   return (
     <div className="space-y-6">
+      <UpdateBanner />
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-3">
         <h1 className="text-lg font-semibold tracking-tight">
           <Link to="/" activeOptions={{ exact: true }} className="text-foreground no-underline hover:no-underline">

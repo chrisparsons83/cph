@@ -303,3 +303,35 @@ test('Grade on one Attempt grades it alone, and a failed run says why', async (t
   assert.match(status.failed?.message ?? '', /att_two: .*usage limit reached/);
   assert.equal(env.claudePrintCalls().length, 1);
 });
+
+test('a rebuilt cph ui waits for the page’s grading run before it restarts', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  await attempt(env, 'att_one', 1, { reason: 'escalated' });
+  const release = join(env.root, 'release');
+  env.setClaudePrint([{ output: printResult({ grade: 'failed', blame: 'route', reason: 'gave up', confidence: 'high' }), holdUntil: release }]);
+  const checkout = env.createCphCheckout();
+  const server = await env.startUi({ cli: checkout.cli, env: { CPH_UI_UPDATE_DELAY_MS: '200' } });
+  t.after(() => server.stop());
+  const base = checkout.git(['rev-parse', 'HEAD']);
+  assert.equal((await server.postJson('api/grade', {})).status, 200);
+
+  const next = checkout.commit();
+  const deadline = Date.now() + 10_000;
+  while (env.logs('pnpm').length === 0) {
+    assert.ok(Date.now() < deadline, 'the build never started');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  assert.equal(((await server.getJson('api/version')).body as { version: string }).version, base, 'still the old server');
+  assert.notEqual(((await server.getJson('api/grading')).body as GradingStatus).running, null, 'the run carries on');
+  writeFileSync(release, '');
+  for (;;) {
+    const version = await server.getJson('api/version').then((response) => (response.body as { version: string }).version, () => null);
+    if (version === next) break;
+    assert.ok(Date.now() < deadline, 'the server never restarted');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(env.events().filter((event) => event['type'] === 'grader.verdict').length, 1, 'the run finished first');
+});

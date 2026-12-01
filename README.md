@@ -539,6 +539,13 @@ pnpm link --global
 
 This puts `cph`, `cph-claude` and `cph-dsh` on `PATH`.
 
+A running `cph ui` updates itself after a pull: when the checkout's HEAD moves to a new commit,
+it runs `pnpm install --frozen-lockfile` (only if `pnpm-lock.yaml` changed) and `pnpm build`,
+then restarts its server on the same port and host, and open pages reload. If the install or
+build fails, the old server keeps running, the error is printed in the terminal and the page
+shows a one-line banner until a later commit builds. `cph ui --dev`, and a checkout on a
+detached HEAD, don't update themselves.
+
 Point Orca at both wrappers (Settings → Agents → launch command, or `agentCmdOverrides.claude`
 and `agentCmdOverrides.dsh`):
 

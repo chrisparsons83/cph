@@ -4,6 +4,7 @@ import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
 import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
+import type { VersionStatus } from '../../src/ui-update.ts';
 import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingResult, PageSkipRequest, PageSkipResult } from '../../src/ui-needs.ts';
 import type { Size } from '../../src/router.ts';
 import type { PageRefreshRequest, PageRemoveWorktreeRequest, PageScoreRequest } from '../../src/ui-board.ts';
@@ -200,6 +201,17 @@ export function markAttempt(request: PageMarkRequest): Promise<PageMarkResult> {
 export const gradingQuery = {
   queryKey: ['grading'],
   queryFn: () => getJson<GradingStatus>('/api/grading'),
+};
+
+/** How often the page asks which build `cph ui` is serving. */
+const VERSION_POLL_MS = 5000;
+
+/** The commit `cph ui` was built from, and the newer one it failed to build, if any. */
+export const versionQuery = {
+  queryKey: ['version'],
+  queryFn: () => getJson<VersionStatus>('/api/version'),
+  refetchInterval: VERSION_POLL_MS,
+  refetchIntervalInBackground: true,
 };
 
 /** Starts `cph grade`, over one Attempt or every one that needs it. */
