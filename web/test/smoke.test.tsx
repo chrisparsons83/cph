@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type { VersionStatus } from '../../src/ui-update.ts';
+
 import { registerDom, unregisterDom } from './dom.ts';
 
 const BUILT_INDEX = fileURLToPath(new URL('../../dist/web/index.html', import.meta.url));
@@ -678,7 +680,7 @@ function board(asOf: string | null) {
 }
 
 /** What /api/version answers; left null, it isn't stubbed, as for a page with no supervisor. */
-let versionStatus: { version: string | null; failedUpdate: { to: string; running: string; message: string } | null } | null = null;
+let versionStatus: VersionStatus | null = null;
 
 /** Paths the page fetched with GET, in order. */
 const fetched: string[] = [];

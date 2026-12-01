@@ -130,7 +130,8 @@ export interface UiServer {
   output(): string;
   getJson(path: string): Promise<{ status: number; body: unknown }>;
   postJson(path: string, body: unknown): Promise<{ status: number; body: unknown }>;
-  stop(): Promise<void>;
+  /** Sends `cph ui` a signal (SIGTERM unless named) and resolves once it has exited. */
+  stop(signal?: NodeJS.Signals): Promise<void>;
 }
 
 export interface CphCheckout {
@@ -212,6 +213,16 @@ export function createTestEnv(): TestEnv {
   writeExecutable(bin, 'browser');
   writeExecutable(bin, 'systemctl');
   writeExecutable(bin, 'pnpm');
+
+  /** Writes a stub's fixture file, or removes it with null. */
+  function setFixture(name: string, content: string | null): void {
+    const path = join(fixtures, name);
+    if (content === null) {
+      rmSync(path, { force: true });
+    } else {
+      writeFileSync(path, content);
+    }
+  }
 
   function execGit(args: string[], cwd: string): string {
     return execFileSync(REAL_GIT, args, {
@@ -517,20 +528,10 @@ export function createTestEnv(): TestEnv {
       };
     },
     failPnpm(message: string | null): void {
-      const path = join(fixtures, 'pnpm-fail.txt');
-      if (message === null) {
-        rmSync(path, { force: true });
-      } else {
-        writeFileSync(path, message);
-      }
+      setFixture('pnpm-fail.txt', message);
     },
     holdPnpmBuild(release: string | null): void {
-      const path = join(fixtures, 'pnpm-hold.txt');
-      if (release === null) {
-        rmSync(path, { force: true });
-      } else {
-        writeFileSync(path, release);
-      }
+      setFixture('pnpm-hold.txt', release);
     },
     cleanup(): void {
       for (const server of servers) {
@@ -595,8 +596,8 @@ function startUiServer(cli: string, args: string[], cwd: string, env: NodeJS.Pro
               }),
             );
           },
-          async stop() {
-            child.kill();
+          async stop(signal: NodeJS.Signals = 'SIGTERM') {
+            child.kill(signal);
             await exited;
           },
         });

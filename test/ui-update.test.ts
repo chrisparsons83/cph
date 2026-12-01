@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import type { VersionStatus } from '../src/ui-update.js';
 import { createTestEnv, type CphCheckout, type TestEnv, type UiServer } from './helpers/harness.js';
 
-/** How long the test's `cph ui` waits for git to go quiet, so a test sees an update quickly. */
-const POLL = { CPH_UI_UPDATE_DELAY_MS: '200' };
-
-interface VersionStatus {
-  version: string | null;
-  failedUpdate: { to: string; running: string; message: string } | null;
-}
+/** Makes the test's `cph ui` wait only briefly for git to go quiet, so a test sees an update quickly. */
+const QUICK_UPDATE = { CPH_UI_UPDATE_DELAY_MS: '200' };
 
 async function version(ui: UiServer): Promise<VersionStatus> {
   return (await ui.getJson('api/version')).body as VersionStatus;
@@ -40,7 +36,7 @@ async function startWatching(t: test.TestContext): Promise<{ env: TestEnv; check
   const env = createTestEnv();
   t.after(() => env.cleanup());
   const checkout = env.createCphCheckout();
-  const ui = await env.startUi({ cli: checkout.cli, env: POLL });
+  const ui = await env.startUi({ cli: checkout.cli, env: QUICK_UPDATE });
   t.after(() => ui.stop());
   const base = checkout.git(['rev-parse', 'HEAD']);
   assert.deepEqual(await version(ui), { version: base, failedUpdate: null });
@@ -134,7 +130,7 @@ test('a checkout on a detached HEAD is not watched', async (t) => {
   t.after(() => env.cleanup());
   const checkout = env.createCphCheckout();
   checkout.git(['checkout', '--detach']);
-  const ui = await env.startUi({ cli: checkout.cli, env: POLL });
+  const ui = await env.startUi({ cli: checkout.cli, env: QUICK_UPDATE });
   t.after(() => ui.stop());
 
   checkout.commit();
@@ -144,10 +140,35 @@ test('a checkout on a detached HEAD is not watched', async (t) => {
   assert.deepEqual(await version(ui), { version: null, failedUpdate: null });
 });
 
-test('SIGTERM to cph ui stops its server and exits', async (t) => {
-  const { ui } = await startWatching(t);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  test(`${signal} to cph ui stops its server and exits`, async (t) => {
+    const { ui } = await startWatching(t);
 
-  await ui.stop();
+    await ui.stop(signal);
 
-  await assert.rejects(fetch(new URL('api/version', ui.url)), 'nothing serves the page any more');
+    await assert.rejects(fetch(new URL('api/version', ui.url)), 'nothing serves the page any more');
+  });
+}
+
+test('a branch in a subfolder is still watched after git packs its ref and removes the subfolder', async (t) => {
+  const { env, checkout, ui } = await startWatching(t);
+  checkout.git(['checkout', '-q', '-b', 'fix/lid']);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  checkout.git(['pack-refs', '--all', '--prune']);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+
+  const next = checkout.commit();
+
+  await eventually(() => version(ui), (status) => status.version === next, 'the commit on fix/lid restarts the server');
+  assert.deepEqual(pnpmCalls(env), ['build']);
+});
+
+test('a running server keeps serving the page it started with while dist/web is rebuilt under it', async (t) => {
+  const { checkout, ui } = await startWatching(t);
+
+  rmSync(join(checkout.root, 'dist', 'web'), { recursive: true, force: true });
+
+  const page = await fetch(ui.url);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<html/i);
 });

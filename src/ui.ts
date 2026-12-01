@@ -67,6 +67,7 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
     env: context.env,
     cwd: context.cwd,
     host,
+    pinPage: supervised,
     ...(devPage === undefined ? {} : { devPage }),
   };
   const server = createUiServer(options);
