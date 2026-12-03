@@ -55,9 +55,9 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
     case 'grill':
       return launchGrill(request, project, options);
     case 'grill-issue':
-      return launchIssueSession(request, project, options, 'grill', '/grill-with-docs');
+      return launchIssueSession(request, project, options, 'grill', (issue) => `/grill-with-docs ${issue}`);
     case 'diagnose':
-      return launchIssueSession(request, project, options, 'diagnose', '/diagnose-to-ticket');
+      return launchIssueSession(request, project, options, 'diagnose', (issue) => `/diagnose-to-ticket ${issue}`);
     case 'wayfinder':
       return launchIssueSession(request, project, options, 'wayfinder', chartMapPrompt);
     default:
@@ -97,22 +97,20 @@ function chartMapPrompt(issue: number): string {
 
 /**
  * Grill, Diagnose and Send to wayfinder each shape one issue in a fresh worktree linked to it;
- * they differ only in the prompt they start and the kind they record. A command string is
- * followed by the issue's number.
+ * they differ only in the prompt they build and the kind they record.
  */
 function launchIssueSession(
   request: PlanningRequest,
   project: Project,
   options: PlanningOptions,
   kind: PlanningKind,
-  command: string | ((issue: number) => string),
+  promptFor: (issue: number) => string,
 ): { launch: PendingSession } {
   const issue = request.issue ?? null;
   if (issue === null) {
     throw new NotPlannable(`a ${kind} session needs the issue it is about`);
   }
-  const prompt = typeof command === 'string' ? `${command} ${issue}` : command(issue);
-  return launchInIssueWorktree({ kind, issue, prompt }, project, options);
+  return launchInIssueWorktree({ kind, issue, prompt: promptFor(issue) }, project, options);
 }
 
 /** Starts the session in a fresh worktree named `<kind>-<issue>` and linked to the issue, keyed by the issue. */

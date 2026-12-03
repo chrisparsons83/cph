@@ -54,11 +54,11 @@ closed. In the group, each Ticket under it has its full card and each Wayfinder 
 labelled `wayfinder:*` itself; an unlabelled sub-issue of a map is an ordinary Ticket) a slim row
 with **Grill**. The group's **Frontier** comes first: Wayfinder tickets and Ready Tickets with every
 blocker closed and no Planning session open. The Frontier and then the rest each follow GitHub's
-sub-issue order (read per container with `gh api graphql`; reorder sub-issues in GitHub), with any
-child whose place can't be read last, by number. A child with an open blocker is dimmed, says
-`blocked by #n`, and can't be Grilled or Implemented. **All** leaves out Merged Tickets; select
-**Merged** on the rail to see them. The rail never counts Wayfinder tickets, and narrowing it to a
-stage hides them and every group with no Ticket in that stage.
+sub-issue order (read for every shown container in one `gh api graphql` call; reorder sub-issues in
+GitHub), with any child whose place can't be read last, by number. A child with an open blocker is
+dimmed, says `blocked by #n`, and can't be Grilled or Implemented. **All** leaves out Merged Tickets;
+select **Merged** on the rail to see them. The rail never counts Wayfinder tickets, and narrowing it
+to a stage hides them and every group with no Ticket in that stage.
 
 A card's button opens the same forms as the In flight list and the **Recent** page. Where
 Escalate or Review is refused, the action is disabled and the card says why. The board header

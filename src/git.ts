@@ -48,6 +48,9 @@ export function readHead(cwd: string, env: NodeJS.ProcessEnv): string | null {
   return tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
 }
 
+/** The error class a launch path refuses with, so `git.ts` can throw it without importing that path. */
+export type RefusalClass = new (message: string) => Error;
+
 /**
  * Refuses, with `Refusal`, a launch that would cut a worktree from a Project whose main worktree
  * (as Orca spells it) has no commit yet: Orca has no base to cut from, and with a prompt it hides
@@ -59,7 +62,7 @@ export function requireFirstCommit(
   repo: string,
   mainWorktree: string | null,
   env: NodeJS.ProcessEnv,
-  Refusal: new (message: string) => Error,
+  Refusal: RefusalClass,
 ): void {
   if (mainWorktree === null) {
     return;

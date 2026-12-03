@@ -247,6 +247,23 @@ test('the detail endpoint gives one Ticket its whole Attempt and Review history,
   assert.equal(ticket.review?.available, false);
 });
 
+test("a Ticket read never asks GitHub for a container's sub-issue order", async (t) => {
+  const env = setup(t);
+  // #7's map is open, so a board read would ask for its sub-issue order; a Ticket read has no grouping to do.
+  env.setIssues([
+    ghIssue(5, ['wayfinder:map'], { subIssues: [7] }),
+    ghIssue(7, ['wayfinder:grilling'], { parent: { number: 5 } }),
+  ]);
+
+  const ticket = await readTicket(await env.startUi(), 7);
+
+  assert.equal(ticket.title, 'Issue 7');
+  assert.deepEqual(
+    env.logs('gh').filter((call) => call.argv.some((arg) => String(arg).includes('subIssues('))),
+    [],
+  );
+});
+
 test('an Attempt logged as diagnose still shows on the Ticket detail as one', async (t) => {
   const env = setup(t);
   env.setIssues([ghIssue(8, ['ready-for-agent'])]);

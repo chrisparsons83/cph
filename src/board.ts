@@ -299,7 +299,8 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
  * is off the board and has no stage, but its Attempts, Reviews and PR are still here.
  */
 export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
-  const state = readBoardState(repo, env, cwd, now);
+  // A Ticket read names its parent but never groups a container's children, so it skips the order read.
+  const state = readBoardState(repo, env, cwd, now, { subIssueOrder: false });
   const history = historyOf(state.histories, issue);
   const entry = ticketEntry(state, repo, issue, history, env, cwd);
   if (entry === null) {
@@ -349,7 +350,13 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
   };
 }
 
-function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: number): BoardState {
+function readBoardState(
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  now: number,
+  options: { subIssueOrder?: boolean } = {},
+): BoardState {
   const config = configFromEnv(env);
   const open = readOpenIssues(repo, env, cwd);
   const store = new EventStore({ env });
@@ -381,7 +388,10 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
   });
 
   const shownContainers = issues.filter((entry) => entry.container !== null && shown(entry));
-  const subIssueOrder = readSubIssueOrder(repo, shownContainers.map((entry) => entry.issue.number), env, cwd);
+  const subIssueOrder =
+    options.subIssueOrder === false
+      ? new Map<number, number[]>()
+      : readSubIssueOrder(repo, shownContainers.map((entry) => entry.issue.number), env, cwd);
   const containers: BoardContainer[] = shownContainers
     .map((entry) => {
       const subIssues = subIssueOrder.get(entry.issue.number) ?? [];

@@ -294,21 +294,10 @@ export function readIssuesByNumber(
   if (numbers.length === 0) {
     return found;
   }
-  const [owner = '', name = ''] = repo.split('/');
-  const variables = ['-f', `owner=${owner}`, '-f', `name=${name}`];
-  let parsed: unknown;
-  try {
-    // One number gh can't resolve makes it exit non-zero, with the others still printed.
-    const result = captureCommand('gh', ['api', 'graphql', ...variables, '-f', `query=${issuesQuery(numbers)}`], {
-      cwd,
-      env,
-      timeoutMs: 60_000,
-    });
-    parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
-  } catch {
+  const repository = readRepository(repo, issuesQuery(numbers), env, cwd);
+  if (repository === null) {
     return found;
   }
-  const repository = record(record(record(parsed)['data'])['repository']);
   for (const number of numbers) {
     const issue = fromGraphqlIssue(repository[graphqlAlias(number)]);
     if (issue !== null) {
@@ -333,24 +322,18 @@ export function readSubIssueOrder(
   if (containers.length === 0) {
     return found;
   }
-  const [owner = '', name = ''] = repo.split('/');
   const selections = containers.map(
     (number) => `${graphqlAlias(number)}: issue(number: ${number}) { number subIssues(first: 100) { nodes { number } } }`,
   );
-  const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`;
-  let parsed: unknown;
-  try {
-    // As with readIssuesByNumber, one number gh can't resolve fails the exit but keeps the rest.
-    const result = captureCommand('gh', ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`], {
-      cwd,
-      env,
-      timeoutMs: 60_000,
-    });
-    parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
-  } catch {
+  const repository = readRepository(
+    repo,
+    `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`,
+    env,
+    cwd,
+  );
+  if (repository === null) {
     return found;
   }
-  const repository = record(record(record(parsed)['data'])['repository']);
   for (const number of containers) {
     const nodes = record(record(repository[graphqlAlias(number)])['subIssues'])['nodes'];
     if (!Array.isArray(nodes)) continue;
@@ -363,6 +346,31 @@ export function readSubIssueOrder(
     );
   }
   return found;
+}
+
+/**
+ * Runs one aliased `gh api graphql` query for `repo`, handing back its repository object, or null
+ * when gh couldn't answer at all. A number gh can't resolve makes it exit non-zero with the others
+ * still printed, so a partial answer is kept.
+ */
+function readRepository(
+  repo: string,
+  query: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Record<string, unknown> | null {
+  const [owner = '', name = ''] = repo.split('/');
+  try {
+    const result = captureCommand('gh', ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`], {
+      cwd,
+      env,
+      timeoutMs: 60_000,
+    });
+    const parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
+    return record(record(record(parsed)['data'])['repository']);
+  } catch {
+    return null;
+  }
 }
 
 /** How many of an issue's newest comments the Ticket detail page shows. */

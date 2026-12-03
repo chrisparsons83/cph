@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
 
@@ -400,21 +397,10 @@ test('the Send to wayfinder button charts the issue as a new map in a fresh work
   assert.deepEqual(env.logs('gh').filter((call) => call.argv.some((arg) => arg === 'edit' || arg === 'issue')), [], 'no label or body is written');
 });
 
-/** Points acme/widgets' main worktree at a fresh git repo with no commits (an unborn `main`). */
-function addProjectWithNoCommits(env: TestEnv): string {
-  const path = join(env.root, 'unborn');
-  mkdirSync(path);
-  execFileSync('git', ['init', '-b', 'main'], { cwd: path, stdio: 'ignore' });
-  env.setRepos([
-    { id: 'repo-1', path, displayName: 'widgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
-  ]);
-  return path;
-}
-
 test('in a Project with no commits, every Planning launch that would create a worktree is refused before Orca is called', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  addProjectWithNoCommits(env);
+  setWidgetsProject(env, unbornRepo(env));
 
   const ui = await env.startUi();
   for (const body of [
@@ -439,7 +425,8 @@ test('in a Project with no commits, every Planning launch that would create a wo
 test('Triage still launches in a Project with no commits, since it creates no worktree', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  const path = addProjectWithNoCommits(env);
+  const path = unbornRepo(env);
+  setWidgetsProject(env, path);
 
   const result = await launchPlanning(env, { button: 'triage', repo: 'acme/widgets', issue: 7 });
 

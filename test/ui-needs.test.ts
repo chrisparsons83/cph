@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type StubCall, type TestEnv, type UiServer } from './helpers/harness.js';
+import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv, type UiServer } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -343,12 +342,7 @@ test('a retro prompt for my own Blame leaves out what there is none of', async (
 
 test('Start retro is refused in a Project with no commits, before Orca is called or any record written', async (t) => {
   const env = setup(t);
-  const unborn = join(env.root, 'unborn');
-  mkdirSync(unborn);
-  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
-  env.setRepos([
-    { id: 'repo-1', path: unborn, displayName: 'widgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
-  ]);
+  setWidgetsProject(env, unbornRepo(env));
   attempt(env, 'att_a', 7, { blame: 'environment' });
   const server = await ui(t, env);
 

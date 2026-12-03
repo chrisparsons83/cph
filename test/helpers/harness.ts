@@ -182,6 +182,21 @@ export interface PtySession {
 /** The questions the end menu asks, in order: the end reason, then (on abandon) Blame. */
 export const END_MENU_PROMPTS = [/\[Enter\] done/, /Blame\?/];
 
+/** A fresh git repo with no commits (an unborn `main`), for a Project with no base to cut a worktree from. */
+export function unbornRepo(env: TestEnv): string {
+  const path = join(env.root, 'unborn');
+  mkdirSync(path);
+  execFileSync(REAL_GIT, ['init', '-b', 'main'], { cwd: path, stdio: 'ignore' });
+  return path;
+}
+
+/** Points Orca's only Project, acme/widgets, at `path` as its main worktree; null when Orca names none. */
+export function setWidgetsProject(env: TestEnv, path: string | null, id = 'repo-1'): void {
+  env.setRepos([
+    { id, displayName: 'widgets', path, kind: 'git', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
+  ]);
+}
+
 export function createTestEnv(): TestEnv {
   if (!existsSync(WRAPPER_PATH) || !existsSync(WRAPPER_DSH_PATH) || !existsSync(CLI_PATH)) {
     throw new Error('dist is missing; run `pnpm build` before the CLI tests');

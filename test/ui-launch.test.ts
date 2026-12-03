@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
 const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -129,12 +126,7 @@ test("the launch API starts implement on the Router pick in the project's Orca r
 test('the launch API refuses implement in a Project with no commits, before any record or worktree', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  const unborn = join(env.root, 'unborn');
-  mkdirSync(unborn);
-  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
-  env.setRepos([
-    { id: 'r1', displayName: 'widgets', path: unborn, kind: 'git', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
-  ]);
+  setWidgetsProject(env, unbornRepo(env), 'r1');
 
   const ui = await env.startUi();
   const refused = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
@@ -149,12 +141,8 @@ test('the launch API refuses implement in a Project with no commits, before any 
 test('the launch API checks the Project Orca names, never this checkout, when the Project has no path', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  const unborn = join(env.root, 'unborn');
-  mkdirSync(unborn);
-  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
-  env.setRepos([
-    { id: 'r1', displayName: 'widgets', kind: 'git', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
-  ]);
+  const unborn = unbornRepo(env);
+  setWidgetsProject(env, null, 'r1');
 
   const ui = await env.startUi({ cwd: unborn });
   const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
