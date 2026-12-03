@@ -20,6 +20,7 @@ export function useInvalidateAfterAction() {
     attempts();
     void queryClient.invalidateQueries({ queryKey: ['board'] });
     void queryClient.invalidateQueries({ queryKey: ['ticket'] });
+    void queryClient.invalidateQueries({ queryKey: ['quota'] });
     // An action can open a PR, so the Ticket's PR list rereads GitHub too.
     void queryClient.invalidateQueries({ queryKey: ISSUE_CONTENT_KEY });
   };

@@ -304,13 +304,87 @@ export function headroomNote(
   if (reading === undefined || reading === null) return null;
   const headroomPct = Math.max(0, 100 - reading.usedPct);
   const hoursToReset = (Date.parse(reading.resetsAt) - now.getTime()) / (60 * 60 * 1000);
-  const hint = headroomPct > config.hintAbovePct && hoursToReset <= config.hintWithinHours;
+  const hint = goesToWaste(headroomPct, hoursToReset, config);
   const left = `7d Headroom ${Math.round(headroomPct)}% left, resets in ${formatHours(hoursToReset)}`;
   return {
     sevenDay: { usedPct: reading.usedPct, headroomPct, resetsAt: reading.resetsAt, hoursToReset },
     hint,
     summary: hint ? `${left} - consider a Claude Tier` : left,
   };
+}
+
+/**
+ * How a window's Headroom reads on the page, checked in this order: `stale` once its reset has
+ * passed since the last sample, then `critical` and `low` by Headroom, then `waste` (7d only) by
+ * the same rule as `HeadroomNote.hint`, else `ok`.
+ */
+export type QuotaLevel = 'stale' | 'critical' | 'low' | 'waste' | 'ok';
+
+/** Below this much Headroom a window is critical, and below the next, low. Display only, so not config. */
+const CRITICAL_HEADROOM_PCT = 10;
+const LOW_HEADROOM_PCT = 25;
+
+/**
+ * One window as the page's header shows it. A stale window has no Headroom: spend outside
+ * cph-launched sessions isn't sampled, so nothing says how much of the new window is left.
+ */
+export type WindowReadout =
+  | { level: 'stale'; resetsAt: string }
+  | {
+      level: Exclude<QuotaLevel, 'stale'>;
+      /** `100 -` what the status bar would show: one decimal when an estimate, else a whole point. */
+      headroomPct: number;
+      /** Fitted from a rate, as the status bar marks with `~`. */
+      estimate: boolean;
+      resetsAt: string;
+    };
+
+/** The quota readout of the page's header; null with no sample to read. */
+export interface QuotaReadout extends PerWindow<WindowReadout> {
+  /** When the newest sample was taken. */
+  sampledAt: string;
+  /** The newest sample is old enough for the page to say how old. */
+  outdated: boolean;
+}
+
+/** A newest sample older than this gets an `as of … ago` on the page. */
+const OUTDATED_AFTER_MS = 15 * 60 * 1000;
+
+/** Each window's Headroom, reset and level as of `now`, from the newest sample at or before it. */
+export function quotaReadout(samples: readonly QuotaSample[], config: HeadroomConfig, now: Date): QuotaReadout | null {
+  const latest = latestAtOrBefore(samples, now.getTime());
+  if (latest === undefined || (latest.fiveHour === null && latest.sevenDay === null)) return null;
+  const rates = fitQuota(samples);
+  const view = (window: QuotaWindow): WindowReadout | null => {
+    const reading = latest[window];
+    if (reading === null) return null;
+    const msToReset = Date.parse(reading.resetsAt) - now.getTime();
+    if (!(msToReset > 0)) return { level: 'stale', resetsAt: reading.resetsAt };
+    const used = rates.usedNow(window, reading, now);
+    // Rounded as the status bar rounds the used share, so the two never disagree.
+    const headroomPct =
+      used === null ? Math.max(0, 100 - Math.round(reading.usedPct)) : roundDecimal(100 - Number(used.toFixed(1)));
+    const level =
+      headroomPct < CRITICAL_HEADROOM_PCT
+        ? 'critical'
+        : headroomPct < LOW_HEADROOM_PCT
+          ? 'low'
+          : window === 'sevenDay' && goesToWaste(headroomPct, msToReset / (60 * 60 * 1000), config)
+            ? 'waste'
+            : 'ok';
+    return { level, headroomPct, estimate: used !== null, resetsAt: reading.resetsAt };
+  };
+  return {
+    sampledAt: latest.timestamp,
+    outdated: now.getTime() - Date.parse(latest.timestamp) > OUTDATED_AFTER_MS,
+    fiveHour: view('fiveHour'),
+    sevenDay: view('sevenDay'),
+  };
+}
+
+/** 7d Headroom is high and the reset close: unless a Claude Tier runs, the quota goes to waste. */
+function goesToWaste(headroomPct: number, hoursToReset: number, config: HeadroomConfig): boolean {
+  return headroomPct > config.hintAbovePct && hoursToReset <= config.hintWithinHours;
 }
 
 function formatHours(hours: number): string {

@@ -8,6 +8,7 @@ import { messageOf, NotFound } from './errors.js';
 import { MAX_IDEA_BODY_BYTES } from './idea-limits.js';
 import { listInFlight, listRecent } from './in-flight.js';
 import { listProjects } from './orca.js';
+import { quotaReadout, readSamples } from './quota.js';
 import { readReport } from './report.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
@@ -86,6 +87,10 @@ export function createUiServer(options: UiServerOptions): Server {
       }
       return readReport(env, days, new Date(), here());
     },
+    // Null readout: no samples, so the page hides its quota readout.
+    '/api/quota': () => ({
+      readout: quotaReadout(readSamples(new EventStore({ env })), configFromEnv(env).headroom, new Date()),
+    }),
     '/api/grading': () => gradingStatus(),
     '/api/version': () => versionStatus(),
     '/api/pick': (url) => readPick(url, context()),

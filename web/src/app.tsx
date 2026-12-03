@@ -19,6 +19,7 @@ import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard } from './board.tsx';
+import { QuotaReadout } from './quota-readout.tsx';
 import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
 import { ReportView } from './report.tsx';
@@ -173,6 +174,7 @@ function Layout() {
           <NavLink to="/recent">Recent</NavLink>
           <NavLink to="/report">Report</NavLink>
         </nav>
+        <QuotaReadout />
         <div className="w-full sm:ml-auto sm:w-auto">
           <ProjectPicker />
         </div>
