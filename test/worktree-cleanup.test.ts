@@ -909,3 +909,24 @@ test("a closed issue's kept worktree shows on the board with its reason, and Rem
   const after = (await ui.getJson('api/board?repo=acme/widgets')).body as Record<string, unknown>;
   assert.deepEqual(after['keptWorktrees'], [], 'a removed worktree shows nothing');
 });
+
+test("Remove anyway on a closed issue's kept worktree with a closed-unmerged Attempt records the closed trigger", async (t) => {
+  const fixture = setup(t, [4]);
+  const { env } = fixture;
+  fetchDefaultBranch(env, env.mainSha);
+  attempt(fixture, 4, { prState: 'closed' });
+  env.setPrs([{ number: 504, url: 'https://github.com/acme/widgets/pull/504', state: 'CLOSED', headRefOid: fixture.heads.get(4)! }]);
+  closeIssues(env, [4]);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+  assert.deepEqual(keptReasons(env), [[4, 'commits on neither the default branch nor a merged PR']]);
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 4 });
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(
+    removals(env).map((event) => [event['issue'], event['attempt'], event['trigger'], event['forced']]),
+    [[4, 'att_4', 'closed', true]],
+  );
+});

@@ -269,7 +269,8 @@ function keptSubject(
   issue: number,
 ): { path: string; candidate: (row: ListedWorktree) => Candidate } | null {
   const attempt = cleanupAttempts(projection, repo).find((candidate) => candidate.issue === issue);
-  if (attempt !== undefined && attempt.worktreeKept !== null && attempt.worktree !== null) {
+  // A closed issue's kept event also names its Attempt; only a merged one was kept by the merge rule.
+  if (attempt !== undefined && mergedAndDone(attempt) && attempt.worktreeKept !== null && attempt.worktree !== null) {
     const path = attempt.worktree;
     return { path, candidate: (row) => mergedCandidate(attempt, repo, path, row) };
   }
