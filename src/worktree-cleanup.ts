@@ -228,8 +228,8 @@ function removeUnlessKept(
 /**
  * The page's Remove anyway: the same removal with `--force`, for a worktree a Refresh kept: a
  * merged Ticket's, or one kept for a closed issue. It first ends each Planning session, Retro
- * session and Review still running there, `via: removed`. An Attempt running there refuses it, and
- * nothing is ended: only the Ticket detail page can end an Attempt, with an outcome.
+ * session and Review still running there, `via: removed`. An Attempt in flight there refuses it,
+ * and nothing is ended: only the Ticket detail page can end an Attempt, with an outcome.
  */
 export function removeKeptWorktree(
   store: EventStore,
@@ -246,7 +246,8 @@ export function removeKeptWorktree(
   const { path } = subject;
   const inFlight = inFlightIn(projection, path);
   if (inFlight.attempts.length > 0) {
-    throw new NotRemovable(`an Attempt is still running in ${path}; end it on its Ticket first`);
+    const named = inFlight.attempts.map((attempt) => `Attempt ${attempt.id}`).join(', ');
+    throw new NotRemovable(`${named} is in flight in ${path}; end it on its Ticket first`);
   }
   const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {

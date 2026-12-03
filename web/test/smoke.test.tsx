@@ -2323,14 +2323,14 @@ test("a closed issue's kept worktree is a short row on the board, linking its Ti
     const held = await renderProject();
     const heldRow = found(held.container, '[data-kept="70"]');
     assert.ok(heldRow.textContent?.includes('Worktree kept: an Attempt is still running here'), heldRow.textContent ?? '');
-    assert.equal(heldRow.querySelector('button'), null, 'no Remove anyway while an Attempt runs there');
+    assert.equal(heldRow.querySelector('button'), null, 'no Remove anyway while an Attempt is in flight there');
     await held.unmount();
   } finally {
     STUB_API[path] = stubbed;
   }
 });
 
-test('a kept worktree shows on a card in any stage, with Remove anyway unless an Attempt runs in it', async () => {
+test('a kept worktree shows on a card in any stage, with Remove anyway unless an Attempt is in flight in it', async () => {
   const path = '/api/board?repo=acme%2Fwidgets';
   const stubbed = STUB_API[path];
   const kept: Record<number, string> = { 1: 'a Planning session', 40: 'an Attempt', 50: 'a Review' };

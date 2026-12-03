@@ -324,7 +324,7 @@ test('Remove anyway ends a Review and a Retro session running there before forci
   ]);
 });
 
-test('Remove anyway refuses while an Attempt runs there, ends nothing, and the board does not offer it', async (t) => {
+test('Remove anyway refuses while an Attempt is in flight there, ends nothing, and the board does not offer it', async (t) => {
   const fixture = setup(t, [1, 6, 7, 9]);
   const { env } = fixture;
   const path = (issue: number): string => fixture.worktrees.get(issue)!;
@@ -359,11 +359,11 @@ test('Remove anyway refuses while an Attempt runs there, ends nothing, and the b
   );
   const before = env.events().length;
 
-  for (const issue of [1, 6, 9]) {
+  for (const [issue, named] of [[1, 'att_1b'], [6, 'att_6'], [9, 'att_8']] as const) {
     const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue });
 
     assert.equal(response.status, 400, JSON.stringify(response.body));
-    assert.match(JSON.stringify(response.body), /an Attempt is still running in /);
+    assert.match(JSON.stringify(response.body), new RegExp(`Attempt ${named} is in flight in `));
     assert.equal(existsSync(path(issue)), true);
   }
   assert.equal(env.events().length, before, 'nothing is ended and nothing is removed');

@@ -130,8 +130,8 @@ export interface BoardTicket extends TicketBuild {
   /** Why a Refresh left the Ticket's finished worktree in place; null unless it did. Not a Needs-you flag. */
   worktreeKept: string | null;
   /**
-   * Whether the page offers Remove anyway for the kept worktree: false while an Attempt runs in
-   * it, which only its Ticket can end, and when none was kept.
+   * Whether the page offers Remove anyway for the kept worktree: false while an Attempt is in
+   * flight in it, which only its Ticket can end, and when none was kept.
    */
   worktreeRemovable: boolean;
   /** When the Ticket's finished worktree was removed; null while it is still there. */
@@ -185,7 +185,7 @@ export interface BoardKeptWorktree {
   title: string;
   url: string;
   reason: string;
-  /** As `BoardTicket['worktreeRemovable']`: false while an Attempt runs in it. */
+  /** As `BoardTicket['worktreeRemovable']`: false while an Attempt is in flight in it. */
   removable: boolean;
 }
 
@@ -480,7 +480,7 @@ function readBoardState(
         title: issue?.title ?? '',
         url: issue?.url || `https://github.com/${repo}/issues/${number}`,
         reason,
-        removable: !attemptRunningIn(projection, path),
+        removable: !attemptInFlightIn(projection, path),
       };
     });
 
@@ -510,8 +510,8 @@ function keptWorktreeIssues(repo: string, projection: Projection): Array<[number
   return [...kept].sort(([left], [right]) => left - right);
 }
 
-/** An Attempt is running in `path`, so Remove anyway would be refused there. */
-function attemptRunningIn(projection: Projection, path: string): boolean {
+/** An Attempt is in flight in `path`, so Remove anyway would be refused there. */
+function attemptInFlightIn(projection: Projection, path: string): boolean {
   return inFlightIn(projection, path).attempts.length > 0;
 }
 
@@ -597,7 +597,7 @@ function worktreeOutcome(
   issue: number,
 ): Pick<BoardTicket, 'worktreeKept' | 'worktreeRemovable' | 'worktreeRemovedAt'> {
   const removable = (kept: string | null, path: string | null): boolean =>
-    kept !== null && path !== null && !attemptRunningIn(projection, path);
+    kept !== null && path !== null && !attemptInFlightIn(projection, path);
   if (cleanup !== undefined && (cleanup.worktreeKept !== null || cleanup.worktreeRemoved !== null)) {
     return {
       worktreeKept: cleanup.worktreeKept,

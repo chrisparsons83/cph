@@ -8,7 +8,7 @@ import { useInvalidateAfterAction } from './invalidate.ts';
 
 /**
  * Why a Refresh left a finished worktree in place, and Remove anyway, which asks once
- * before it forces the worktree out; not offered while an Attempt runs there. Not a Needs-you flag.
+ * before it forces the worktree out; not offered while an Attempt is in flight there. Not a Needs-you flag.
  */
 export function WorktreeKept({
   ticket,
