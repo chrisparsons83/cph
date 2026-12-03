@@ -318,6 +318,53 @@ export function readIssuesByNumber(
   return found;
 }
 
+/**
+ * Each container's sub-issues, by number, in GitHub's sub-issue order (which `gh issue list` doesn't
+ * give), in one `gh api graphql` call. A container GitHub can't give, or every one when the call
+ * fails, is left out, so its children fall back to issue-number order.
+ */
+export function readSubIssueOrder(
+  repo: string,
+  containers: readonly number[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): Map<number, number[]> {
+  const found = new Map<number, number[]>();
+  if (containers.length === 0) {
+    return found;
+  }
+  const [owner = '', name = ''] = repo.split('/');
+  const selections = containers.map(
+    (number) => `${graphqlAlias(number)}: issue(number: ${number}) { number subIssues(first: 100) { nodes { number } } }`,
+  );
+  const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`;
+  let parsed: unknown;
+  try {
+    // As with readIssuesByNumber, one number gh can't resolve fails the exit but keeps the rest.
+    const result = captureCommand('gh', ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`], {
+      cwd,
+      env,
+      timeoutMs: 60_000,
+    });
+    parsed = parseJsonOutput(result.stdout, `gh api graphql for ${repo}`);
+  } catch {
+    return found;
+  }
+  const repository = record(record(record(parsed)['data'])['repository']);
+  for (const number of containers) {
+    const nodes = record(record(repository[graphqlAlias(number)])['subIssues'])['nodes'];
+    if (!Array.isArray(nodes)) continue;
+    found.set(
+      number,
+      nodes.flatMap((node) => {
+        const child = record(node)['number'];
+        return typeof child === 'number' ? [child] : [];
+      }),
+    );
+  }
+  return found;
+}
+
 /** How many of an issue's newest comments the Ticket detail page shows. */
 export const COMMENT_LIMIT = 100;
 

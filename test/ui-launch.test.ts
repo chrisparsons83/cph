@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
@@ -121,6 +124,26 @@ test("the launch API starts implement on the Router pick in the project's Orca r
     '/implement 42',
   ]);
   assert.deepEqual(labelEdits(env), [], 'a fully labelled issue gets no label edits');
+});
+
+test('the launch API refuses implement in a Project with no commits, before any record or worktree', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const unborn = join(env.root, 'unborn');
+  mkdirSync(unborn);
+  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
+  env.setRepos([
+    { id: 'r1', displayName: 'widgets', path: unborn, kind: 'git', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
+  ]);
+
+  const ui = await env.startUi();
+  const refused = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
+  await ui.stop();
+
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /acme\/widgets has no commits yet: push a first commit, then retry\./);
+  assert.equal(orcaCreate(env), undefined, 'Orca is never asked for a worktree');
+  assert.deepEqual(env.readPendingLaunches(), []);
 });
 
 test('the launch API refuses diagnose, saying where Diagnose went', async (t) => {

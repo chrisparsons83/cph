@@ -112,6 +112,7 @@ interface BoardBody {
     number: number;
     session: string | null;
     closed: number;
+    subIssues: number[];
     children: Array<{ number: number; session: string | null; blockers: unknown }>;
   }>;
 }
@@ -279,6 +280,7 @@ test('containers are never Tickets: maps and specs, newest first, hold their Way
     labels: ['wayfinder:map'],
     session: null,
     closed: 2,
+    subIssues: [],
     children: [
       {
         number: 11,
@@ -291,6 +293,48 @@ test('containers are never Tickets: maps and specs, newest first, hold their Way
     ],
   });
   assert.equal(board.containers[0]!.closed, 0, 'no sub-issue summary reads as none closed');
+});
+
+test("a container carries its sub-issues in GitHub's order, and its Wayfinder tickets follow it, unplaced ones last by number", async (t) => {
+  const env = setup(t);
+  const under = (parent: number) => ({ parent: { number: parent } });
+  env.setIssues([
+    ghIssue(5, ['wayfinder:map'], { subIssues: [13, 11, 8, 12] }),
+    ghIssue(6, ['spec']),
+    ghIssue(8, ['ready-for-agent'], under(5)),
+    ghIssue(11, ['wayfinder:grilling'], under(5)),
+    ghIssue(12, ['wayfinder:grilling'], under(5)),
+    ghIssue(13, ['wayfinder:research'], under(5)),
+    // Missing from the order GitHub gave: it falls to the end, by number.
+    ghIssue(10, ['wayfinder:grilling'], under(5)),
+    ghIssue(7, ['ready-for-agent'], under(6)),
+  ]);
+
+  const board = await readBoard(await env.startUi());
+
+  const map = board.containers.find((container) => container.number === 5)!;
+  assert.deepEqual(map.subIssues, [13, 11, 8, 12]);
+  assert.deepEqual(map.children.map((child) => child.number), [13, 11, 12, 10]);
+  assert.deepEqual(board.containers.find((container) => container.number === 6)!.subIssues, []);
+  const lookups = env.logs('gh').filter((call) => call.argv[0] === 'api');
+  assert.equal(lookups.length, 1, 'one batched sub-issue read for every container');
+  assert.match(lookups[0]!.argv.at(-1) ?? '', /issue5: issue\(number: 5\) \{[^}]*subIssues\(first: 100\)/);
+  assert.match(lookups[0]!.argv.at(-1) ?? '', /issue6: issue\(number: 6\)/);
+});
+
+test('when the sub-issue order cannot be read, a container\'s Wayfinder tickets are listed by number', async (t) => {
+  const env = setup(t);
+  const under = (parent: number) => ({ parent: { number: parent } });
+  env.setIssues([
+    ghIssue(5, ['wayfinder:map'], { subIssues: [12, 11] }),
+    ghIssue(11, ['wayfinder:grilling'], under(5)),
+    ghIssue(12, ['wayfinder:grilling'], under(5)),
+  ]);
+
+  const board = await readBoard(await env.startUi({ env: { STUB_GH_GRAPHQL_FAIL: '1' } }));
+
+  assert.deepEqual(board.containers[0]!.subIssues, []);
+  assert.deepEqual(board.containers[0]!.children.map((child) => child.number), [11, 12]);
 });
 
 test('an unlabelled sub-issue of a map is a Ticket: Ready by its labels, under its map, never Wayfinder work', async (t) => {

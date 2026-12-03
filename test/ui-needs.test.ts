@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
@@ -338,6 +339,26 @@ test('a retro prompt for my own Blame leaves out what there is none of', async (
     await startRetro(t, env, 'att_a'),
     ['/retro acme/widgets#7, Attempt att_a', 'Why: environment Blame (mine).', 'Attempt transcripts: /transcripts/a.jsonl'].join('\n'),
   );
+});
+
+test('Start retro is refused in a Project with no commits, before Orca is called or any record written', async (t) => {
+  const env = setup(t);
+  const unborn = join(env.root, 'unborn');
+  mkdirSync(unborn);
+  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
+  env.setRepos([
+    { id: 'repo-1', path: unborn, displayName: 'widgets', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
+  ]);
+  attempt(env, 'att_a', 7, { blame: 'environment' });
+  const server = await ui(t, env);
+
+  const refused = await server.postJson('api/retro', { attempt: 'att_a' });
+
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /acme\/widgets has no commits yet: push a first commit, then retry\./);
+  assert.deepEqual(orcaCalls(env, 'worktree', 'create'), []);
+  assert.deepEqual(orcaCalls(env, 'agent', 'launch'), []);
+  assert.deepEqual(env.readPendingLaunches(), []);
 });
 
 test('Start retro replaces a record that has waited too long for its tab', async (t) => {

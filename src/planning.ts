@@ -2,6 +2,7 @@ import { canonical } from './attempt.js';
 import { configFromEnv } from './config.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
+import { requireFirstCommit } from './git.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { orcaAgentFor } from './launch.js';
 import { listProjects, localPath, orcaCommand, type Project } from './orca.js';
@@ -58,7 +59,7 @@ export function planAndLaunchPlanning(request: PlanningRequest, options: Plannin
     case 'diagnose':
       return launchIssueSession(request, project, options, 'diagnose', '/diagnose-to-ticket');
     case 'wayfinder':
-      return launchIssueSession(request, project, options, 'wayfinder', '/wayfinder');
+      return launchIssueSession(request, project, options, 'wayfinder', chartMapPrompt);
     default:
       throw new NotPlannable(`no Planning button ${String(request.button)}`);
   }
@@ -82,21 +83,36 @@ function launchGrill(request: PlanningRequest, project: Project, options: Planni
 }
 
 /**
+ * Send to wayfinder's prompt: chart a new map from the issue, turning the issue itself into the map.
+ * A bare `/wayfinder N` would have the skill work through an existing map #N instead.
+ */
+function chartMapPrompt(issue: number): string {
+  return (
+    `/wayfinder Chart a new map from #${issue}, with #${issue} itself becoming the map: ` +
+    `add the wayfinder:map label to #${issue}, remove needs-triage and any other triage label, ` +
+    `and rewrite its body to the map template, keeping the original issue text under Notes. ` +
+    `#${issue} is not an existing map to work through.`
+  );
+}
+
+/**
  * Grill, Diagnose and Send to wayfinder each shape one issue in a fresh worktree linked to it;
- * they differ only in the skill they start and the kind they record.
+ * they differ only in the prompt they start and the kind they record. A command string is
+ * followed by the issue's number.
  */
 function launchIssueSession(
   request: PlanningRequest,
   project: Project,
   options: PlanningOptions,
   kind: PlanningKind,
-  command: string,
+  command: string | ((issue: number) => string),
 ): { launch: PendingSession } {
   const issue = request.issue ?? null;
   if (issue === null) {
     throw new NotPlannable(`a ${kind} session needs the issue it is about`);
   }
-  return launchInIssueWorktree({ kind, issue, prompt: `${command} ${issue}` }, project, options);
+  const prompt = typeof command === 'string' ? `${command} ${issue}` : command(issue);
+  return launchInIssueWorktree({ kind, issue, prompt }, project, options);
 }
 
 /** Starts the session in a fresh worktree named `<kind>-<issue>` and linked to the issue, keyed by the issue. */
@@ -106,6 +122,7 @@ function launchInIssueWorktree(
   options: PlanningOptions,
 ): { launch: PendingSession } {
   const { issue } = plan;
+  requireFirstCommit(project.repo, project.path, options.env, NotPlannable);
   return writeAndLaunch(pendingLaunchKey(project.repo, issue), `#${issue}`, plan, project, options, (launch) => [
     ...worktreeCreateArgs(project, `${plan.kind}-${issue}`),
     '--issue',
@@ -124,6 +141,7 @@ function launchInIssueWorktree(
  * its path. Answers with that path; `command` is what to start by hand if Orca doesn't say it.
  */
 export function createUnlinkedWorktree(project: Project, prefix: string, command: string, options: PlanningOptions): string {
+  requireFirstCommit(project.repo, project.path, options.env, NotPlannable);
   const created = runCommand(
     orcaCommand(options.env),
     [...worktreeCreateArgs(project, `${prefix}-${timestamp(new Date())}`), '--json'],

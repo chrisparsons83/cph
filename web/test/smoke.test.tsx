@@ -657,14 +657,16 @@ function board(asOf: string | null) {
       }),
     ],
     containers: [
-      { kind: 'spec', number: 31, ...link(31, 'Shipped spec', ['spec']), session: null, closed: 4, children: [] },
-      { kind: 'spec', number: 30, ...link(30, 'Knobs spec', ['spec']), session: null, closed: 0, children: [] },
+      { kind: 'spec', number: 31, ...link(31, 'Shipped spec', ['spec']), session: null, closed: 4, subIssues: [], children: [] },
+      { kind: 'spec', number: 30, ...link(30, 'Knobs spec', ['spec']), session: null, closed: 0, subIssues: [], children: [] },
       {
         kind: 'map',
         number: 5,
         ...link(5, 'Widget roadmap', ['wayfinder:map']),
         session: 'grill',
         closed: 3,
+        // GitHub's sub-issue order, which is not issue-number order.
+        subIssues: [15, 6, 14, 9],
         children: [
           { number: 9, ...link(9, 'Which knob shape?', ['wayfinder:grilling']), session: 'grill', blockers: { allClosed: true, open: [] } },
           { number: 14, ...link(14, 'Which dial?', ['wayfinder:research']), session: null, blockers: { allClosed: true, open: [] } },
@@ -1467,7 +1469,7 @@ test('the board groups each map and spec, newest first, then Other Tickets, with
   assert.deepEqual(groups(page.container), [
     ['31', []],
     ['30', ['#4', '#8']],
-    ['5', ['w14', '#6', 'w9', 'w15']],
+    ['5', ['#6', 'w14', 'w15', 'w9']],
     ['other', ['#1', '#2', '#16', '#40', '#41', '#50', '#51', '#52', '#53', '#60']],
   ]);
   const cards = issues(page.container);
@@ -1493,6 +1495,27 @@ test('the board groups each map and spec, newest first, then Other Tickets, with
   await pickStage(page, 'Merged');
   assert.equal(groups(page.container).length, 4);
   await page.unmount();
+});
+
+test("a map's or spec's children follow its sub-issue order, Frontier first, each part keeping that order", async () => {
+  const path = '/api/board?repo=acme%2Fwidgets';
+  const stubbed = STUB_API[path];
+  const base = board(null);
+  STUB_API[path] = {
+    ...base,
+    // #8 unblocked, so both of the spec's Tickets are on its Frontier.
+    tickets: base.tickets.map((item) => (item.issue === 8 ? { ...item, blockers: { allClosed: true, open: [] } } : item)),
+    containers: base.containers.map((item) => (item.number === 30 ? { ...item, subIssues: [8, 4] } : item)),
+  };
+  try {
+    const page = await renderProject();
+    const shown = new Map(groups(page.container));
+    assert.deepEqual(shown.get('30'), ['#8', '#4'], 'the spec follows its sub-issue order, not issue numbers');
+    assert.deepEqual(shown.get('5'), ['#6', 'w14', 'w15', 'w9'], 'the Frontier (#6, #14) first, then the rest, each in sub-issue order');
+    await page.unmount();
+  } finally {
+    STUB_API[path] = stubbed;
+  }
 });
 
 test('a group header links to its issue on GitHub with its kind, its session and how many children are closed', async () => {

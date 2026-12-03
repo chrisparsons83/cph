@@ -80,7 +80,7 @@ export interface TestEnv {
   setRepos(repos: Array<Record<string, unknown>>): void;
   /** What the stub \`orca-ide worktree list --json\` returns as \`result.worktrees\`; \`worktree rm\` drops the row it removes. */
   setWorktrees(worktrees: Array<Record<string, unknown>>): void;
-  /** What the stub \`gh issue list\` returns. */
+  /** What the stub \`gh issue list\` returns. An issue's \`subIssues\` (numbers, in order) is what \`gh api graphql\` gives as its sub-issue order. */
   setIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh api graphql\` returns for the closed issues a board read asks about. */
   setClosedIssues(issues: Array<Record<string, unknown>>): void;
@@ -864,8 +864,10 @@ if (name === 'claude') {
     const asked = (field) => query.includes(field);
     const repository = {};
     const errors = [];
+    // A sub-issue order read is about open containers, so it finds them among the open issues too.
+    const known = asked('subIssues(') ? [...closed, ...JSON.parse(read('issues.json'))] : closed;
     for (const match of query.matchAll(/(\\w+): issue\\(number: (\\d+)\\)/g)) {
-      const issue = closed.find((entry) => entry !== null && entry.number === Number(match[2]));
+      const issue = known.find((entry) => entry !== null && entry.number === Number(match[2]));
       if (issue === undefined) {
         errors.push({ type: 'NOT_FOUND', path: ['repository', match[1]], message: 'Could not resolve to an Issue with the number of ' + match[2] + '.' });
       }
@@ -892,6 +894,9 @@ if (name === 'claude') {
                 : {}),
               ...(asked('closedByPullRequestsReferences')
                 ? { closedByPullRequestsReferences: { nodes: issue.closedByPullRequestsReferences || [] } }
+                : {}),
+              ...(asked('subIssues(')
+                ? { subIssues: { nodes: (issue.subIssues || []).map((number) => ({ number })) } }
                 : {}),
               ...(asked('subIssuesSummary')
                 ? { subIssuesSummary: issue.subIssuesSummary || { total: 0, completed: 0 } }

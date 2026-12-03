@@ -1,3 +1,4 @@
+import { bySubIssueOrder } from '../../src/sub-issue-order.ts';
 import type { BoardCard, BoardChild, BoardContainer, BoardTicket } from './api.ts';
 
 /** One entry in a group: a Ticket's full card, or a Wayfinder ticket's slim row. */
@@ -7,7 +8,7 @@ export type GroupEntry = { kind: 'card'; ticket: BoardCard } | { kind: 'row'; ch
 export interface BoardGroup {
   /** Null for Other Tickets. */
   container: BoardContainer | null;
-  /** A container's Frontier first, then the rest in board order; Other Tickets in board order alone. */
+  /** A container's Frontier first, then the rest, each part in its sub-issue order; Other Tickets in board order alone. */
   entries: GroupEntry[];
 }
 
@@ -51,13 +52,18 @@ export function boardGroups(
       .filter((ticket) => ticket.container === (container?.number ?? null))
       .map((ticket) => ({ kind: 'card', ticket }));
     const rows: GroupEntry[] = container === null || stage !== null ? [] : container.children.map((child) => ({ kind: 'row', child }));
-    const entries = [...rows, ...cards];
     // The Frontier is a container's children, so Other Tickets keep the board's order.
-    if (container === null) return { container, entries };
+    if (container === null) return { container, entries: cards };
+    const order = bySubIssueOrder(container.subIssues);
+    const entries = [...rows, ...cards].sort((left, right) => order(issueOf(left), issueOf(right)));
     return { container, entries: [...entries.filter(onFrontier), ...entries.filter((entry) => !onFrontier(entry))] };
   };
   const groups = [...containers.map(group), group(null)];
   return groups.filter((entry) =>
     entry.container === null || stage !== null ? entry.entries.some((item) => item.kind === 'card') : true,
   );
+}
+
+function issueOf(entry: GroupEntry): number {
+  return entry.kind === 'card' ? entry.ticket.issue : entry.child.number;
 }
