@@ -105,7 +105,9 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
   if (worktree === null) {
     // Outside the project's checkout, its main worktree is the one Orca names; inside, it is here.
-    requireFirstCommit(request.repo, options.orcaProject?.path ?? options.cwd, options.env, NotLaunchable);
+    // A Project Orca gives no path for has nothing to read, rather than this process's checkout.
+    const mainWorktree = options.orcaProject === undefined ? options.cwd : options.orcaProject.path;
+    requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
   }
   // A second tab in the same worktree would find no record of its own and run unrouted.
   if (

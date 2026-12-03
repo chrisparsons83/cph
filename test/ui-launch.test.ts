@@ -146,6 +146,24 @@ test('the launch API refuses implement in a Project with no commits, before any 
   assert.deepEqual(env.readPendingLaunches(), []);
 });
 
+test('the launch API checks the Project Orca names, never this checkout, when the Project has no path', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const unborn = join(env.root, 'unborn');
+  mkdirSync(unborn);
+  execFileSync('git', ['init', '-b', 'main'], { cwd: unborn, stdio: 'ignore' });
+  env.setRepos([
+    { id: 'r1', displayName: 'widgets', kind: 'git', gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' } },
+  ]);
+
+  const ui = await env.startUi({ cwd: unborn });
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
+  await ui.stop();
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.equal(orcaCreate(env)?.argv[3], 'id:r1');
+});
+
 test('the launch API refuses diagnose, saying where Diagnose went', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
