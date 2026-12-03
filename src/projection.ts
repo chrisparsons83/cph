@@ -217,7 +217,33 @@ export interface Projection {
   retros: ProjectedRetro[];
   /** Every conversation recorded for its usage alone: Planning sessions, then Retro sessions. */
   recordedSessions: Array<ProjectedSession | ProjectedRetro>;
+  /** Each worktree an Attempt, Review or Planning session recorded against an issue, by when first recorded. */
+  worktrees: ProjectedWorktree[];
   graderRuns: ProjectedGraderRun[];
+}
+
+/** What finished a worktree for its cleanup: a Ticket's PR merging, or one of its issues closing. */
+export type CleanupTrigger = 'merged' | 'closed';
+
+/**
+ * A worktree an Attempt, a Review or a Planning session recorded against an issue, whatever the
+ * issue's kind, with what cleanup made of it. A Retro session never makes one. A path Orca reused
+ * after a removal is a new worktree: a removal older than the newest recording doesn't count.
+ */
+export interface ProjectedWorktree {
+  repo: string;
+  /** As first recorded. */
+  path: string;
+  /** Every issue recorded against it, in the order first recorded. */
+  issues: number[];
+  /** The Attempts that ran in it, in the order they started. */
+  attempts: ProjectedAttempt[];
+  /** When the newest Attempt, Review or Planning session in it started. */
+  recordedAt: string;
+  /** The `worktree.removed` event since then, if any. */
+  removed: StoredEvent | null;
+  /** The newest `worktree.kept` event since the last removal of its path; null once removed. */
+  kept: StoredEvent | null;
 }
 
 /** One `cph grade` run, with what it cost. */
@@ -237,7 +263,13 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
   const sessions = new Map<string, ProjectedSession>();
   const retros = new Map<string, ProjectedRetro>();
 
+  const worktreeEvents: StoredEvent[] = [];
+
   for (const event of events) {
+    if (event.type === 'worktree.removed' || event.type === 'worktree.kept') {
+      // Read for the worktree whatever the Attempt; one with no Attempt was recorded by sessions alone.
+      worktreeEvents.push(event);
+    }
     if (event.type === 'session.started') {
       const id = String(event['session']);
       const kind = event['kind'];
@@ -492,6 +524,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
   }
 
   const recordedSessions: Array<ProjectedSession | ProjectedRetro> = [...sessions.values(), ...retros.values()];
+  const worktrees = projectWorktrees([...attempts.values()], [...reviews.values()], [...sessions.values()], worktreeEvents);
   return {
     attempts: [...attempts.values()],
     tickets: [...tickets.values()],
@@ -499,6 +532,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     sessions: [...sessions.values()],
     retros: [...retros.values()],
     recordedSessions,
+    worktrees,
     graderRuns: [...graderRuns.values()].map((run) => ({ ts: run.ts, cost: costOf(run, rates) })),
   };
 }
@@ -506,6 +540,52 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
 /** Projects already-read events with the Quota rates the store's samples fit. */
 export function projectWithQuota(events: readonly StoredEvent[], store: EventStore): Projection {
   return project(events, fitQuota(readSamples(store)));
+}
+
+/** Each recorded worktree, with the cleanup events about its path since it was last recorded. */
+function projectWorktrees(
+  attempts: readonly ProjectedAttempt[],
+  reviews: readonly ProjectedReview[],
+  sessions: readonly ProjectedSession[],
+  events: readonly StoredEvent[],
+): ProjectedWorktree[] {
+  const byPath = new Map<string, ProjectedWorktree>();
+  const recordIn = (repo: string | null, issue: number | null, path: string | null, started: StoredEvent): ProjectedWorktree | null => {
+    if (repo === null || issue === null || path === null) return null;
+    const key = `${repo}\u0000${path}`;
+    let worktree = byPath.get(key);
+    if (worktree === undefined) {
+      worktree = { repo, path, issues: [], attempts: [], recordedAt: started.ts, removed: null, kept: null };
+      byPath.set(key, worktree);
+    }
+    if (!worktree.issues.includes(issue)) worktree.issues.push(issue);
+    if (started.ts > worktree.recordedAt) worktree.recordedAt = started.ts;
+    return worktree;
+  };
+  const byId = new Map(attempts.map((attempt) => [attempt.id, attempt]));
+  for (const attempt of [...attempts].sort((left, right) => left.started.ts.localeCompare(right.started.ts))) {
+    recordIn(attempt.repo, attempt.issue, attempt.worktree, attempt.started)?.attempts.push(attempt);
+  }
+  for (const review of reviews) {
+    const attempt = byId.get(review.attempt);
+    const path = review.started['worktree'];
+    recordIn(attempt?.repo ?? null, attempt?.issue ?? null, typeof path === 'string' ? path : null, review.started);
+  }
+  for (const session of sessions) {
+    recordIn(session.repo, session.issue, session.worktree, session.started);
+  }
+  for (const event of events) {
+    const worktree = byPath.get(`${String(event['repo'])}\u0000${String(event['path'])}`);
+    if (worktree === undefined) continue;
+    if (event.type === 'worktree.removed') {
+      // Any removal ends what was kept; one older than the newest recording was of an earlier worktree.
+      worktree.kept = null;
+      if (event.ts >= worktree.recordedAt) worktree.removed ??= event;
+    } else if (worktree.removed === null) {
+      worktree.kept = event;
+    }
+  }
+  return [...byPath.values()];
 }
 
 /** What a `session.started` or `retro.started` event says of the conversation it opens. */

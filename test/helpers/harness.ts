@@ -82,7 +82,7 @@ export interface TestEnv {
   setWorktrees(worktrees: Array<Record<string, unknown>>): void;
   /** What the stub \`gh issue list\` returns. An issue's \`subIssues\` (numbers, in order) is what \`gh api graphql\` gives as its sub-issue order. */
   setIssues(issues: Array<Record<string, unknown>>): void;
-  /** What the stub \`gh api graphql\` returns for the closed issues a board read asks about. */
+  /** What the stub \`gh api graphql\` returns for the closed issues a board read asks about; \`state\` defaults to CLOSED. */
   setClosedIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
@@ -880,7 +880,10 @@ if (name === 'claude') {
     const repository = {};
     const errors = [];
     // A sub-issue order read is about open containers, so it finds them among the open issues too.
-    const known = asked('subIssues(') ? [...closed, ...JSON.parse(read('issues.json'))] : closed;
+    // An issue-fields read asks for state too, so open issues answer it as well, as OPEN.
+    const known = asked('subIssues(') || asked('...issueFields')
+      ? [...closed, ...JSON.parse(read('issues.json')).map((issue) => ({ state: 'OPEN', ...issue }))]
+      : closed;
     for (const match of query.matchAll(/(\\w+): issue\\(number: (\\d+)\\)/g)) {
       const issue = known.find((entry) => entry !== null && entry.number === Number(match[2]));
       if (issue === undefined) {
@@ -900,6 +903,7 @@ if (name === 'claude') {
               ...(asked('blockedBy')
                 ? { blockedBy: issue.blockedBy === undefined ? { nodes: [], totalCount: 0 } : issue.blockedBy }
                 : {}),
+              ...(asked('...issueFields') ? { state: issue.state || 'CLOSED' } : {}),
               ...(asked('bodyHTML')
                 ? {
                     state: issue.state || 'OPEN',

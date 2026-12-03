@@ -10,7 +10,7 @@ function setup(t: TestContext): TestEnv {
   return env;
 }
 
-test('the batched lookup gives each issue what one gh issue view gave, and leaves out the rest', (t) => {
+test('the batched lookup gives each issue what one gh issue view gave, plus its state, and leaves out the rest', (t) => {
   const env = setup(t);
   env.setClosedIssues([
     {
@@ -36,6 +36,7 @@ test('the batched lookup gives each issue what one gh issue view gave, and leave
     blockedBy: { nodes: [{ number: 3, title: 'Issue 3', state: 'CLOSED' }], totalCount: 1 },
     linkedPrs: [{ number: 9, url: 'https://github.com/acme/widgets/pull/9', title: null, state: null }],
     closedSubIssues: 2,
+    state: 'CLOSED',
   });
   assert.equal(issues.has(8), false, 'an issue the batch cannot give is left out');
   const calls = env.logs('gh');

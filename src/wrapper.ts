@@ -120,12 +120,13 @@ type MenulessEnd = 'exit' | 'sighup';
 
 /**
  * A Review ends when its Harness exits or its tab closes; there is no end menu to answer. A Refresh
- * also ends it, `via: merged`, once its Attempt's PR merged. The projection keeps the first end.
+ * also ends it, `via: merged`, once its Attempt's PR merged, or `via: closed`, once its issue closed.
+ * The projection keeps the first end.
  */
 export interface ReviewEndedEvent {
   type: 'review.ended';
   review: string;
-  via: MenulessEnd | 'merged';
+  via: MenulessEnd | 'merged' | 'closed';
   exitCode: number | null;
 }
 

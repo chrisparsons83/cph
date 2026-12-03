@@ -21,7 +21,12 @@ export interface Issue extends IssueSummary {
   linkedPrs: LinkedPr[];
   /** How many of its sub-issues are closed. */
   closedSubIssues: number;
+  /** Open or closed, where the read asked for it (the batched GraphQL read does). */
+  state?: IssueState;
 }
+
+/** An issue's state as GitHub spells it. Closed covers both completed and not planned. */
+export type IssueState = 'OPEN' | 'CLOSED';
 
 /** A PR as GitHub has it. Title and state only where the read asked for them. */
 export interface PrSummary {
@@ -68,10 +73,13 @@ const ISSUE_LIMIT = 500;
 
 const ISSUE_FIELDS = 'number,title,url,labels,blockedBy,parent,closedByPullRequestsReferences,subIssuesSummary';
 
-/** `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses. Change the two together. */
+/**
+ * `ISSUE_FIELDS` as GraphQL asks for them, with the page sizes `gh issue view` uses, plus `state`.
+ * Change the two together.
+ */
 const ISSUE_FRAGMENT = [
   'fragment issueFields on Issue {',
-  'number title url',
+  'number title url state',
   'labels(first: 100) { nodes { name } }',
   'parent { number }',
   'blockedBy(first: 50) { nodes { number title state } totalCount }',
@@ -538,6 +546,7 @@ function toIssue(issue: Record<string, unknown>): Issue | null {
     },
     linkedPrs: linkedPrsOf(issue['closedByPullRequestsReferences']),
     closedSubIssues: typeof closedSubIssues === 'number' ? closedSubIssues : 0,
+    ...(issue['state'] === 'OPEN' || issue['state'] === 'CLOSED' ? { state: issue['state'] } : {}),
   };
 }
 

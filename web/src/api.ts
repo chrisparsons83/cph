@@ -46,7 +46,7 @@ export type {
 export type { HeadroomLevel, QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
-export type { BoardCard, BoardChild, BoardContainer, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
+export type { BoardCard, BoardChild, BoardContainer, BoardKeptWorktree, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
 export type { Grade, OpenDisagreement, OpenRetroCandidate } from '../../src/projection.ts';
 export type { PlanningKind } from '../../src/pending.ts';
 export type { PlanningButton } from '../../src/planning.ts';
@@ -149,7 +149,7 @@ export function refreshBoard(request: PageRefreshRequest): Promise<Board> {
   return postJson<Board>('/api/board/refresh', request);
 }
 
-/** Remove anyway: forces out a merged Ticket's worktree that a Refresh kept. */
+/** Remove anyway: forces out a worktree that a Refresh kept, for a merged Ticket or a closed issue. */
 export function removeWorktree(request: PageRemoveWorktreeRequest): Promise<{ removed: true }> {
   return postJson<{ removed: true }>('/api/worktree/remove', request);
 }

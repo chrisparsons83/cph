@@ -11,6 +11,7 @@ import {
   type BoardCard,
   type BoardChild,
   type BoardContainer,
+  type BoardKeptWorktree,
   type BoardTicket,
   type PageIdeaResult,
 } from './api.ts';
@@ -95,7 +96,26 @@ export function ProjectBoard({ repo }: { repo: string }) {
           ))
         )}
       </section>
+      <KeptWorktrees repo={repo} kept={data.keptWorktrees} />
     </div>
+  );
+}
+
+/** Worktrees a Refresh kept for closed issues, which have no card to say so on. Nothing when there are none. */
+function KeptWorktrees({ repo, kept }: { repo: string; kept: BoardKeptWorktree[] }) {
+  if (kept.length === 0) return null;
+  return (
+    <section aria-label="Kept worktrees" className="space-y-1.5">
+      <h3 className="text-sm">Kept worktrees of closed issues</h3>
+      <ul className="space-y-1.5">
+        {kept.map((row) => (
+          <li key={row.issue} data-kept={row.issue} className="card-row flex flex-wrap items-center gap-2 text-sm">
+            <TicketLink repo={repo} issue={row.issue} title={row.title} />
+            <WorktreeKept ticket={{ repo, issue: row.issue, worktreeKept: row.reason }} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

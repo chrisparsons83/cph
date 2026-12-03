@@ -48,6 +48,15 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   out, but refuses while something is in flight there. A later Refresh tries again, so committing
   or cleaning up the worktree by hand, or ending what is in flight, also clears the chip.
 
+A closed issue's worktree is cleaned up the same way, whatever closed it (completed or not planned)
+and whatever recorded it: an Attempt, a Review, or a grill, diagnosis, wayfinder or triage session.
+A Refresh asks GitHub for those issues' states in one batched read, ends any open Review of their
+Attempts (`via: closed`), and removes the worktree unless it holds uncommitted changes, commits on
+neither the default branch's remote-tracking ref nor a merged Linked PR's head, something in flight,
+or another recorded issue still open (**#N is still open**). A closed issue has no card, so its
+kept worktree shows as a short row under the board, linking its Ticket detail, with the reason and
+**Remove anyway**.
+
 Wayfinder maps and specs are not Tickets, so each heads a group instead: a link to its issue on
 GitHub, its `map`/`spec` badge, its open Planning session and how many of its sub-issues are
 closed. In the group, each Ticket under it has its full card and each Wayfinder ticket (a sub-issue
@@ -78,15 +87,15 @@ and an ungraded Attempt has its own **Grade** button.
 A **Cost** section totals the Ticket over Planning, Attempts and Reviews, listing each Planning
 session that is part of it. A sub-issue under a map or spec links to its detail page too. A Ticket
 the board no longer shows (a merge more than seven days old) still has its detail, marked **off the
-board**. Once a merged Ticket's worktree is gone, its detail says **Worktree removed <when>**; a
+board**. Once a merged Ticket's or closed issue's worktree is gone, its detail says **Worktree removed <when>**; a
 kept one shows the same **Worktree kept** chip and **Remove anyway** as its card.
 
 A card also names its open Planning session, the Tier and Grade of each Attempt, and, for a Ticket
 that is back from Build, how it came back (escalated, abandoned or PR closed). **Refresh** (the
 circular-arrow button) collects the Project's Attempts, Reviews and Planning sessions and nothing of
-other Projects, then cleans up that Project's merged Tickets' worktrees (see **Merged** above). The
-repo's main worktree is left alone; escalated, abandoned and closed-unmerged Attempts keep theirs
-for the next Attempt. Loading or focusing the
+other Projects, then cleans up the worktrees of that Project's merged Tickets and closed issues (see
+**Merged** above). The repo's main worktree is left alone; escalated, abandoned and closed-unmerged
+Attempts keep theirs for the next Attempt while their issue is open. Loading or focusing the
 page only reads. **Updated** says how long ago any of them
 was last observed, so it stays put when a Refresh finds nothing new.
 
