@@ -185,6 +185,7 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     elapsedMs: null,
     attempt: null,
     worktreeKept: null,
+    worktreeRemovable: false,
     worktreeRemovedAt: null,
     container: null,
     wayfinder: false,

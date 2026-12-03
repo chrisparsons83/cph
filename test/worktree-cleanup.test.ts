@@ -262,6 +262,11 @@ test('a worktree with anything in flight is kept until that ends, and the card s
   await refresh(ui);
 
   assert.equal(keptReasons(env).length, 3, 'an unchanged reason is not written again');
+  assert.deepEqual(
+    env.events().filter((event) => event['type'] === 'session.ended' || event['type'] === 'retro.ended'),
+    [],
+    'a Refresh never ends a session',
+  );
   assert.deepEqual(removals(env).map((event) => event['issue']), [2]);
 
   append(env, 'session.ended', ago(0.1), { session: 'ses_3', via: 'exit' });
@@ -277,7 +282,7 @@ test('a worktree with anything in flight is kept until that ends, and the card s
   assert.equal(ticket['worktreeKept'], 'an Attempt is still running here');
 });
 
-test('Remove anyway refuses while a Review of another Attempt runs there, and says so', async (t) => {
+test('Remove anyway ends a Review and a Retro session running there before forcing the worktree out', async (t) => {
   const fixture = setup(t, [1]);
   const { env } = fixture;
   const path = fixture.worktrees.get(1)!;
@@ -290,17 +295,79 @@ test('Remove anyway refuses while a Review of another Attempt runs there, and sa
     route: SONNET,
     tier: 'sonnet-high',
   });
+  append(env, 'retro.started', ago(1), {
+    retro: 'ret_1',
+    attempt: 'att_1',
+    project: { repo: 'acme/widgets' },
+    issue: null,
+    worktree: path,
+    route: SONNET,
+  });
   const ui = await env.startUi();
   await refresh(ui);
   const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=1')).body as Record<string, unknown>;
-  assert.equal(ticket['worktreeKept'], 'a Review is still running here');
+  assert.equal(ticket['worktreeKept'], 'a Review and a Retro session are still running here');
 
   const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 1 });
 
-  assert.equal(response.status, 400, JSON.stringify(response.body));
-  assert.match(JSON.stringify(response.body), /a Review is still running in /);
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal(existsSync(path), false);
+  const ends = (): unknown[][] =>
+    env
+      .events()
+      .filter((event) => ['review.ended', 'retro.ended', 'worktree.removed'].includes(String(event['type'])))
+      .map((event) => [event['type'], event['review'] ?? event['retro'] ?? event['forced'], event['via'] ?? null]);
+  assert.deepEqual(ends(), [
+    ['review.ended', 'rev_other', 'removed'],
+    ['retro.ended', 'ret_1', 'removed'],
+    ['worktree.removed', true, null],
+  ]);
+});
+
+test('Remove anyway refuses while an Attempt runs there, ends nothing, and the board does not offer it', async (t) => {
+  const fixture = setup(t, [1, 6, 7, 9]);
+  const { env } = fixture;
+  const path = (issue: number): string => fixture.worktrees.get(issue)!;
+  env.setPrs([]);
+  // 1: a merged Ticket whose worktree a newer Attempt and a grill are both running in.
+  attempt(fixture, 1, { id: 'att_1a', startedDaysAgo: 3 });
+  attempt(fixture, 1, { id: 'att_1b', startedDaysAgo: 1, reason: null, prState: null });
+  session(env, 1, path(1), { id: 'ses_1', open: true });
+  // 6: a closed issue whose worktree its own Attempt is still running in: it keeps its card.
+  attempt(fixture, 6, { reason: null, prState: null });
+  // 7: a closed issue whose worktree only a grill is running in.
+  session(env, 7, path(7), { id: 'ses_7', open: true });
+  // 9: a closed issue whose worktree another issue's Attempt is running in.
+  session(env, 9, path(9), { id: 'ses_9' });
+  attempt(fixture, 8, { worktree: path(9), reason: null, prState: null, startedDaysAgo: 1 });
+  closeIssues(env, [6, 7, 9]);
+  const ui = await env.startUi();
+
+  const board = await refresh(ui);
+
+  const cards = new Map(
+    (board['tickets'] as Array<Record<string, unknown>>).map((card) => [card['issue'], [card['worktreeKept'], card['worktreeRemovable']]]),
+  );
+  assert.deepEqual(cards.get(1), ['an Attempt and a Planning session are still running here', false]);
+  assert.deepEqual(cards.get(6), ['an Attempt is still running here', false]);
+  assert.deepEqual(
+    (board['keptWorktrees'] as Array<Record<string, unknown>>).map((row) => [row['issue'], row['reason'], row['removable']]),
+    [
+      [7, 'a Planning session is still running here', true],
+      [9, 'an Attempt is still running here', false],
+    ],
+  );
+  const before = env.events().length;
+
+  for (const issue of [1, 6, 9]) {
+    const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue });
+
+    assert.equal(response.status, 400, JSON.stringify(response.body));
+    assert.match(JSON.stringify(response.body), /an Attempt is still running in /);
+    assert.equal(existsSync(path(issue)), true);
+  }
+  assert.equal(env.events().length, before, 'nothing is ended and nothing is removed');
   assert.deepEqual(orcaRemoves(env), []);
-  assert.equal(existsSync(path), true);
 });
 
 test('the main worktree is never removed, even when an Attempt recorded it', async (t) => {
@@ -887,15 +954,10 @@ test("a closed issue's kept worktree shows on the board with its reason, and Rem
       title: 'Issue 5',
       url: 'https://github.com/acme/widgets/issues/5',
       reason: 'commits on neither the default branch nor a merged PR',
+      removable: true,
     },
   ]);
   assert.equal((board['tickets'] as unknown[]).length, 0, 'a closed issue gets no card');
-
-  session(env, 5, path, { id: 'ses_5b', open: true, daysAgo: 0.1 });
-  const refused = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 5 });
-  assert.equal(refused.status, 400, JSON.stringify(refused.body));
-  assert.match(JSON.stringify(refused.body), /a Planning session is still running in /);
-  append(env, 'session.ended', ago(0.05), { session: 'ses_5b', via: 'exit' });
 
   const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 5 });
 
@@ -908,6 +970,45 @@ test("a closed issue's kept worktree shows on the board with its reason, and Rem
   );
   const after = (await ui.getJson('api/board?repo=acme/widgets')).body as Record<string, unknown>;
   assert.deepEqual(after['keptWorktrees'], [], 'a removed worktree shows nothing');
+});
+
+test('Remove anyway ends a Planning session still running in the kept worktree, then forces it out', async (t) => {
+  const fixture = setup(t, [5]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(5)!;
+  env.setPrs([]);
+  session(env, 5, path, { id: 'ses_5', open: true });
+  closeIssues(env, [5]);
+  const ui = await env.startUi();
+  await refresh(ui);
+  assert.deepEqual(keptReasons(env), [[5, 'a Planning session is still running here']]);
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 5 });
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.equal(existsSync(path), false);
+  const after = env
+    .events()
+    .filter((event) => event['type'] === 'session.ended' || event['type'] === 'worktree.removed')
+    .map((event) => [event['type'], event['session'] ?? event['forced'], event['via'] ?? null, event['exitCode'] ?? null]);
+  assert.deepEqual(after, [
+    ['session.ended', 'ses_5', 'removed', null],
+    ['worktree.removed', true, null, null],
+  ]);
+  const endedAt = async (): Promise<unknown> => {
+    const detail = await ui.getJson('api/ticket?repo=acme/widgets&issue=5');
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    const { planning } = detail.body as { planning: Array<{ id: string; endedAt: string | null }> };
+    assert.deepEqual(planning.map((entry) => entry.id), ['ses_5']);
+    return planning[0]!.endedAt;
+  };
+  const ended = await endedAt();
+  assert.equal(ended, env.events().find((event) => event['type'] === 'session.ended')!['ts'], 'the session projects as ended');
+
+  // The Harness Orca killed may still get to write its own end.
+  append(env, 'session.ended', new Date(Date.now() + 1000).toISOString(), { session: 'ses_5', via: 'sighup', exitCode: null });
+
+  assert.equal(await endedAt(), ended);
 });
 
 test("Remove anyway on a closed issue's kept worktree with a closed-unmerged Attempt records the closed trigger", async (t) => {

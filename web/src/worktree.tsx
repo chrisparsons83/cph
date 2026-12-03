@@ -8,9 +8,13 @@ import { useInvalidateAfterAction } from './invalidate.ts';
 
 /**
  * Why a Refresh left a finished worktree in place, and Remove anyway, which asks once
- * before it forces the worktree out. Not a Needs-you flag.
+ * before it forces the worktree out; not offered while an Attempt runs there. Not a Needs-you flag.
  */
-export function WorktreeKept({ ticket }: { ticket: Pick<BoardTicket, 'repo' | 'issue' | 'worktreeKept'> }) {
+export function WorktreeKept({
+  ticket,
+}: {
+  ticket: Pick<BoardTicket, 'repo' | 'issue' | 'worktreeKept' | 'worktreeRemovable'>;
+}) {
   const invalidate = useInvalidateAfterAction();
   const [confirming, setConfirming] = useState(false);
   const remove = useMutation({ mutationFn: removeWorktree, onSettled: invalidate });
@@ -20,7 +24,7 @@ export function WorktreeKept({ ticket }: { ticket: Pick<BoardTicket, 'repo' | 'i
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       <Badge className="border-warning">Worktree kept: {ticket.worktreeKept}</Badge>
-      {confirming ? (
+      {ticket.worktreeRemovable && (confirming ? (
         <>
           <Button
             type="button"
@@ -39,7 +43,7 @@ export function WorktreeKept({ ticket }: { ticket: Pick<BoardTicket, 'repo' | 'i
         <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
           Remove anyway
         </Button>
-      )}
+      ))}
       {remove.error !== null && <span className="danger text-xs">{remove.error.message}</span>}
     </span>
   );

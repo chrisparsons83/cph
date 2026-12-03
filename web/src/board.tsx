@@ -111,7 +111,7 @@ function KeptWorktrees({ repo, kept }: { repo: string; kept: BoardKeptWorktree[]
         {kept.map((row) => (
           <li key={row.issue} data-kept={row.issue} className="card-row flex flex-wrap items-center gap-2 text-sm">
             <TicketLink repo={repo} issue={row.issue} title={row.title} />
-            <WorktreeKept ticket={{ repo, issue: row.issue, worktreeKept: row.reason }} />
+            <WorktreeKept ticket={{ repo, issue: row.issue, worktreeKept: row.reason, worktreeRemovable: row.removable }} />
           </li>
         ))}
       </ul>
