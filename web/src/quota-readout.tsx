@@ -1,21 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { quotaQuery, type QuotaLevel, type WindowReadout } from './api.ts';
+import { quotaQuery, type HeadroomLevel, type WindowReadout } from './api.ts';
 import { duration, relativeTime } from './display.ts';
 import { cn } from './lib/utils.ts';
 
 /** Each level's text and meter fill. */
-const LEVEL_TEXT: Record<Exclude<QuotaLevel, 'stale'>, string> = {
-  critical: 'text-destructive',
-  low: 'text-warning',
-  waste: 'text-highlight',
-  ok: '',
-};
-const LEVEL_FILL: Record<Exclude<QuotaLevel, 'stale'>, string> = {
-  critical: 'bg-destructive',
-  low: 'bg-warning',
-  waste: 'bg-highlight',
-  ok: 'bg-muted-foreground',
+const LEVEL_CLASS: Record<HeadroomLevel, { text: string; fill: string }> = {
+  critical: { text: 'text-destructive', fill: 'bg-destructive' },
+  low: { text: 'text-warning', fill: 'bg-warning' },
+  waste: { text: 'text-highlight', fill: 'bg-highlight' },
+  ok: { text: '', fill: 'bg-muted-foreground' },
 };
 
 /**
@@ -56,7 +50,7 @@ function WindowRow({ label, view, now }: { label: string; view: WindowReadout; n
   }
   const left = view.estimate ? `~${view.headroomPct.toFixed(1)}` : String(view.headroomPct);
   return (
-    <div data-window={label} className={cn('flex items-center gap-2', LEVEL_TEXT[view.level])}>
+    <div data-window={label} className={cn('flex items-center gap-2', LEVEL_CLASS[view.level].text)}>
       <span className="w-5 font-medium">{label}</span>
       <span
         role="meter"
@@ -66,7 +60,7 @@ function WindowRow({ label, view, now }: { label: string; view: WindowReadout; n
         aria-valuenow={view.headroomPct}
         className="h-1.5 w-24 overflow-hidden rounded-full bg-muted"
       >
-        <span className={cn('block h-full', LEVEL_FILL[view.level])} style={{ width: `${view.headroomPct}%` }} />
+        <span className={cn('block h-full', LEVEL_CLASS[view.level].fill)} style={{ width: `${view.headroomPct}%` }} />
       </span>{' '}
       <span
         data-headroom

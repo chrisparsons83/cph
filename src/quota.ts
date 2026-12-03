@@ -238,11 +238,19 @@ export function statusLine(sample: QuotaSample, history: readonly QuotaSample[] 
   const part = (label: string, window: QuotaWindow): string[] => {
     const reading = sample[window];
     if (reading === null) return [];
-    const used = rates.usedNow(window, reading, now);
-    const value = used === null ? String(Math.round(reading.usedPct)) : `~${used.toFixed(1)}`;
-    return [`${label} ${value}%`];
+    const used = shownUsed(rates, window, reading, now);
+    return [`${label} ${used.estimate ? `~${used.pct.toFixed(1)}` : String(used.pct)}%`];
   };
   return [...part('5h', 'fiveHour'), ...part('7d', 'sevenDay')].join(' · ');
+}
+
+/**
+ * A window's used share as the status bar shows it: to one decimal when a rate fits an estimate,
+ * else the sample's whole-point reading. The page's Headroom is `100 -` this, so the two agree.
+ */
+function shownUsed(rates: QuotaRates, window: QuotaWindow, reading: WindowReading, at: Date): { pct: number; estimate: boolean } {
+  const used = rates.usedNow(window, reading, at);
+  return used === null ? { pct: Math.round(reading.usedPct), estimate: false } : { pct: Number(used.toFixed(1)), estimate: true };
 }
 
 export function readSamples(store: EventStore): QuotaSample[] {
@@ -320,6 +328,9 @@ export function headroomNote(
  */
 export type QuotaLevel = 'stale' | 'critical' | 'low' | 'waste' | 'ok';
 
+/** The levels of a window with a Headroom to show: every one but `stale`. */
+export type HeadroomLevel = Exclude<QuotaLevel, 'stale'>;
+
 /** Below this much Headroom a window is critical, and below the next, low. Display only, so not config. */
 const CRITICAL_HEADROOM_PCT = 10;
 const LOW_HEADROOM_PCT = 25;
@@ -331,7 +342,7 @@ const LOW_HEADROOM_PCT = 25;
 export type WindowReadout =
   | { level: 'stale'; resetsAt: string }
   | {
-      level: Exclude<QuotaLevel, 'stale'>;
+      level: HeadroomLevel;
       /** `100 -` what the status bar would show: one decimal when an estimate, else a whole point. */
       headroomPct: number;
       /** Fitted from a rate, as the status bar marks with `~`. */
@@ -355,30 +366,30 @@ export function quotaReadout(samples: readonly QuotaSample[], config: HeadroomCo
   const latest = latestAtOrBefore(samples, now.getTime());
   if (latest === undefined || (latest.fiveHour === null && latest.sevenDay === null)) return null;
   const rates = fitQuota(samples);
-  const view = (window: QuotaWindow): WindowReadout | null => {
+  const windowReadout = (window: QuotaWindow): WindowReadout | null => {
     const reading = latest[window];
     if (reading === null) return null;
     const msToReset = Date.parse(reading.resetsAt) - now.getTime();
     if (!(msToReset > 0)) return { level: 'stale', resetsAt: reading.resetsAt };
-    const used = rates.usedNow(window, reading, now);
-    // Rounded as the status bar rounds the used share, so the two never disagree.
-    const headroomPct =
-      used === null ? Math.max(0, 100 - Math.round(reading.usedPct)) : roundDecimal(100 - Number(used.toFixed(1)));
+    const used = shownUsed(rates, window, reading, now);
+    const headroomPct = used.estimate ? roundDecimal(100 - used.pct) : Math.max(0, 100 - used.pct);
+    // `waste` reads the sample's Headroom, as `headroomNote` does, so the header and the launch
+    // view's hint never disagree.
     const level =
       headroomPct < CRITICAL_HEADROOM_PCT
         ? 'critical'
         : headroomPct < LOW_HEADROOM_PCT
           ? 'low'
-          : window === 'sevenDay' && goesToWaste(headroomPct, msToReset / (60 * 60 * 1000), config)
+          : window === 'sevenDay' && goesToWaste(Math.max(0, 100 - reading.usedPct), msToReset / (60 * 60 * 1000), config)
             ? 'waste'
             : 'ok';
-    return { level, headroomPct, estimate: used !== null, resetsAt: reading.resetsAt };
+    return { level, headroomPct, estimate: used.estimate, resetsAt: reading.resetsAt };
   };
   return {
     sampledAt: latest.timestamp,
     outdated: now.getTime() - Date.parse(latest.timestamp) > OUTDATED_AFTER_MS,
-    fiveHour: view('fiveHour'),
-    sevenDay: view('sevenDay'),
+    fiveHour: windowReadout('fiveHour'),
+    sevenDay: windowReadout('sevenDay'),
   };
 }
 

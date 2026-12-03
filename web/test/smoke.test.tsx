@@ -684,7 +684,14 @@ function board(asOf: string | null) {
 let versionStatus: VersionStatus | null = null;
 
 /** What /api/quota answers: null, as with no quota samples, unless a test sets it. */
-let quotaStatus: QuotaReadout | null = null;
+let quotaReadout: QuotaReadout | null = null;
+
+/** Answers that tests change as they run, read when the page asks. */
+const LIVE_STUBS: Record<string, () => unknown> = {
+  '/api/grading': () => grading,
+  '/api/version': () => versionStatus ?? undefined,
+  '/api/quota': () => ({ readout: quotaReadout }),
+};
 
 /** Paths the page fetched with GET, in order. */
 const fetched: string[] = [];
@@ -749,14 +756,8 @@ before(() => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     fetched.push(path);
-    const body =
-      path === '/api/grading'
-        ? grading
-        : path === '/api/version'
-          ? (versionStatus ?? undefined)
-          : path === '/api/quota'
-            ? { readout: quotaStatus }
-            : STUB_API[path];
+    const live = LIVE_STUBS[path];
+    const body = live === undefined ? STUB_API[path] : live();
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
       headers: { 'content-type': 'application/json' },
@@ -2503,11 +2504,11 @@ async function quotaRows(container: HTMLElement): Promise<{ readout: Element; ro
 const words = (element: Element | null | undefined): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
 test("every page's header shows each window's Headroom meter, % left and reset, with the exact reset in a tooltip", async (t) => {
-  t.after(() => (quotaStatus = null));
+  t.after(() => (quotaReadout = null));
   const now = Date.now();
   const fiveReset = new Date(now + 2 * HOUR + 14 * MINUTE + 30_000).toISOString();
   const sevenReset = new Date(now + 76 * HOUR + 30_000).toISOString();
-  quotaStatus = {
+  quotaReadout = {
     sampledAt: new Date(now - 40 * MINUTE).toISOString(),
     outdated: true,
     fiveHour: { level: 'low', headroomPct: 18.4, estimate: true, resetsAt: fiveReset },
@@ -2536,9 +2537,9 @@ test("every page's header shows each window's Headroom meter, % left and reset, 
 });
 
 test('a window whose reset passed since the last sample says so with a muted bar, not a percentage; a fresh sample has no "as of"', async (t) => {
-  t.after(() => (quotaStatus = null));
+  t.after(() => (quotaReadout = null));
   const now = Date.now();
-  quotaStatus = {
+  quotaReadout = {
     sampledAt: new Date(now - 2 * HOUR).toISOString(),
     outdated: false,
     fiveHour: { level: 'stale', resetsAt: new Date(now - HOUR).toISOString() },

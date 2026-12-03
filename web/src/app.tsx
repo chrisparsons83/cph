@@ -19,9 +19,9 @@ import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard } from './board.tsx';
-import { QuotaReadout } from './quota-readout.tsx';
 import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
+import { QuotaReadout } from './quota-readout.tsx';
 import { ReportView } from './report.tsx';
 import { RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';

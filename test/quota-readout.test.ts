@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { quotaReadout, statusLine, type QuotaSample, type WindowReading } from '../src/quota.js';
+import { headroomNote, quotaReadout, statusLine, type QuotaSample, type WindowReading } from '../src/quota.js';
 
 const T0 = Date.parse('2026-11-20T10:00:00.000Z');
 const RESET_5H = '2026-11-20T14:00:00.000Z';
@@ -91,6 +91,14 @@ test('the 7d window is waste when Headroom is above the hint threshold and the r
   assert.equal(levels(null, seven(40, sevenDayResetIn(20))).sevenDay, 'waste');
   assert.equal(levels(null, seven(50, sevenDayResetIn(20))).sevenDay, 'ok', 'at the threshold is not above it');
   assert.equal(levels(null, seven(40, sevenDayResetIn(30))).sevenDay, 'ok', 'the reset is too far off');
+});
+
+test('waste reads the same Headroom as the launch hint, even when the shown one rounds to the threshold', () => {
+  const samples = [sample(0, null, seven(49.6, sevenDayResetIn(10)))];
+  assert.equal(headroomNote(samples, HEADROOM, at(1))?.hint, true);
+  const readout = quotaReadout(samples, HEADROOM, at(1));
+  assert.equal(shown(readout, 'sevenDay'), '50');
+  assert.equal(readout?.sevenDay?.level, 'waste');
 });
 
 test('the 5h window is never waste', () => {

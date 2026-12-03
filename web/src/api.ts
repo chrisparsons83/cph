@@ -43,7 +43,7 @@ export type {
   Project,
   ReviewPick,
 };
-export type { QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
+export type { HeadroomLevel, QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
 export type { BoardCard, BoardChild, BoardContainer, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
