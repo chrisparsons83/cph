@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
+import { project } from '../src/projection.js';
+import type { StoredEvent } from '../src/store.js';
 import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -322,6 +324,27 @@ test('Remove anyway ends a Review and a Retro session running there before forci
     ['retro.ended', 'ret_1', 'removed'],
     ['worktree.removed', true, null],
   ]);
+  const projectedEnds = (): unknown[][] => {
+    const projection = project(env.events() as unknown as StoredEvent[]);
+    return [
+      ...projection.reviews.filter((review) => review.id === 'rev_other'),
+      ...projection.recordedSessions.filter((retro) => retro.id === 'ret_1'),
+    ].map((ended) => [ended.id, ended.open, ended.ended?.['via'] ?? null]);
+  };
+  assert.deepEqual(projectedEnds(), [
+    ['rev_other', false, 'removed'],
+    ['ret_1', false, 'removed'],
+  ], 'the Review and the Retro session project as ended');
+
+  // The Harnesses Orca killed may still get to write their own ends.
+  const later = new Date(Date.now() + 1000).toISOString();
+  append(env, 'review.ended', later, { review: 'rev_other', via: 'sighup', exitCode: null });
+  append(env, 'retro.ended', later, { retro: 'ret_1', via: 'exit', exitCode: 0 });
+
+  assert.deepEqual(projectedEnds(), [
+    ['rev_other', false, 'removed'],
+    ['ret_1', false, 'removed'],
+  ], 'the first end is kept');
 });
 
 test('Remove anyway refuses while an Attempt is in flight there, ends nothing, and the board does not offer it', async (t) => {

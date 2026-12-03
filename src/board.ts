@@ -44,7 +44,7 @@ import {
 import { EventStore, type StoredEvent } from './store.js';
 import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
-import { cleanUpFinishedWorktrees, cleanupAttempt, inFlightIn } from './worktree-cleanup.js';
+import { attemptInFlightIn, cleanUpFinishedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -498,9 +498,15 @@ function readBoardState(
   };
 }
 
+/** Why a Refresh kept a worktree, and where it is. */
+interface KeptWorktree {
+  reason: string;
+  path: string;
+}
+
 /** Each issue a Refresh kept a worktree for and has not removed since, with the reason and its path, by issue. */
-function keptWorktreeIssues(repo: string, projection: Projection): Array<[number, { reason: string; path: string }]> {
-  const kept = new Map<number, { reason: string; path: string }>();
+function keptWorktreeIssues(repo: string, projection: Projection): Array<[number, KeptWorktree]> {
+  const kept = new Map<number, KeptWorktree>();
   for (const worktree of projection.worktrees) {
     if (worktree.repo !== repo || worktree.removed !== null || worktree.kept === null) continue;
     const issue = worktree.kept['issue'];
@@ -508,11 +514,6 @@ function keptWorktreeIssues(repo: string, projection: Projection): Array<[number
     if (typeof issue === 'number' && reason !== null) kept.set(issue, { reason, path: worktree.path });
   }
   return [...kept].sort(([left], [right]) => left - right);
-}
-
-/** An Attempt is in flight in `path`, so Remove anyway would be refused there. */
-function attemptInFlightIn(projection: Projection, path: string): boolean {
-  return inFlightIn(projection, path).attempts.length > 0;
 }
 
 /** The issue a detail read is about: the board's copy when it has one, else `gh`'s, else what the log recorded. */

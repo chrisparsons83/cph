@@ -46,8 +46,8 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   `worktree.kept` with the reason. The card, in whatever stage, then shows a **Worktree kept:
   <reason>** chip (not a Needs-you flag) with **Remove anyway**, which asks once, ends each Review,
   Planning session and Retro session still running there (`via: removed`), and then forces it out.
-  It isn't offered while an Attempt is in flight there, since only its Ticket can end that, and the server
-  refuses it then too. A later Refresh tries again, so committing or cleaning up the worktree by
+  It isn't offered while an Attempt is in flight there, since only its Ticket can end that, and the
+  server refuses it then too. A later Refresh tries again, so committing or cleaning up the worktree by
   hand, or ending what is in flight, also clears the chip.
 
 A closed issue's worktree is cleaned up the same way, whatever closed it (completed or not planned)

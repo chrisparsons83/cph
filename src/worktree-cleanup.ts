@@ -263,8 +263,9 @@ export function removeKeptWorktree(
   }
   const candidate = subject.candidate(row);
   const mainPath = mainPathOf(rows, orcaProject, cwd);
+  assertDetachable(candidate, mainPath);
   // Ended before Orca kills their Harnesses, so a later `exit` or `sighup` end changes nothing.
-  endRemoved(store, inFlight);
+  endInFlightForRemoval(store, inFlight);
   const removed = detach(candidate, mainPath, { force: true }, env, cwd);
   finishRemoval(store, candidate, mainPath, removed, { force: true }, env);
   return { removed: true };
@@ -398,7 +399,7 @@ function endReviewsOf(store: EventStore, projection: Projection, attempt: Projec
 }
 
 /** What is in flight in one worktree. */
-export interface InFlight {
+interface InFlight {
   attempts: ProjectedAttempt[];
   reviews: ProjectedReview[];
   /** Its Planning sessions and Retro sessions. */
@@ -406,13 +407,18 @@ export interface InFlight {
 }
 
 /** What is in flight in `path`: its open Attempts, Reviews, Planning sessions and Retro sessions. */
-export function inFlightIn(projection: Projection, path: string): InFlight {
+function inFlightIn(projection: Projection, path: string): InFlight {
   const here = (other: string | null): boolean => other !== null && samePath(other, path);
   return {
     attempts: projection.attempts.filter((attempt) => attempt.open && here(attempt.worktree)),
     reviews: projection.reviews.filter((review) => review.open && here(stringOrNull(review.started['worktree']))),
     sessions: projection.recordedSessions.filter((session) => session.open && here(session.worktree)),
   };
+}
+
+/** An Attempt is in flight in `path`, so Remove anyway refuses there and the page doesn't offer it. */
+export function attemptInFlightIn(projection: Projection, path: string): boolean {
+  return inFlightIn(projection, path).attempts.length > 0;
 }
 
 /**
@@ -433,7 +439,7 @@ function stillRunning(inFlight: InFlight): string | null {
 }
 
 /** Remove anyway's ends: each Review, Planning session and Retro session in flight, `via: removed`. */
-function endRemoved(store: EventStore, inFlight: InFlight): void {
+function endInFlightForRemoval(store: EventStore, inFlight: InFlight): void {
   for (const review of inFlight.reviews) {
     const ended: ReviewEndedEvent = { type: 'review.ended', review: review.id, via: 'removed', exitCode: null };
     store.append(ended);
@@ -539,16 +545,25 @@ function detach(
   cwd: string,
 ): string {
   // Read before Orca deletes the folder, since a process's working directory is its real path.
-  const real = canonical(candidate.path);
-  if (isInside(canonical(mainPath), real)) {
-    throw new NotRemovable(`no main worktree to delete ${candidate.branch ?? 'the branch'} from`);
-  }
+  const real = assertDetachable(candidate, mainPath);
   if (isInside(canonical(process.cwd()), real)) {
     // cph itself runs from this worktree (`cph ui --dev` started there): it moves out first.
     process.chdir(mainPath);
   }
   const orcaCwd = isInside(canonical(cwd), real) ? mainPath : cwd;
   removeWorktree(candidate.row.id, options, env, orcaCwd);
+  return real;
+}
+
+/**
+ * Refuses when there is no main worktree outside `candidate` to delete its branch from; else its
+ * real path.
+ */
+function assertDetachable(candidate: Candidate, mainPath: string): string {
+  const real = canonical(candidate.path);
+  if (isInside(canonical(mainPath), real)) {
+    throw new NotRemovable(`no main worktree to delete ${candidate.branch ?? 'the branch'} from`);
+  }
   return real;
 }
 
