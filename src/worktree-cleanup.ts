@@ -33,7 +33,7 @@ export interface WorktreeRemovedEvent {
    */
   attempt: string | null;
   /** What finished it. Events from before closed issues counted have none, and were all merges. */
-  trigger: CleanupTrigger;
+  trigger?: CleanupTrigger;
   path: string;
   /** The local branch it was on, or null when it was on another branch than the recorded one. */
   branch: string | null;
@@ -52,7 +52,8 @@ export interface WorktreeKeptEvent {
   issue: number;
   /** As `WorktreeRemovedEvent['attempt']`. */
   attempt: string | null;
-  trigger: CleanupTrigger;
+  /** As `WorktreeRemovedEvent['trigger']`. */
+  trigger?: CleanupTrigger;
   path: string;
   branch: string | null;
   reason: string;
@@ -107,26 +108,26 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
   const orcaProject = live.length > 0 || merged.length > 0 ? findProject(repo, env, cwd) : undefined;
   const rows = orcaProject === undefined ? [] : listWorktrees(orcaProject.id, env, cwd);
   // Only worktrees Orca still lists, or kept ones it stopped listing, are worth asking GitHub about.
-  const asked = live.filter((worktree) => findListed(rows, worktree.path) !== undefined || worktree.kept !== null);
-  const numbers = [...new Set([...asked.flatMap((worktree) => worktree.issues), ...reviewed.map((attempt) => attempt.issue!)])];
+  const listedOrKept = live.filter((worktree) => findListed(rows, worktree.path) !== undefined || worktree.kept !== null);
+  const numbers = [...new Set([...listedOrKept.flatMap((worktree) => worktree.issues), ...reviewed.map((attempt) => attempt.issue!)])];
   const issues = readIssuesByNumber(repo, numbers, env, cwd);
   const closed = (issue: number): boolean => issues.get(issue)?.state === 'CLOSED';
 
   // A closed issue ends the open Reviews of its Attempts, before anything is checked, as a merge does.
-  const ending = project(store.readEvents());
+  const afterMerges = project(store.readEvents());
   for (const attempt of reviewed.filter((candidate) => closed(candidate.issue!))) {
-    endReviewsOf(store, ending, attempt, 'closed');
+    endReviewsOf(store, afterMerges, attempt, 'closed');
   }
   if (orcaProject === undefined) {
     return;
   }
   const projection = project(store.readEvents());
   const mainPath = mainPathOf(rows, orcaProject, cwd);
-  const handled: string[] = [];
+  const mergedPaths: string[] = [];
 
   for (const attempt of merged) {
     const path = attempt.worktree!;
-    handled.push(path);
+    mergedPaths.push(path);
     const row = findListed(rows, path);
     if (row === undefined) {
       // Removed outside cph after it was kept: there is nothing left to keep. cph removed nothing,
@@ -153,8 +154,8 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
     }
   }
 
-  for (const worktree of asked) {
-    if (handled.some((path) => samePath(path, worktree.path))) continue;
+  for (const worktree of listedOrKept) {
+    if (mergedPaths.some((path) => samePath(path, worktree.path))) continue;
     const issue = worktree.issues.find(closed);
     if (issue === undefined) continue;
     const newest = worktree.attempts.findLast((attempt) => attempt.issue === issue) ?? null;
@@ -316,8 +317,13 @@ function mergedAndDone(attempt: ProjectedAttempt): boolean {
   return attempt.endReason === 'done' && prState(attempt) === 'merged';
 }
 
-function mergedCandidate(attempt: ProjectedAttempt, repo: string, path: string, row: ListedWorktree): Candidate {
+/** The PR number the Attempt was last seen with, as a list of none or one. */
+function observedPr(attempt: ProjectedAttempt): number[] {
   const number = record(attempt.observed?.['pr'])['number'];
+  return typeof number === 'number' ? [number] : [];
+}
+
+function mergedCandidate(attempt: ProjectedAttempt, repo: string, path: string, row: ListedWorktree): Candidate {
   return {
     repo,
     issue: attempt.issue!,
@@ -326,7 +332,7 @@ function mergedCandidate(attempt: ProjectedAttempt, repo: string, path: string, 
     path,
     row,
     ...branchesOf(stringOrNull(attempt.started['branch']), row),
-    prs: typeof number === 'number' ? [number] : [],
+    prs: observedPr(attempt),
   };
 }
 
@@ -339,10 +345,7 @@ function closedCandidate(
   row: ListedWorktree,
 ): Candidate {
   const linked = worktree.issues.flatMap((number) => issues.get(number)?.linkedPrs.map((pr) => pr.number) ?? []);
-  const observed = worktree.attempts.flatMap((attempt) => {
-    const number = record(attempt.observed?.['pr'])['number'];
-    return typeof number === 'number' ? [number] : [];
-  });
+  const observed = worktree.attempts.flatMap(observedPr);
   const last = worktree.attempts.at(-1);
   return {
     repo: worktree.repo,
@@ -431,7 +434,7 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null
 
 /** A merge's rule: every ref is in the merged PR's head. */
 function unmergedForMerge(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv): string | null {
-  const pr = prHead(candidate, candidate.prs[0], env);
+  const pr = prOf(candidate, candidate.prs[0], env);
   const head = pr?.head ?? null;
   if (head === null) {
     return "GitHub didn't give the PR's head commit";
@@ -453,7 +456,7 @@ function unmergedForClosed(candidate: Candidate, refs: string[], env: NodeJS.Pro
   const { path } = candidate;
   const tips = [
     tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'], { cwd: path, env })?.stdout.trim(),
-    ...candidate.prs.map((number) => prHead(candidate, number, env)).flatMap((pr) => (pr?.state === 'MERGED' ? [pr.head] : [])),
+    ...candidate.prs.map((number) => prOf(candidate, number, env)).flatMap((pr) => (pr?.state === 'MERGED' ? [pr.head] : [])),
   ].filter((tip): tip is string => typeof tip === 'string' && tip !== '');
   for (const ref of refs) {
     const contained = tips.some(
@@ -471,7 +474,7 @@ function hasBranch(branch: string, cwd: string, env: NodeJS.ProcessEnv): boolean
 }
 
 /** A PR's state and head commit, from GitHub; null when it can't say. */
-function prHead(
+function prOf(
   candidate: Candidate,
   number: number | undefined,
   env: NodeJS.ProcessEnv,

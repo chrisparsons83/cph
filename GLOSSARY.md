@@ -43,7 +43,7 @@ An issue that states a feature's problem, solution and decisions, whose open sub
 _Avoid_: Design doc, RFC
 
 **Project board**:
-The Project page's single view of its open work: each Wayfinder map and Spec as a group of its children, then the Tickets with neither, each Ticket shown as one card at its Ticket stage. Merged Tickets show only when asked for.
+The Project page's single view of its open work: each Wayfinder map and Spec as a group of its children, then the Tickets with neither, each Ticket shown as one card at its Ticket stage. Merged Tickets show only when asked for. Below them, a short row for each closed issue whose worktree a Refresh kept, since it has no card.
 _Avoid_: Kanban, pipeline, dashboard, Maps page
 
 **Frontier**:
