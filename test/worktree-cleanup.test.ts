@@ -165,6 +165,7 @@ test('a Refresh removes a merged, clean Ticket worktree once, with its branch', 
       repo: 'acme/widgets',
       issue: 42,
       attempt: 'att_42',
+      trigger: 'merged',
       path,
       branch: 'issue-42-work',
       forced: false,
@@ -641,4 +642,291 @@ test('a newer Attempt in flight in another worktree leaves the merged one alone'
 
   assert.deepEqual(orcaRemoves(env), []);
   assert.deepEqual(keptReasons(env), []);
+});
+
+/** Closes each issue on GitHub, as the batched issue read will report it. */
+function closeIssues(env: TestEnv, numbers: number[], stateReason = 'COMPLETED'): void {
+  env.setClosedIssues(
+    numbers.map((number) => ({
+      number,
+      title: `Issue ${number}`,
+      url: `https://github.com/acme/widgets/issues/${number}`,
+      labels: [],
+      state: 'CLOSED',
+      stateReason,
+    })),
+  );
+}
+
+/** Points the default branch's remote-tracking ref at `sha`, as a fetch after a merge would. */
+function fetchDefaultBranch(env: TestEnv, sha: string): void {
+  git(env.worktree, 'update-ref', 'refs/remotes/origin/main', sha);
+  git(env.worktree, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+}
+
+/** A Planning session of `kind` on `issue` in `worktree`, ended unless `open`. */
+function session(
+  env: TestEnv,
+  issue: number,
+  worktree: string,
+  options: { id?: string; kind?: string; open?: boolean; daysAgo?: number } = {},
+): void {
+  const id = options.id ?? `ses_${issue}`;
+  const daysAgo = options.daysAgo ?? 2;
+  append(env, 'session.started', ago(daysAgo), {
+    session: id,
+    kind: options.kind ?? 'grill',
+    project: { repo: 'acme/widgets' },
+    issue,
+    worktree,
+    route: SONNET,
+  });
+  if (options.open !== true) {
+    append(env, 'session.ended', ago(daysAgo - 0.1), { session: id, via: 'exit' });
+  }
+}
+
+test("a closed issue's worktree only a Planning session recorded is removed, with its branch", async (t) => {
+  const fixture = setup(t, [7]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(7)!;
+  env.setPrs([]);
+  fetchDefaultBranch(env, fixture.heads.get(7)!);
+  session(env, 7, path, { kind: 'wayfinder' });
+  closeIssues(env, [7]);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), [['worktree', 'rm', '--worktree', `id:repo-1::${path}`, '--json']]);
+  assert.equal(existsSync(path), false);
+  assert.equal(branches(env).includes('issue-7-work'), false);
+  const removed = removals(env);
+  assert.deepEqual(
+    removed.map((event) => [event['issue'], event['attempt'], event['trigger'], event['branch'], event['branchDeleted']]),
+    [[7, null, 'closed', 'issue-7-work', true]],
+  );
+  env.setIssue({ number: 7, title: 'Issue 7', labels: [] });
+  const ticket = (await ui.getJson('api/ticket?repo=acme/widgets&issue=7')).body as Record<string, unknown>;
+  assert.equal(ticket['worktreeRemovedAt'], removed[0]!['ts']);
+
+  await refresh(ui);
+  assert.equal(orcaRemoves(env).length, 1, 'a second Refresh does nothing more');
+});
+
+test('closing an issue removes the worktree its closed-unmerged PR kept, completed or not planned alike', async (t) => {
+  const fixture = setup(t, [1, 2, 3]);
+  const { env } = fixture;
+  fetchDefaultBranch(env, fixture.heads.get(1)!);
+  git(env.worktree, 'update-ref', 'refs/remotes/origin/main', env.mainSha);
+  // Level with the default branch, whatever their own PR became.
+  for (const issue of [1, 2, 3]) git(fixture.worktrees.get(issue)!, 'reset', '-q', '--hard', env.mainSha);
+  for (const issue of [1, 2, 3]) attempt(fixture, issue, { prState: 'closed' });
+  env.setClosedIssues([
+    { number: 1, title: 'Issue 1', url: '', labels: [], state: 'CLOSED', stateReason: 'COMPLETED' },
+    { number: 2, title: 'Issue 2', url: '', labels: [], state: 'CLOSED', stateReason: 'NOT_PLANNED' },
+  ]);
+  env.setIssues([{ number: 3, title: 'Issue 3', url: '', labels: [] }]);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+
+  assert.deepEqual(
+    removals(env).map((event) => [event['issue'], event['attempt'], event['trigger']]),
+    [
+      [1, 'att_1', 'closed'],
+      [2, 'att_2', 'closed'],
+    ],
+  );
+  assert.equal(existsSync(fixture.worktrees.get(3)!), true, 'a closed-unmerged PR on an open issue still keeps it');
+});
+
+test("a closed issue's worktree is kept for unmerged work, anything in flight, or another open issue", async (t) => {
+  const fixture = setup(t, [1, 2, 3, 4, 5, 6]);
+  const { env } = fixture;
+  const path = (issue: number): string => fixture.worktrees.get(issue)!;
+  env.setPrs([]);
+  fetchDefaultBranch(env, env.mainSha);
+  // 1: uncommitted changes, level with main otherwise.
+  git(path(1), 'reset', '-q', '--hard', env.mainSha);
+  writeFileSync(join(path(1), 'notes.txt'), 'not committed\n');
+  session(env, 1, path(1));
+  // 2: a commit on neither the default branch nor a merged PR.
+  session(env, 2, path(2));
+  // 3: an Attempt still running there.
+  git(path(3), 'reset', '-q', '--hard', env.mainSha);
+  attempt(fixture, 3, { reason: null, prState: null });
+  // 4: a Planning session still running there.
+  git(path(4), 'reset', '-q', '--hard', env.mainSha);
+  session(env, 4, path(4), { open: true });
+  // 5: shared with issue 6, which is still open.
+  git(path(5), 'reset', '-q', '--hard', env.mainSha);
+  session(env, 5, path(5));
+  session(env, 6, path(5), { id: 'ses_6', daysAgo: 1 });
+  closeIssues(env, [1, 2, 3, 4, 5]);
+  env.setIssues([{ number: 6, title: 'Issue 6', url: '', labels: [] }]);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+  await refresh(ui);
+
+  assert.deepEqual(orcaRemoves(env), []);
+  assert.deepEqual(keptReasons(env).sort(([left], [right]) => Number(left) - Number(right)), [
+    [1, 'uncommitted changes'],
+    [2, 'commits on neither the default branch nor a merged PR'],
+    [3, 'an Attempt is still running here'],
+    [4, 'a Planning session is still running here'],
+    [5, '#6 is still open'],
+  ]);
+  assert.ok(
+    env.events().filter((event) => event['type'] === 'worktree.kept').every((event) => event['trigger'] === 'closed'),
+  );
+});
+
+test("a closed issue's commits in a merged Linked PR are not lost, so its worktree goes", async (t) => {
+  const fixture = setup(t, [8]);
+  const { env } = fixture;
+  fetchDefaultBranch(env, env.mainSha);
+  env.setPrs([{ number: 900, url: 'https://github.com/acme/widgets/pull/900', state: 'MERGED', headRefOid: fixture.heads.get(8)! }]);
+  session(env, 8, fixture.worktrees.get(8)!);
+  env.setClosedIssues([
+    {
+      number: 8,
+      title: 'Issue 8',
+      url: '',
+      labels: [],
+      state: 'CLOSED',
+      closedByPullRequestsReferences: [{ number: 900, url: 'https://github.com/acme/widgets/pull/900' }],
+    },
+  ]);
+
+  await refresh(await env.startUi());
+
+  assert.deepEqual(removals(env).map((event) => event['issue']), [8]);
+});
+
+test('closing an issue ends the open Review of its Attempt, then cleans up its worktree', async (t) => {
+  const fixture = setup(t, [9]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(9)!;
+  fetchDefaultBranch(env, fixture.heads.get(9)!);
+  env.setPrs([{ number: 509, url: 'https://github.com/acme/widgets/pull/509', state: 'OPEN', mergedAt: null, commits: [], headRefOid: fixture.heads.get(9)! }]);
+  attempt(fixture, 9, { prState: 'open' });
+  append(env, 'review.started', ago(1), {
+    review: 'rev_9',
+    attempt: 'att_9',
+    ticket: { repo: 'acme/widgets', issue: 9, key: 'acme/widgets#9' },
+    worktree: path,
+    route: SONNET,
+    tier: 'sonnet-high',
+  });
+  closeIssues(env, [9], 'NOT_PLANNED');
+
+  await refresh(await env.startUi());
+
+  const events = env.events();
+  const ended = events.filter((event) => event['type'] === 'review.ended');
+  assert.deepEqual(ended.map((event) => [event['review'], event['via']]), [['rev_9', 'closed']]);
+  const removedAt = events.findIndex((event) => event['type'] === 'worktree.removed');
+  assert.ok(removedAt > events.indexOf(ended[0]!), 'the Review ends before the worktree is removed');
+  assert.equal(existsSync(path), false);
+});
+
+test('issue states are read in one batched call per Refresh', async (t) => {
+  const fixture = setup(t, [1, 2, 3]);
+  const { env } = fixture;
+  env.setPrs([]);
+  for (const issue of [1, 2, 3]) session(env, issue, fixture.worktrees.get(issue)!, { id: `ses_${issue}` });
+  closeIssues(env, [2]);
+  env.setIssues([1, 3].map((number) => ({ number, title: `Issue ${number}`, url: '', labels: [] })));
+
+  await refresh(await env.startUi());
+
+  const states = env
+    .logs('gh')
+    .filter((call) => call.argv[0] === 'api' && /issue1: .*issue2: .*issue3: /.test(String(call.argv.at(-1))));
+  assert.equal(states.length, 1);
+});
+
+test('old worktree events, written with an Attempt and no trigger, still project as before', async (t) => {
+  const fixture = setup(t, [1, 2]);
+  const { env } = fixture;
+  attempt(fixture, 1);
+  attempt(fixture, 2);
+  append(env, 'worktree.kept', ago(0.3), {
+    repo: 'acme/widgets', issue: 1, attempt: 'att_1', path: fixture.worktrees.get(1)!, branch: 'issue-1-work', reason: 'uncommitted changes',
+  });
+  append(env, 'worktree.removed', ago(0.3), {
+    repo: 'acme/widgets', issue: 2, attempt: 'att_2', path: fixture.worktrees.get(2)!, branch: 'issue-2-work', forced: false, branchDeleted: true, processes: [],
+  });
+  env.setWorktrees([]);
+  const ui = await env.startUi();
+
+  const board = (await ui.getJson('api/board?repo=acme/widgets')).body as { tickets: Array<Record<string, unknown>> };
+
+  const card = (issue: number) => board.tickets.find((ticket) => ticket['issue'] === issue)!;
+  assert.equal(card(1)['worktreeKept'], 'uncommitted changes');
+  assert.equal(card(2)['worktreeRemovedAt'], removals(env)[0]!['ts']);
+});
+
+test("a closed issue's kept worktree shows on the board with its reason, and Remove anyway forces it out", async (t) => {
+  const fixture = setup(t, [5]);
+  const { env } = fixture;
+  const path = fixture.worktrees.get(5)!;
+  env.setPrs([]);
+  fetchDefaultBranch(env, env.mainSha);
+  session(env, 5, path, { kind: 'diagnose' });
+  closeIssues(env, [5]);
+  const ui = await env.startUi();
+
+  const board = await refresh(ui);
+
+  assert.deepEqual(board['keptWorktrees'], [
+    {
+      issue: 5,
+      title: 'Issue 5',
+      url: 'https://github.com/acme/widgets/issues/5',
+      reason: 'commits on neither the default branch nor a merged PR',
+    },
+  ]);
+  assert.equal((board['tickets'] as unknown[]).length, 0, 'a closed issue gets no card');
+
+  session(env, 5, path, { id: 'ses_5b', open: true, daysAgo: 0.1 });
+  const refused = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 5 });
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /a Planning session is still running in /);
+  append(env, 'session.ended', ago(0.05), { session: 'ses_5b', via: 'exit' });
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 5 });
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(orcaRemoves(env), [['worktree', 'rm', '--worktree', `id:repo-1::${path}`, '--force', '--json']]);
+  assert.equal(branches(env).includes('issue-5-work'), false);
+  assert.deepEqual(
+    removals(env).map((event) => [event['issue'], event['attempt'], event['trigger'], event['forced']]),
+    [[5, null, 'closed', true]],
+  );
+  const after = (await ui.getJson('api/board?repo=acme/widgets')).body as Record<string, unknown>;
+  assert.deepEqual(after['keptWorktrees'], [], 'a removed worktree shows nothing');
+});
+
+test("Remove anyway on a closed issue's kept worktree with a closed-unmerged Attempt records the closed trigger", async (t) => {
+  const fixture = setup(t, [4]);
+  const { env } = fixture;
+  fetchDefaultBranch(env, env.mainSha);
+  attempt(fixture, 4, { prState: 'closed' });
+  env.setPrs([{ number: 504, url: 'https://github.com/acme/widgets/pull/504', state: 'CLOSED', headRefOid: fixture.heads.get(4)! }]);
+  closeIssues(env, [4]);
+  const ui = await env.startUi();
+
+  await refresh(ui);
+  assert.deepEqual(keptReasons(env), [[4, 'commits on neither the default branch nor a merged PR']]);
+
+  const response = await ui.postJson('api/worktree/remove', { repo: 'acme/widgets', issue: 4 });
+
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(
+    removals(env).map((event) => [event['issue'], event['attempt'], event['trigger'], event['forced']]),
+    [[4, 'att_4', 'closed', true]],
+  );
 });

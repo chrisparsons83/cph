@@ -7,7 +7,7 @@ import { Button } from './components/ui/button.tsx';
 import { useInvalidateAfterAction } from './invalidate.ts';
 
 /**
- * Why a Refresh left a merged Ticket's worktree in place, and Remove anyway, which asks once
+ * Why a Refresh left a finished worktree in place, and Remove anyway, which asks once
  * before it forces the worktree out. Not a Needs-you flag.
  */
 export function WorktreeKept({ ticket }: { ticket: Pick<BoardTicket, 'repo' | 'issue' | 'worktreeKept'> }) {

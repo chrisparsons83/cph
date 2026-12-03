@@ -466,7 +466,7 @@ const STUB_API: Record<string, unknown> = {
     ladder: LADDER,
   },
   '/api/board?repo=acme%2Fwidgets': board(null),
-  '/api/board?repo=acme%2Fgadgets': { repo: 'acme/gadgets', asOf: null, tickets: [], containers: [] },
+  '/api/board?repo=acme%2Fgadgets': { repo: 'acme/gadgets', asOf: null, tickets: [], containers: [], keptWorktrees: [] },
   '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
   '/api/ticket/issue?repo=acme%2Fwidgets&issue=50': ISSUE_50,
   '/api/ticket/issue?repo=acme%2Fwidgets&issue=6': ISSUE_6,
@@ -679,6 +679,7 @@ function board(asOf: string | null) {
         ],
       },
     ],
+    keptWorktrees: [] as Array<{ issue: number; title: string; url: string; reason: string }>,
   };
 }
 
@@ -2284,6 +2285,35 @@ test('a kept worktree shows why on its card, and Remove anyway asks once before 
   await until(() => posted.length === 1, 'the removal is sent');
   assert.deepEqual(posted, [{ path: '/api/worktree/remove', body: { repo: 'acme/widgets', issue: 61 } }]);
   await page.unmount();
+});
+
+test("a closed issue's kept worktree is a short row on the board, linking its Ticket, with its reason and Remove anyway", async () => {
+  const path = '/api/board?repo=acme%2Fwidgets';
+  const stubbed = STUB_API[path];
+  STUB_API[path] = {
+    ...board(null),
+    keptWorktrees: [{ issue: 70, title: 'Dropped idea', url: 'https://github.com/acme/widgets/issues/70', reason: '#71 is still open' }],
+  };
+  posted.length = 0;
+  try {
+    const page = await renderProject();
+    const row = found(page.container, '[data-kept="70"]');
+    assert.ok(row.textContent?.includes('Dropped idea'), row.textContent ?? '');
+    assert.ok(row.textContent?.includes('Worktree kept: #71 is still open'), row.textContent ?? '');
+    assert.equal(row.querySelector('a')?.getAttribute('href'), '/projects/acme/widgets/tickets/70');
+    const press = async (label: string) => {
+      const target = [...row.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === label);
+      assert.ok(target, `the row has a "${label}" button`);
+      await page.act(() => target.click());
+    };
+    await press('Remove anyway');
+    await press('Remove, losing that work');
+    await until(() => posted.length === 1, 'the removal is sent');
+    assert.deepEqual(posted, [{ path: '/api/worktree/remove', body: { repo: 'acme/widgets', issue: 70 } }]);
+    await page.unmount();
+  } finally {
+    STUB_API[path] = stubbed;
+  }
 });
 
 test('a kept worktree shows on a card in any stage, not only Merged', async () => {

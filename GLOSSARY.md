@@ -43,7 +43,7 @@ An issue that states a feature's problem, solution and decisions, whose open sub
 _Avoid_: Design doc, RFC
 
 **Project board**:
-The Project page's single view of its open work: each Wayfinder map and Spec as a group of its children, then the Tickets with neither, each Ticket shown as one card at its Ticket stage. Merged Tickets show only when asked for.
+The Project page's single view of its open work: each Wayfinder map and Spec as a group of its children, then the Tickets with neither, each Ticket shown as one card at its Ticket stage. Merged Tickets show only when asked for. Below them, a short row for each closed issue whose worktree a Refresh kept, since it has no card.
 _Avoid_: Kanban, pipeline, dashboard, Maps page
 
 **Frontier**:
@@ -84,7 +84,7 @@ A commit already on the branch when an Attempt starts in a reused worktree, such
 _Avoid_: Base commit, carried commit
 
 **Review**:
-One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session. Launching a Review on an Attempt that is In flight ends that Attempt as done. Once that Attempt's PR merges, a Refresh ends the Review too.
+One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session. Launching a Review on an Attempt that is In flight ends that Attempt as done. Once that Attempt's PR merges, or its issue closes, a Refresh ends the Review too.
 _Avoid_: Code review step, review attempt
 
 **Prototype branch**:

@@ -5,7 +5,15 @@ import { CphError, messageOf } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { findProject, listWorktrees, localPath, removeWorktree, type ListedWorktree, type Project } from './orca.js';
-import { prState, project, type ProjectedAttempt, type Projection } from './projection.js';
+import { readIssuesByNumber, type Issue } from './issues.js';
+import {
+  prState,
+  project,
+  type CleanupTrigger,
+  type ProjectedAttempt,
+  type ProjectedWorktree,
+  type Projection,
+} from './projection.js';
 import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
 import type { EventStore } from './store.js';
 import type { ReviewEndedEvent } from './wrapper.js';
@@ -13,15 +21,21 @@ import type { ReviewEndedEvent } from './wrapper.js';
 /** Remove anyway was asked for a worktree it doesn't apply to; nothing was touched. */
 export class NotRemovable extends CphError {}
 
-/** A merged Ticket's worktree is gone: its Orca tabs, git worktree, local branch and stray processes. */
+/** A finished worktree is gone: its Orca tabs, git worktree, local branch and stray processes. */
 export interface WorktreeRemovedEvent {
   type: 'worktree.removed';
   repo: string;
+  /** The issue it was cleaned up for: the merged Ticket, or the closed issue. */
   issue: number;
-  /** The Ticket's newest ended Attempt, whose PR merged. */
-  attempt: string;
+  /**
+   * The Attempt it was cleaned up by: the merged one, or a closed issue's newest Attempt there.
+   * Null for a worktree only Planning sessions recorded.
+   */
+  attempt: string | null;
+  /** What finished it. Events from before closed issues counted have none, and were all merges. */
+  trigger?: CleanupTrigger;
   path: string;
-  /** The local branch it was on, or null when it was on another branch than the Attempt's. */
+  /** The local branch it was on, or null when it was on another branch than the recorded one. */
   branch: string | null;
   /** By Remove anyway, with `orca worktree rm --force`. */
   forced: boolean;
@@ -31,68 +45,95 @@ export interface WorktreeRemovedEvent {
   outside?: boolean;
 }
 
-/** A Refresh found a merged Ticket's worktree but left it in place; written when the reason changes. */
+/** A Refresh found a finished worktree but left it in place; written when the reason changes. */
 export interface WorktreeKeptEvent {
   type: 'worktree.kept';
   repo: string;
   issue: number;
-  attempt: string;
+  /** As `WorktreeRemovedEvent['attempt']`. */
+  attempt: string | null;
+  /** As `WorktreeRemovedEvent['trigger']`. */
+  trigger?: CleanupTrigger;
   path: string;
   branch: string | null;
   reason: string;
 }
 
-/** A Ticket whose newest ended Attempt merged, with its worktree as Orca lists it now. */
+/** A finished worktree, as Orca lists it now. */
 interface Candidate {
-  attempt: ProjectedAttempt;
   repo: string;
   issue: number;
-  /** The Attempt's recorded worktree path. */
+  attempt: string | null;
+  trigger: CleanupTrigger;
+  /** Its recorded path. */
   path: string;
   row: ListedWorktree;
-  /** The branch the Attempt recorded starting on. */
+  /** The branch its newest Attempt recorded starting on; null when no Attempt ran there. */
   recorded: string | null;
   /**
-   * The branch to delete once the worktree is gone: the Attempt's, when the worktree is still on
-   * it or on a detached HEAD.
+   * The branch to delete once the worktree is gone: the recorded one, when the worktree is still
+   * on it or on a detached HEAD, or the one it is on when nothing was recorded.
    */
   branch: string | null;
+  /** PRs whose head, once merged, holds work that removing it would not lose. */
+  prs: number[];
 }
 
 /**
- * After a Refresh collects a Project: removes the worktree of each of its Tickets whose
- * `cleanupAttempt` is done with its PR merged, when nothing would be lost. That merge ends the
- * Attempt's open Review. A worktree with uncommitted changes, commits the PR doesn't have, or
- * anything else in flight in it is kept, and `worktree.kept` says why. Never forces.
+ * After a Refresh collects a Project: removes each of its finished worktrees when nothing would
+ * be lost. A worktree is finished when it is a Ticket's whose `cleanupAttempt` is done with its PR
+ * merged, or when an issue an Attempt, Review or Planning session recorded against it is closed.
+ * Either ends the open Reviews it finished. A worktree with uncommitted changes, unmerged commits,
+ * anything else in flight in it, or another recorded issue still open is kept, and `worktree.kept`
+ * says why. Never forces. Issue states come from one batched read.
  */
-export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: NodeJS.ProcessEnv, cwd: string): void {
+export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: NodeJS.ProcessEnv, cwd: string): void {
   const before = project(store.readEvents());
   const merged = cleanupAttempts(before, repo).filter(
     (attempt) => mergedAndDone(attempt) && attempt.worktreeRemoved === null && attempt.worktree !== null,
   );
-  if (merged.length === 0) {
-    return;
-  }
   // The merge ends each of their Reviews, whatever becomes of the worktree. All of them end before
   // anything is checked, so a worktree two Tickets share is not kept for a Review just ended.
   for (const attempt of merged) {
-    endReviewsOf(store, before, attempt);
+    endReviewsOf(store, before, attempt, 'merged');
   }
-  const projection = project(store.readEvents());
-  const orcaProject = findProject(repo, env, cwd);
+  const live = before.worktrees.filter((worktree) => worktree.repo === repo && worktree.removed === null);
+  const reviewed = before.reviews.flatMap((review) => {
+    const attempt = before.attempts.find((candidate) => candidate.id === review.attempt);
+    return review.open && attempt?.repo === repo && attempt.issue !== null ? [attempt] : [];
+  });
+  if (merged.length === 0 && live.length === 0 && reviewed.length === 0) {
+    return;
+  }
+  const orcaProject = live.length > 0 || merged.length > 0 ? findProject(repo, env, cwd) : undefined;
+  const rows = orcaProject === undefined ? [] : listWorktrees(orcaProject.id, env, cwd);
+  // Only worktrees Orca still lists, or kept ones it stopped listing, are worth asking GitHub about.
+  const listedOrKept = live.filter((worktree) => findListed(rows, worktree.path) !== undefined || worktree.kept !== null);
+  const numbers = [...new Set([...listedOrKept.flatMap((worktree) => worktree.issues), ...reviewed.map((attempt) => attempt.issue!)])];
+  const issues = readIssuesByNumber(repo, numbers, env, cwd);
+  const closed = (issue: number): boolean => issues.get(issue)?.state === 'CLOSED';
+
+  // A closed issue ends the open Reviews of its Attempts, before anything is checked, as a merge does.
+  const afterMerges = project(store.readEvents());
+  for (const attempt of reviewed.filter((candidate) => closed(candidate.issue!))) {
+    endReviewsOf(store, afterMerges, attempt, 'closed');
+  }
   if (orcaProject === undefined) {
     return;
   }
-  const rows = listWorktrees(orcaProject.id, env, cwd);
+  const projection = project(store.readEvents());
+  const mainPath = mainPathOf(rows, orcaProject, cwd);
+  const mergedPaths: string[] = [];
 
   for (const attempt of merged) {
     const path = attempt.worktree!;
+    mergedPaths.push(path);
     const row = findListed(rows, path);
     if (row === undefined) {
       // Removed outside cph after it was kept: there is nothing left to keep. cph removed nothing,
       // so it stops nothing; a folder Orca merely forgot still holds the work it was kept for.
       if (attempt.worktreeKept !== null && !existsSync(path)) {
-        appendRemoved(store, { attempt, repo, issue: attempt.issue!, path, branch: null }, {
+        appendRemoved(store, { repo, issue: attempt.issue!, attempt: attempt.id, trigger: 'merged', path, branch: null }, {
           forced: false,
           branchDeleted: false,
           processes: [],
@@ -104,26 +145,59 @@ export function cleanUpMergedWorktrees(store: EventStore, repo: string, env: Nod
     if (isMainWorktree(row, orcaProject)) {
       continue;
     }
-    const candidate = candidateOf(attempt, repo, path, row);
-    const mainPath = mainPathOf(rows, orcaProject, cwd);
+    const candidate = mergedCandidate(attempt, repo, path, row);
     const inFlight = inFlightIn(projection, path);
+    const reason =
+      inFlight.length > 0 ? `${stillRunning(inFlight)} here` : removeUnlessKept(store, candidate, mainPath, env, cwd);
+    if (reason !== null && reason !== attempt.worktreeKept) {
+      appendKept(store, candidate, reason);
+    }
+  }
+
+  for (const worktree of listedOrKept) {
+    if (mergedPaths.some((path) => samePath(path, worktree.path))) continue;
+    const issue = worktree.issues.find(closed);
+    if (issue === undefined) continue;
+    const newest = worktree.attempts.findLast((attempt) => attempt.issue === issue) ?? null;
+    const row = findListed(rows, worktree.path);
+    if (row === undefined) {
+      if (!existsSync(worktree.path)) {
+        appendRemoved(
+          store,
+          { repo, issue, attempt: newest?.id ?? null, trigger: 'closed', path: worktree.path, branch: null },
+          { forced: false, branchDeleted: false, processes: [], outside: true },
+        );
+      }
+      continue;
+    }
+    if (isMainWorktree(row, orcaProject)) continue;
+    const candidate = closedCandidate(worktree, issue, newest, issues, row);
+    const inFlight = inFlightIn(projection, worktree.path);
+    const open = worktree.issues.filter((other) => !closed(other));
     const reason =
       inFlight.length > 0
         ? `${stillRunning(inFlight)} here`
-        : removeUnlessKept(store, candidate, mainPath, env, cwd);
-    if (reason !== null && reason !== attempt.worktreeKept) {
-      const kept: WorktreeKeptEvent = {
-        type: 'worktree.kept',
-        repo,
-        issue: candidate.issue,
-        attempt: attempt.id,
-        path,
-        branch: candidate.branch,
-        reason,
-      };
-      store.append(kept);
+        : open.length > 0
+          ? `${open.map((other) => `#${other}`).join(', ')} ${open.length === 1 ? 'is' : 'are'} still open`
+          : removeUnlessKept(store, candidate, mainPath, env, cwd);
+    if (reason !== null && reason !== worktree.kept?.['reason']) {
+      appendKept(store, candidate, reason);
     }
   }
+}
+
+function appendKept(store: EventStore, candidate: Candidate, reason: string): void {
+  const kept: WorktreeKeptEvent = {
+    type: 'worktree.kept',
+    repo: candidate.repo,
+    issue: candidate.issue,
+    attempt: candidate.attempt,
+    trigger: candidate.trigger,
+    path: candidate.path,
+    branch: candidate.branch,
+    reason,
+  };
+  store.append(kept);
 }
 
 /** Removes the candidate's worktree when nothing would be lost, else returns why it is kept. */
@@ -149,7 +223,10 @@ function removeUnlessKept(
   return null;
 }
 
-/** The page's Remove anyway: the same removal with `--force`, for a worktree a Refresh kept. */
+/**
+ * The page's Remove anyway: the same removal with `--force`, for a worktree a Refresh kept: a
+ * merged Ticket's, or one kept for a closed issue.
+ */
 export function removeKeptWorktree(
   store: EventStore,
   repo: string,
@@ -158,11 +235,11 @@ export function removeKeptWorktree(
   cwd: string,
 ): { removed: true } {
   const projection = project(store.readEvents());
-  const attempt = cleanupAttempts(projection, repo).find((candidate) => candidate.issue === issue);
-  if (attempt === undefined || attempt.worktreeKept === null || attempt.worktree === null) {
+  const subject = keptSubject(projection, repo, issue);
+  if (subject === null) {
     throw new NotRemovable(`no kept worktree for ${repo}#${issue}`);
   }
-  const path = attempt.worktree;
+  const { path } = subject;
   const inFlight = inFlightIn(projection, path);
   if (inFlight.length > 0) {
     throw new NotRemovable(`${stillRunning(inFlight)} in ${path}`);
@@ -179,11 +256,33 @@ export function removeKeptWorktree(
   if (isMainWorktree(row, orcaProject)) {
     throw new NotRemovable(`${path} is the repo's main worktree, which is never removed`);
   }
-  const candidate = candidateOf(attempt, repo, path, row);
+  const candidate = subject.candidate(row);
   const mainPath = mainPathOf(rows, orcaProject, cwd);
   const removed = detach(candidate, mainPath, { force: true }, env, cwd);
   finishRemoval(store, candidate, mainPath, removed, { force: true }, env);
   return { removed: true };
+}
+
+/** The issue's kept worktree: its merged Ticket's, else one kept for it as a closed issue. */
+function keptSubject(
+  projection: Projection,
+  repo: string,
+  issue: number,
+): { path: string; candidate: (row: ListedWorktree) => Candidate } | null {
+  const attempt = cleanupAttempts(projection, repo).find((candidate) => candidate.issue === issue);
+  // A closed issue's kept event also names its Attempt; only a merged one was kept by the merge rule.
+  if (attempt !== undefined && mergedAndDone(attempt) && attempt.worktreeKept !== null && attempt.worktree !== null) {
+    const path = attempt.worktree;
+    return { path, candidate: (row) => mergedCandidate(attempt, repo, path, row) };
+  }
+  const worktree = projection.worktrees.find(
+    (candidate) => candidate.repo === repo && candidate.kept?.['issue'] === issue && candidate.kept['trigger'] === 'closed',
+  );
+  if (worktree === undefined) {
+    return null;
+  }
+  const newest = worktree.attempts.findLast((candidate) => candidate.issue === issue) ?? null;
+  return { path: worktree.path, candidate: (row) => closedCandidate(worktree, issue, newest, new Map(), row) };
 }
 
 /** Each of the Project's Tickets' `cleanupAttempt`, where it has one. */
@@ -210,15 +309,59 @@ export function cleanupAttempt(history: readonly ProjectedAttempt[]): ProjectedA
   return byStart.slice(index + 1).every(sharesWorktree) ? ended : undefined;
 }
 
-/** Escalated, abandoned and closed-unmerged Attempts keep their worktree for the next one (ADR 0003). */
+/**
+ * Escalated, abandoned and closed-unmerged Attempts keep their worktree for the next one while
+ * their issue is open (ADR 0003); closing it is the other trigger.
+ */
 function mergedAndDone(attempt: ProjectedAttempt): boolean {
   return attempt.endReason === 'done' && prState(attempt) === 'merged';
 }
 
-function candidateOf(attempt: ProjectedAttempt, repo: string, path: string, row: ListedWorktree): Candidate {
-  const recorded = stringOrNull(attempt.started['branch']);
+/** The PR number the Attempt was last seen with, as a list of none or one. */
+function observedPr(attempt: ProjectedAttempt): number[] {
+  const number = record(attempt.observed?.['pr'])['number'];
+  return typeof number === 'number' ? [number] : [];
+}
+
+function mergedCandidate(attempt: ProjectedAttempt, repo: string, path: string, row: ListedWorktree): Candidate {
+  return {
+    repo,
+    issue: attempt.issue!,
+    attempt: attempt.id,
+    trigger: 'merged',
+    path,
+    row,
+    ...branchesOf(stringOrNull(attempt.started['branch']), row),
+    prs: observedPr(attempt),
+  };
+}
+
+/** A worktree kept or removed for its closed `issue`; the PRs it may be level with are its issues' and Attempts'. */
+function closedCandidate(
+  worktree: ProjectedWorktree,
+  issue: number,
+  newest: ProjectedAttempt | null,
+  issues: ReadonlyMap<number, Issue>,
+  row: ListedWorktree,
+): Candidate {
+  const linked = worktree.issues.flatMap((number) => issues.get(number)?.linkedPrs.map((pr) => pr.number) ?? []);
+  const observed = worktree.attempts.flatMap(observedPr);
+  const last = worktree.attempts.at(-1);
+  return {
+    repo: worktree.repo,
+    issue,
+    attempt: newest?.id ?? null,
+    trigger: 'closed',
+    path: worktree.path,
+    row,
+    ...branchesOf(last === undefined ? null : stringOrNull(last.started['branch']), row),
+    prs: [...new Set([...linked, ...observed])],
+  };
+}
+
+function branchesOf(recorded: string | null, row: ListedWorktree): Pick<Candidate, 'recorded' | 'branch'> {
   const branch = row.branch === null ? recorded : recorded === null || recorded === row.branch ? row.branch : null;
-  return { attempt, repo, issue: attempt.issue!, path, row, recorded, branch };
+  return { recorded, branch };
 }
 
 /** The repo's main worktree, where the branch is deleted from: as Orca lists it, else its repo path. */
@@ -237,11 +380,11 @@ function isMainWorktree(row: ListedWorktree, orcaProject: Project): boolean {
   return row.isMainWorktree || (orcaProject.path !== null && samePath(localPath(row.path), localPath(orcaProject.path)));
 }
 
-/** Ends each open Review of a merged Attempt, which its merged PR finished. */
-function endReviewsOf(store: EventStore, projection: Projection, attempt: ProjectedAttempt): void {
+/** Ends each open Review of the Attempt, which its merged PR or closed issue finished. */
+function endReviewsOf(store: EventStore, projection: Projection, attempt: ProjectedAttempt, via: CleanupTrigger): void {
   for (const review of projection.reviews) {
     if (review.open && review.attempt === attempt.id) {
-      const ended: ReviewEndedEvent = { type: 'review.ended', review: review.id, via: 'merged', exitCode: null };
+      const ended: ReviewEndedEvent = { type: 'review.ended', review: review.id, via, exitCode: null };
       store.append(ended);
     }
   }
@@ -281,17 +424,23 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null
   if (status.stdout.trim() !== '') {
     return 'uncommitted changes';
   }
-  const head = prHead(candidate, env);
-  if (head === null) {
-    return "GitHub didn't give the PR's head commit";
-  }
   // On a detached HEAD the branch is still deleted, so its commits count too.
   const refs = ['HEAD'];
   if (row.branch === null && candidate.branch !== null && hasBranch(candidate.branch, path, env)) {
     refs.push(`refs/heads/${candidate.branch}`);
   }
+  return candidate.trigger === 'merged' ? unmergedForMerge(candidate, refs, env) : unmergedForClosed(candidate, refs, env);
+}
+
+/** A merge's rule: every ref is in the merged PR's head. */
+function unmergedForMerge(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv): string | null {
+  const pr = prOf(candidate, candidate.prs[0], env);
+  const head = pr?.head ?? null;
+  if (head === null) {
+    return "GitHub didn't give the PR's head commit";
+  }
   for (const ref of refs) {
-    const ancestor = captureCommand('git', ['merge-base', '--is-ancestor', ref, head], { cwd: path, env });
+    const ancestor = captureCommand('git', ['merge-base', '--is-ancestor', ref, head], { cwd: candidate.path, env });
     if (ancestor.status === 1) {
       return "commits the PR doesn't have";
     }
@@ -302,24 +451,47 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null
   return null;
 }
 
+/** A closed issue's rule: every ref is on the default branch's remote-tracking ref or in a merged PR's head. */
+function unmergedForClosed(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv): string | null {
+  const { path } = candidate;
+  const tips = [
+    tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'], { cwd: path, env })?.stdout.trim(),
+    ...candidate.prs.map((number) => prOf(candidate, number, env)).flatMap((pr) => (pr?.state === 'MERGED' ? [pr.head] : [])),
+  ].filter((tip): tip is string => typeof tip === 'string' && tip !== '');
+  for (const ref of refs) {
+    const contained = tips.some(
+      (tip) => captureCommand('git', ['merge-base', '--is-ancestor', ref, tip], { cwd: path, env }).status === 0,
+    );
+    if (!contained) {
+      return 'commits on neither the default branch nor a merged PR';
+    }
+  }
+  return null;
+}
+
 function hasBranch(branch: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
   return captureCommand('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, env }).status === 0;
 }
 
-/** The merged PR's head commit, from GitHub. */
-function prHead(candidate: Candidate, env: NodeJS.ProcessEnv): string | null {
-  const number = record(candidate.attempt.observed?.['pr'])['number'];
-  if (typeof number !== 'number') {
+/** A PR's state and head commit, from GitHub; null when it can't say. */
+function prOf(
+  candidate: Candidate,
+  number: number | undefined,
+  env: NodeJS.ProcessEnv,
+): { state: string | null; head: string } | null {
+  if (number === undefined) {
     return null;
   }
-  const viewed = tryRunCommand('gh', ['pr', 'view', String(number), '--repo', candidate.repo, '--json', 'headRefOid'], {
+  const viewed = tryRunCommand('gh', ['pr', 'view', String(number), '--repo', candidate.repo, '--json', 'state,headRefOid'], {
     cwd: candidate.path,
     env,
   });
   if (viewed === null) {
     return null;
   }
-  return stringOrNull(record(parseJsonOutput(viewed.stdout, `gh pr view ${number}`))['headRefOid']);
+  const pr = record(parseJsonOutput(viewed.stdout, `gh pr view ${number}`));
+  const head = stringOrNull(pr['headRefOid']);
+  return head === null ? null : { state: stringOrNull(pr['state']), head };
 }
 
 /**
@@ -356,7 +528,8 @@ function finishRemoval(
   options: { force: boolean },
   env: NodeJS.ProcessEnv,
 ): void {
-  // GitHub reported the PR merged, so a squash merge's "not fully merged" refusal doesn't apply.
+  // Its commits are in a merged PR or on the default branch (or it was forced), so a squash
+  // merge's "not fully merged" refusal doesn't apply.
   const branchDeleted =
     candidate.branch !== null && tryRunCommand('git', ['branch', '-D', candidate.branch], { cwd: mainPath, env }) !== null;
   appendRemoved(store, candidate, {
@@ -368,14 +541,15 @@ function finishRemoval(
 
 function appendRemoved(
   store: EventStore,
-  subject: Pick<Candidate, 'attempt' | 'repo' | 'issue' | 'path' | 'branch'>,
+  subject: Pick<Candidate, 'repo' | 'issue' | 'attempt' | 'trigger' | 'path' | 'branch'>,
   outcome: Pick<WorktreeRemovedEvent, 'forced' | 'branchDeleted' | 'processes' | 'outside'>,
 ): void {
   const removed: WorktreeRemovedEvent = {
     type: 'worktree.removed',
     repo: subject.repo,
     issue: subject.issue,
-    attempt: subject.attempt.id,
+    attempt: subject.attempt,
+    trigger: subject.trigger,
     path: subject.path,
     branch: subject.branch,
     ...outcome,
