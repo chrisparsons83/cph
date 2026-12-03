@@ -44,7 +44,7 @@ import {
 import { EventStore, type StoredEvent } from './store.js';
 import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
-import { cleanUpFinishedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
+import { attemptInFlightIn, cleanUpFinishedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -129,6 +129,11 @@ export interface BoardTicket extends TicketBuild {
   attempt: AttemptRow | null;
   /** Why a Refresh left the Ticket's finished worktree in place; null unless it did. Not a Needs-you flag. */
   worktreeKept: string | null;
+  /**
+   * Whether the page offers Remove anyway for the kept worktree: false while an Attempt is in
+   * flight in it, which only its Ticket can end, and when none was kept.
+   */
+  worktreeRemovable: boolean;
   /** When the Ticket's finished worktree was removed; null while it is still there. */
   worktreeRemovedAt: string | null;
 }
@@ -180,6 +185,8 @@ export interface BoardKeptWorktree {
   title: string;
   url: string;
   reason: string;
+  /** As `BoardTicket['worktreeRemovable']`: false while an Attempt is in flight in it. */
+  removable: boolean;
 }
 
 /** One Review over an Attempt, as the Ticket detail page shows it. */
@@ -262,6 +269,8 @@ interface TicketContext {
   events: readonly StoredEvent[];
   /** The Project's recorded worktrees, for a Ticket whose worktree no merged Attempt cleans up. */
   worktrees: readonly ProjectedWorktree[];
+  /** What is running in a worktree is read from it. */
+  projection: Projection;
   session: PlanningKind | null;
   now: number;
 }
@@ -360,6 +369,7 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
       config: state.config,
       events: state.events,
       worktrees: state.projection.worktrees.filter((worktree) => worktree.repo === repo),
+      projection: state.projection,
       session: state.sessions.get(issue) ?? null,
       now,
     }),
@@ -453,7 +463,7 @@ function readBoardState(
     const container = issue.parent !== null && containerOf.has(issue.parent) ? issue.parent : null;
     return [
       {
-        ...boardTicket(repo, issue, history, placement, { config, events, worktrees: projectWorktrees, session: sessions.get(issue.number) ?? null, now }),
+        ...boardTicket(repo, issue, history, placement, { config, events, worktrees: projectWorktrees, projection, session: sessions.get(issue.number) ?? null, now }),
         container,
         wayfinder: entry.wayfinder,
       },
@@ -463,13 +473,14 @@ function readBoardState(
   const carded = new Set(tickets.map((ticket) => ticket.issue));
   const keptWorktrees = keptWorktreeIssues(repo, projection)
     .filter(([number]) => !listed.has(number) && !carded.has(number))
-    .map(([number, reason]) => {
+    .map(([number, { reason, path }]) => {
       const issue = fetched.get(number) ?? closed.find((entry) => entry.number === number);
       return {
         issue: number,
         title: issue?.title ?? '',
         url: issue?.url || `https://github.com/${repo}/issues/${number}`,
         reason,
+        removable: !attemptInFlightIn(projection, path),
       };
     });
 
@@ -487,14 +498,20 @@ function readBoardState(
   };
 }
 
-/** Each issue a Refresh kept a worktree for and has not removed since, with the reason, by issue. */
-function keptWorktreeIssues(repo: string, projection: Projection): Array<[number, string]> {
-  const kept = new Map<number, string>();
+/** Why a Refresh kept a worktree, and where it is. */
+interface KeptWorktree {
+  reason: string;
+  path: string;
+}
+
+/** Each issue a Refresh kept a worktree for and has not removed since, with the reason and its path, by issue. */
+function keptWorktreeIssues(repo: string, projection: Projection): Array<[number, KeptWorktree]> {
+  const kept = new Map<number, KeptWorktree>();
   for (const worktree of projection.worktrees) {
     if (worktree.repo !== repo || worktree.removed !== null || worktree.kept === null) continue;
     const issue = worktree.kept['issue'];
     const reason = stringOrNull(worktree.kept['reason']);
-    if (typeof issue === 'number' && reason !== null) kept.set(issue, reason);
+    if (typeof issue === 'number' && reason !== null) kept.set(issue, { reason, path: worktree.path });
   }
   return [...kept].sort(([left], [right]) => left - right);
 }
@@ -567,7 +584,7 @@ function ticketFields(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
-    ...worktreeOutcome(cleanup, context.worktrees, issue.number),
+    ...worktreeOutcome(cleanup, context, issue.number),
   };
 }
 
@@ -577,17 +594,27 @@ function ticketFields(
  */
 function worktreeOutcome(
   cleanup: ProjectedAttempt | undefined,
-  worktrees: readonly ProjectedWorktree[],
+  { worktrees, projection }: Pick<TicketContext, 'worktrees' | 'projection'>,
   issue: number,
-): Pick<BoardTicket, 'worktreeKept' | 'worktreeRemovedAt'> {
+): Pick<BoardTicket, 'worktreeKept' | 'worktreeRemovable' | 'worktreeRemovedAt'> {
+  const removable = (kept: string | null, path: string | null): boolean =>
+    kept !== null && path !== null && !attemptInFlightIn(projection, path);
   if (cleanup !== undefined && (cleanup.worktreeKept !== null || cleanup.worktreeRemoved !== null)) {
-    return { worktreeKept: cleanup.worktreeKept, worktreeRemovedAt: cleanup.worktreeRemoved?.ts ?? null };
+    return {
+      worktreeKept: cleanup.worktreeKept,
+      worktreeRemovable: removable(cleanup.worktreeKept, cleanup.worktree),
+      worktreeRemovedAt: cleanup.worktreeRemoved?.ts ?? null,
+    };
   }
   const newest = worktrees
     .filter((worktree) => worktree.issues.includes(issue))
     .reduce<ProjectedWorktree | undefined>((found, worktree) => (found === undefined || worktree.recordedAt > found.recordedAt ? worktree : found), undefined);
   const kept = newest?.kept?.['issue'] === issue ? stringOrNull(newest.kept['reason']) : null;
-  return { worktreeKept: kept, worktreeRemovedAt: newest?.removed?.ts ?? null };
+  return {
+    worktreeKept: kept,
+    worktreeRemovable: removable(kept, newest?.path ?? null),
+    worktreeRemovedAt: newest?.removed?.ts ?? null,
+  };
 }
 
 /** Every Attempt on a Ticket, oldest first, with its Grade, how long it ran and its Review. */

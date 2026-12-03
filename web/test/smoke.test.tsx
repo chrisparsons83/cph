@@ -514,6 +514,7 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     elapsedMs: null,
     attempt: null,
     worktreeKept: null,
+    worktreeRemovable: false,
     worktreeRemovedAt: null,
     prLink: cardPrLink(patch['pr']),
     container: null,
@@ -654,6 +655,7 @@ function board(asOf: string | null) {
         needsYou: { unmarked: true, graderDisagreement: false, retroCandidate: false },
         attempt: over(61, 'done', 'the Attempt already has a Review'),
         worktreeKept: 'uncommitted changes',
+        worktreeRemovable: true,
       }),
     ],
     containers: [
@@ -2292,7 +2294,7 @@ test("a closed issue's kept worktree is a short row on the board, linking its Ti
   const stubbed = STUB_API[path];
   STUB_API[path] = {
     ...board(null),
-    keptWorktrees: [{ issue: 70, title: 'Dropped idea', url: 'https://github.com/acme/widgets/issues/70', reason: '#71 is still open' }],
+    keptWorktrees: [{ issue: 70, title: 'Dropped idea', url: 'https://github.com/acme/widgets/issues/70', reason: '#71 is still open', removable: true }],
   };
   posted.length = 0;
   try {
@@ -2311,12 +2313,24 @@ test("a closed issue's kept worktree is a short row on the board, linking its Ti
     await until(() => posted.length === 1, 'the removal is sent');
     assert.deepEqual(posted, [{ path: '/api/worktree/remove', body: { repo: 'acme/widgets', issue: 70 } }]);
     await page.unmount();
+
+    STUB_API[path] = {
+      ...board(null),
+      keptWorktrees: [
+        { issue: 70, title: 'Dropped idea', url: 'https://github.com/acme/widgets/issues/70', reason: 'an Attempt is still running here', removable: false },
+      ],
+    };
+    const held = await renderProject();
+    const heldRow = found(held.container, '[data-kept="70"]');
+    assert.ok(heldRow.textContent?.includes('Worktree kept: an Attempt is still running here'), heldRow.textContent ?? '');
+    assert.equal(heldRow.querySelector('button'), null, 'no Remove anyway while an Attempt is in flight there');
+    await held.unmount();
   } finally {
     STUB_API[path] = stubbed;
   }
 });
 
-test('a kept worktree shows on a card in any stage, not only Merged', async () => {
+test('a kept worktree shows on a card in any stage, with Remove anyway unless an Attempt is in flight in it', async () => {
   const path = '/api/board?repo=acme%2Fwidgets';
   const stubbed = STUB_API[path];
   const kept: Record<number, string> = { 1: 'a Planning session', 40: 'an Attempt', 50: 'a Review' };
@@ -2324,7 +2338,9 @@ test('a kept worktree shows on a card in any stage, not only Merged', async () =
   STUB_API[path] = {
     ...base,
     tickets: base.tickets.map((item) =>
-      item.issue in kept ? { ...item, worktreeKept: `${kept[item.issue]} is still running here` } : item,
+      item.issue in kept
+        ? { ...item, worktreeKept: `${kept[item.issue]} is still running here`, worktreeRemovable: item.issue !== 40 }
+        : item,
     ),
   };
   try {
@@ -2332,7 +2348,7 @@ test('a kept worktree shows on a card in any stage, not only Merged', async () =
     for (const [issue, what] of Object.entries(kept)) {
       const card = found(page.container, `[data-issue="${issue}"]`);
       assert.ok(card.textContent?.includes(`Worktree kept: ${what} is still running here`), card.textContent ?? '');
-      assert.ok(card.textContent?.includes('Remove anyway'), card.textContent ?? '');
+      assert.equal(card.textContent?.includes('Remove anyway'), issue !== '40', card.textContent ?? '');
     }
     await page.unmount();
   } finally {

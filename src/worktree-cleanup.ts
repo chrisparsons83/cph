@@ -11,12 +11,15 @@ import {
   project,
   type CleanupTrigger,
   type ProjectedAttempt,
+  type ProjectedRetro,
+  type ProjectedReview,
+  type ProjectedSession,
   type ProjectedWorktree,
   type Projection,
 } from './projection.js';
 import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
 import type { EventStore } from './store.js';
-import type { ReviewEndedEvent } from './wrapper.js';
+import type { ReviewEndedEvent, SessionEndedEvent } from './wrapper.js';
 
 /** Remove anyway was asked for a worktree it doesn't apply to; nothing was touched. */
 export class NotRemovable extends CphError {}
@@ -146,9 +149,8 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
       continue;
     }
     const candidate = mergedCandidate(attempt, repo, path, row);
-    const inFlight = inFlightIn(projection, path);
-    const reason =
-      inFlight.length > 0 ? `${stillRunning(inFlight)} here` : removeUnlessKept(store, candidate, mainPath, env, cwd);
+    const running = stillRunning(inFlightIn(projection, path));
+    const reason = running !== null ? `${running} here` : removeUnlessKept(store, candidate, mainPath, env, cwd);
     if (reason !== null && reason !== attempt.worktreeKept) {
       appendKept(store, candidate, reason);
     }
@@ -172,11 +174,11 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
     }
     if (isMainWorktree(row, orcaProject)) continue;
     const candidate = closedCandidate(worktree, issue, newest, issues, row);
-    const inFlight = inFlightIn(projection, worktree.path);
+    const running = stillRunning(inFlightIn(projection, worktree.path));
     const open = worktree.issues.filter((other) => !closed(other));
     const reason =
-      inFlight.length > 0
-        ? `${stillRunning(inFlight)} here`
+      running !== null
+        ? `${running} here`
         : open.length > 0
           ? `${open.map((other) => `#${other}`).join(', ')} ${open.length === 1 ? 'is' : 'are'} still open`
           : removeUnlessKept(store, candidate, mainPath, env, cwd);
@@ -225,7 +227,9 @@ function removeUnlessKept(
 
 /**
  * The page's Remove anyway: the same removal with `--force`, for a worktree a Refresh kept: a
- * merged Ticket's, or one kept for a closed issue.
+ * merged Ticket's, or one kept for a closed issue. It first ends each Planning session, Retro
+ * session and Review still running there, `via: removed`. An Attempt in flight there refuses it,
+ * and nothing is ended: only the Ticket detail page can end an Attempt, with an outcome.
  */
 export function removeKeptWorktree(
   store: EventStore,
@@ -241,8 +245,9 @@ export function removeKeptWorktree(
   }
   const { path } = subject;
   const inFlight = inFlightIn(projection, path);
-  if (inFlight.length > 0) {
-    throw new NotRemovable(`${stillRunning(inFlight)} in ${path}`);
+  if (inFlight.attempts.length > 0) {
+    const named = inFlight.attempts.map((attempt) => `Attempt ${attempt.id}`).join(', ');
+    throw new NotRemovable(`${named} is in flight in ${path}; end it on its Ticket first`);
   }
   const orcaProject = findProject(repo, env, cwd);
   if (orcaProject === undefined) {
@@ -258,6 +263,9 @@ export function removeKeptWorktree(
   }
   const candidate = subject.candidate(row);
   const mainPath = mainPathOf(rows, orcaProject, cwd);
+  assertDetachable(candidate, mainPath);
+  // Ended before Orca kills their Harnesses, so a later `exit` or `sighup` end changes nothing.
+  endInFlightForRemoval(store, inFlight);
   const removed = detach(candidate, mainPath, { force: true }, env, cwd);
   finishRemoval(store, candidate, mainPath, removed, { force: true }, env);
   return { removed: true };
@@ -390,28 +398,59 @@ function endReviewsOf(store: EventStore, projection: Projection, attempt: Projec
   }
 }
 
-/** What is in flight in `path`, by kind: an Attempt, a Review, a Planning session or a Retro session. */
-function inFlightIn(projection: Projection, path: string): string[] {
-  const kinds = new Set<string>();
-  const here = (other: string | null): boolean => other !== null && samePath(other, path);
-  if (projection.attempts.some((attempt) => attempt.open && here(attempt.worktree))) {
-    kinds.add('an Attempt');
-  }
-  if (projection.reviews.some((review) => review.open && here(stringOrNull(review.started['worktree'])))) {
-    kinds.add('a Review');
-  }
-  for (const session of projection.recordedSessions) {
-    if (session.open && here(session.worktree)) {
-      kinds.add(session.family === 'retro' ? 'a Retro session' : 'a Planning session');
-    }
-  }
-  return [...kinds];
+/** What is in flight in one worktree. */
+interface InFlight {
+  attempts: ProjectedAttempt[];
+  reviews: ProjectedReview[];
+  /** Its Planning sessions and Retro sessions. */
+  sessions: Array<ProjectedSession | ProjectedRetro>;
 }
 
-/** "a Review is still running", or "an Attempt and a Retro session are still running". */
-function stillRunning(kinds: string[]): string {
-  const names = kinds.length === 1 ? kinds[0]! : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
-  return `${names} ${kinds.length === 1 ? 'is' : 'are'} still running`;
+/** What is in flight in `path`: its open Attempts, Reviews, Planning sessions and Retro sessions. */
+function inFlightIn(projection: Projection, path: string): InFlight {
+  const here = (other: string | null): boolean => other !== null && samePath(other, path);
+  return {
+    attempts: projection.attempts.filter((attempt) => attempt.open && here(attempt.worktree)),
+    reviews: projection.reviews.filter((review) => review.open && here(stringOrNull(review.started['worktree']))),
+    sessions: projection.recordedSessions.filter((session) => session.open && here(session.worktree)),
+  };
+}
+
+/** An Attempt is in flight in `path`, so Remove anyway refuses there and the page doesn't offer it. */
+export function attemptInFlightIn(projection: Projection, path: string): boolean {
+  return inFlightIn(projection, path).attempts.length > 0;
+}
+
+/**
+ * "a Review is still running", or "an Attempt and a Retro session are still running"; null when
+ * nothing is.
+ */
+function stillRunning(inFlight: InFlight): string | null {
+  const kinds = new Set<string>();
+  if (inFlight.attempts.length > 0) kinds.add('an Attempt');
+  if (inFlight.reviews.length > 0) kinds.add('a Review');
+  for (const session of inFlight.sessions) {
+    kinds.add(session.family === 'retro' ? 'a Retro session' : 'a Planning session');
+  }
+  const names = [...kinds];
+  if (names.length === 0) return null;
+  const listed = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${listed} ${names.length === 1 ? 'is' : 'are'} still running`;
+}
+
+/** Remove anyway's ends: each Review, Planning session and Retro session in flight, `via: removed`. */
+function endInFlightForRemoval(store: EventStore, inFlight: InFlight): void {
+  for (const review of inFlight.reviews) {
+    const ended: ReviewEndedEvent = { type: 'review.ended', review: review.id, via: 'removed', exitCode: null };
+    store.append(ended);
+  }
+  for (const session of inFlight.sessions) {
+    const ended: SessionEndedEvent =
+      session.family === 'retro'
+        ? { type: 'retro.ended', retro: session.id, via: 'removed', exitCode: null }
+        : { type: 'session.ended', session: session.id, via: 'removed', exitCode: null };
+    store.append(ended);
+  }
 }
 
 /** Why removing the worktree could lose work, or null when it can't. */
@@ -506,16 +545,25 @@ function detach(
   cwd: string,
 ): string {
   // Read before Orca deletes the folder, since a process's working directory is its real path.
-  const real = canonical(candidate.path);
-  if (isInside(canonical(mainPath), real)) {
-    throw new NotRemovable(`no main worktree to delete ${candidate.branch ?? 'the branch'} from`);
-  }
+  const real = assertDetachable(candidate, mainPath);
   if (isInside(canonical(process.cwd()), real)) {
     // cph itself runs from this worktree (`cph ui --dev` started there): it moves out first.
     process.chdir(mainPath);
   }
   const orcaCwd = isInside(canonical(cwd), real) ? mainPath : cwd;
   removeWorktree(candidate.row.id, options, env, orcaCwd);
+  return real;
+}
+
+/**
+ * Refuses when there is no main worktree outside `candidate` to delete its branch from; else its
+ * real path.
+ */
+function assertDetachable(candidate: Candidate, mainPath: string): string {
+  const real = canonical(candidate.path);
+  if (isInside(canonical(mainPath), real)) {
+    throw new NotRemovable(`no main worktree to delete ${candidate.branch ?? 'the branch'} from`);
+  }
   return real;
 }
 

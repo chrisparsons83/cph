@@ -120,13 +120,13 @@ type MenulessEnd = 'exit' | 'sighup';
 
 /**
  * A Review ends when its Harness exits or its tab closes; there is no end menu to answer. A Refresh
- * also ends it, `via: merged`, once its Attempt's PR merged, or `via: closed`, once its issue closed.
- * The projection keeps the first end.
+ * also ends it, `via: merged`, once its Attempt's PR merged, or `via: closed`, once its issue closed,
+ * and Remove anyway on its worktree ends it `via: removed`. The projection keeps the first end.
  */
 export interface ReviewEndedEvent {
   type: 'review.ended';
   review: string;
-  via: MenulessEnd | 'merged' | 'closed';
+  via: MenulessEnd | 'merged' | 'closed' | 'removed';
   exitCode: number | null;
 }
 
@@ -153,11 +153,12 @@ interface SessionStart {
 /**
  * A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu.
  * A grill or diagnosis still open when an Attempt starts in its worktree is also ended by it,
- * `via: attempt`.
+ * `via: attempt`. Remove anyway on its worktree ends any of them, `via: removed`. The projection
+ * keeps the first end.
  */
-type SessionEndedEvent = (
-  | { type: 'session.ended'; session: string; via: MenulessEnd | 'attempt' }
-  | { type: 'retro.ended'; retro: string; via: MenulessEnd }
+export type SessionEndedEvent = (
+  | { type: 'session.ended'; session: string; via: MenulessEnd | 'attempt' | 'removed' }
+  | { type: 'retro.ended'; retro: string; via: MenulessEnd | 'removed' }
 ) & { exitCode: number | null };
 
 /** The binary Orca asks for when it launches each agent. */
