@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
 const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
@@ -121,6 +121,35 @@ test("the launch API starts implement on the Router pick in the project's Orca r
     '/implement 42',
   ]);
   assert.deepEqual(labelEdits(env), [], 'a fully labelled issue gets no label edits');
+});
+
+test('the launch API refuses implement in a Project with no commits, before any record or worktree', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  setWidgetsProject(env, unbornRepo(env), 'r1');
+
+  const ui = await env.startUi();
+  const refused = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
+  await ui.stop();
+
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match(JSON.stringify(refused.body), /acme\/widgets has no commits yet: push a first commit, then retry\./);
+  assert.equal(orcaCreate(env), undefined, 'Orca is never asked for a worktree');
+  assert.deepEqual(env.readPendingLaunches(), []);
+});
+
+test('the launch API checks the Project Orca names, never this checkout, when the Project has no path', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const unborn = unbornRepo(env);
+  setWidgetsProject(env, null, 'r1');
+
+  const ui = await env.startUi({ cwd: unborn });
+  const launched = await ui.postJson('api/launch', { repo: 'acme/widgets', issue: 42, kind: 'implement' });
+  await ui.stop();
+
+  assert.equal(launched.status, 200, JSON.stringify(launched.body));
+  assert.equal(orcaCreate(env)?.argv[3], 'id:r1');
 });
 
 test('the launch API refuses diagnose, saying where Diagnose went', async (t) => {

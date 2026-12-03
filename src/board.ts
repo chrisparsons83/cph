@@ -11,6 +11,7 @@ import {
   readIssueByNumber,
   readIssuesByNumber,
   readOpenIssues,
+  readSubIssueOrder,
   ticketBuild,
   type ClassifiedIssue,
   type ContainerKind,
@@ -40,6 +41,7 @@ import {
   type Projection,
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
+import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
 import { cleanUpMergedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
 
@@ -153,6 +155,9 @@ export interface BoardContainer extends BoardIssue {
   kind: ContainerKind;
   /** How many of its sub-issues are closed. */
   closed: number;
+  /** Its sub-issues' numbers in GitHub's sub-issue order, which its children are listed in; empty when they couldn't be read. */
+  subIssues: number[];
+  /** In sub-issue order; any not in `subIssues` last, by number. */
   children: BoardChild[];
 }
 
@@ -294,7 +299,8 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
  * is off the board and has no stage, but its Attempts, Reviews and PR are still here.
  */
 export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
-  const state = readBoardState(repo, env, cwd, now);
+  // A Ticket read names its parent but never groups a container's children, so it skips the order read.
+  const state = readBoardState(repo, env, cwd, now, { subIssueOrder: false });
   const history = historyOf(state.histories, issue);
   const entry = ticketEntry(state, repo, issue, history, env, cwd);
   if (entry === null) {
@@ -344,7 +350,13 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
   };
 }
 
-function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: number): BoardState {
+function readBoardState(
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  now: number,
+  options: { subIssueOrder?: boolean } = {},
+): BoardState {
   const config = configFromEnv(env);
   const open = readOpenIssues(repo, env, cwd);
   const store = new EventStore({ env });
@@ -375,17 +387,27 @@ function readBoardState(repo: string, env: NodeJS.ProcessEnv, cwd: string, now: 
     session: sessions.get(issue.number) ?? null,
   });
 
-  const containers: BoardContainer[] = issues
-    .filter((entry) => entry.container !== null && shown(entry))
-    .map((entry) => ({
-      kind: entry.container!,
-      ...summary(entry),
-      closed: entry.issue.closedSubIssues,
-      children: issues
-        // A Wayfinder ticket with open sub-issues of its own heads its own group instead.
-        .filter((other) => other.wayfinder && other.container === null && other.issue.parent === entry.issue.number && shown(other))
-        .map((other) => ({ ...summary(other), blockers: blockersOf(other.issue) })),
-    }))
+  const shownContainers = issues.filter((entry) => entry.container !== null && shown(entry));
+  const subIssueOrder =
+    options.subIssueOrder === false
+      ? new Map<number, number[]>()
+      : readSubIssueOrder(repo, shownContainers.map((entry) => entry.issue.number), env, cwd);
+  const containers: BoardContainer[] = shownContainers
+    .map((entry) => {
+      const subIssues = subIssueOrder.get(entry.issue.number) ?? [];
+      const order = bySubIssueOrder(subIssues);
+      return {
+        kind: entry.container!,
+        ...summary(entry),
+        closed: entry.issue.closedSubIssues,
+        subIssues,
+        children: issues
+          // A Wayfinder ticket with open sub-issues of its own heads its own group instead.
+          .filter((other) => other.wayfinder && other.container === null && other.issue.parent === entry.issue.number && shown(other))
+          .sort((left, right) => order(left.issue.number, right.issue.number))
+          .map((other) => ({ ...summary(other), blockers: blockersOf(other.issue) })),
+      };
+    })
     .sort((left, right) => right.number - left.number);
   const containerOf = new Map(containers.map((container) => [container.number, container]));
   const contained = new Set(containers.flatMap((container) => container.children.map((entry) => entry.number)));

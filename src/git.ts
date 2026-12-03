@@ -1,7 +1,7 @@
 import { canonical } from './attempt.js';
 import { CphError } from './errors.js';
 import { runCommand, tryRunCommand } from './exec.js';
-import type { WorktreeInfo } from './orca.js';
+import { localPath, type WorktreeInfo } from './orca.js';
 
 export interface GitContext {
   /** The branch the Attempt forked from and its merge-base SHA. */
@@ -46,6 +46,34 @@ export function readGitContext(
 /** The commit checked out in `cwd`, or null when git can't say. */
 export function readHead(cwd: string, env: NodeJS.ProcessEnv): string | null {
   return tryRunCommand('git', ['rev-parse', 'HEAD'], { cwd, env })?.stdout.trim() || null;
+}
+
+/** The error class a launch path refuses with, so `git.ts` can throw it without importing that path. */
+export type RefusalClass = new (message: string) => Error;
+
+/**
+ * Refuses, with `Refusal`, a launch that would cut a worktree from a Project whose main worktree
+ * (as Orca spells it) has no commit yet: Orca has no base to cut from, and with a prompt it hides
+ * that behind a generic "could not confirm the launch outcome". Every launch that creates a
+ * worktree calls this before it writes a pending launch or calls Orca. A main worktree git can't
+ * read at all is left for Orca to report.
+ */
+export function requireFirstCommit(
+  repo: string,
+  mainWorktree: string | null,
+  env: NodeJS.ProcessEnv,
+  Refusal: RefusalClass,
+): void {
+  if (mainWorktree === null) {
+    return;
+  }
+  const options = { cwd: localPath(mainWorktree), env };
+  if (tryRunCommand('git', ['rev-parse', '--git-dir'], options) === null) {
+    return;
+  }
+  if (tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], options) === null) {
+    throw new Refusal(`${repo} has no commits yet: push a first commit, then retry.`);
+  }
 }
 
 /** Whether `path` is still the top folder of a git worktree. */

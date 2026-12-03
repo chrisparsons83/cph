@@ -1,9 +1,9 @@
 import { canonical, normalizeNote } from './attempt.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
-import { isWorktreeRoot, trackedChanges } from './git.js';
+import { isWorktreeRoot, requireFirstCommit, trackedChanges } from './git.js';
 import { editScoreLabels } from './issues.js';
-import { orcaCommand, readIssue, type IssueSpec } from './orca.js';
+import { orcaCommand, readIssue, type IssueSpec, type Project } from './orca.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
   writePendingLaunch,
@@ -57,7 +57,7 @@ export interface LaunchOptions {
    * The project's Orca repo, for a launch made outside the project's own checkout (the page).
    * Orca is then told which repo to create the worktree in, and to show it.
    */
-  orcaRepoId?: string;
+  orcaProject?: Pick<Project, 'id' | 'path'>;
   /** Write a Size or Verifiable value given for a missing label back to the issue as a label. */
   writeBackLabels?: boolean;
   /** Called with the preview before anything is written or launched, so a caller can show it first. */
@@ -103,6 +103,12 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   const worktree = handoffWorktree(request, store, options.env);
   const worktreeKey = worktree === null ? null : canonical(worktree);
   const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
+  if (worktree === null) {
+    // Outside the project's checkout, its main worktree is the one Orca names; inside, it is here.
+    // A Project Orca gives no path for has nothing to read, rather than this process's checkout.
+    const mainWorktree = options.orcaProject === undefined ? options.cwd : options.orcaProject.path;
+    requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
+  }
   // A second tab in the same worktree would find no record of its own and run unrouted.
   if (
     worktreeKey !== null &&
@@ -151,7 +157,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     runCommand(
       orcaCommand(options.env),
       worktree === null
-        ? worktreeCreateArgs(request, chosen.route, prompt, options.orcaRepoId)
+        ? worktreeCreateArgs(request, chosen.route, prompt, options.orcaProject?.id)
         : agentLaunchArgs(chosen.route, worktree, prompt),
       { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
     );

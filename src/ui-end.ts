@@ -98,7 +98,7 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
 
   const { request, result } = escalateAndEnd(
     store,
-    { ...context, orcaRepoId: ticketProject.id },
+    { ...context, orcaProject: ticketProject },
     attempt,
     { to: to ?? null, note: normalizeNote(note) },
     'page',

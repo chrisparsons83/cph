@@ -136,7 +136,7 @@ export function launchFromPage(body: unknown, context: Context): PageLaunchResul
   }
 
   const { launch } = refusalsAsBadRequest(() =>
-    planAndLaunch(request, { ...context, orcaRepoId: project.id, writeBackLabels: true }),
+    planAndLaunch(request, { ...context, orcaProject: project, writeBackLabels: true }),
   );
   return {
     key: launch.key,

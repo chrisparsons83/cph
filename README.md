@@ -53,10 +53,12 @@ GitHub, its `map`/`spec` badge, its open Planning session and how many of its su
 closed. In the group, each Ticket under it has its full card and each Wayfinder ticket (a sub-issue
 labelled `wayfinder:*` itself; an unlabelled sub-issue of a map is an ordinary Ticket) a slim row
 with **Grill**. The group's **Frontier** comes first: Wayfinder tickets and Ready Tickets with every
-blocker closed and no Planning session open. A child with an open blocker is dimmed, says
-`blocked by #n`, and can't be Grilled or Implemented. **All** leaves out Merged Tickets; select
-**Merged** on the rail to see them. The rail never counts Wayfinder tickets, and narrowing it to a
-stage hides them and every group with no Ticket in that stage.
+blocker closed and no Planning session open. The Frontier and then the rest each follow GitHub's
+sub-issue order (read for every shown container in one `gh api graphql` call; reorder sub-issues in
+GitHub), with any child whose place can't be read last, by number. A child with an open blocker is
+dimmed, says `blocked by #n`, and can't be Grilled or Implemented. **All** leaves out Merged Tickets;
+select **Merged** on the rail to see them. The rail never counts Wayfinder tickets, and narrowing it
+to a stage hides them and every group with no Ticket in that stage.
 
 A card's button opens the same forms as the In flight list and the **Recent** page. Where
 Escalate or Review is refused, the action is disabled and the card says why. The board header
@@ -205,11 +207,18 @@ worktree with `orca-ide agent launch --worktree path:<main worktree> --surface t
 `--name diagnose-N` and `/diagnose-to-ticket N`, recorded as a `diagnose` session; that skill is
 installed outside this repo, and ends with the issue labelled `ready-for-agent` with a score, or
 `needs-info`. **Send to wayfinder** creates a worktree
-linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder N`; it is recorded as a
-`wayfinder` session, and changes no labels and no issue body, leaving the skill to chart the map
-and link the issue. **Triage queue** on the board's toolbar opens `/triage` for the whole queue.
+linked to the issue (`--issue N --name wayfinder-N`) and starts `/wayfinder` with a prompt telling
+it to chart a new map from #N, with #N itself becoming the map (labelled `wayfinder:map`, its
+triage labels gone, its body rewritten to the map template with the original text under Notes),
+never a bare `/wayfinder N`, which the skill reads as working through an existing map. It is
+recorded as a `wayfinder` session; cph itself changes no labels and no issue body. **Triage queue** on the board's toolbar opens `/triage` for the whole queue.
 **Grill**, on each open Wayfinder ticket's row under its map on the board, is the wayfinder skill's own grill: it creates a worktree for the ticket
 with `--issue <ticket>` and the prompt `/wayfinder <map> <ticket>`.
+
+Every launch that creates a worktree (Grill, Diagnose, Send to wayfinder, a wayfinder Grill,
+Implement in a new worktree and Retro) is refused with `<owner/repo> has no commits yet: push a
+first commit, then retry.` while the Project's main worktree has no commit, before any pending
+launch is written or Orca is called: Orca has no base to cut the worktree from. Triage still runs.
 
 The pending launch is keyed `owner/repo#<issue>` for a session about one issue (a Ticket or a
 Wayfinder ticket) and `worktree:<path>` otherwise (Orca's WSL UNC paths are read as their

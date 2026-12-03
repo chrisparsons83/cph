@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
 
@@ -204,9 +204,9 @@ test('the wrapper runs a Send to wayfinder as a Planning session, never an Attem
   t.after(() => env.cleanup());
   addProject(env);
   env.setWorktree({ linkedIssue: 5 });
-  await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 5 });
+  const { prompt } = await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 5 });
 
-  const result = await env.runWrapper({ args: ['--prefill', '/wayfinder 5'], endMenuKeys: [] });
+  const result = await env.runWrapper({ args: ['--prefill', String(prompt)], endMenuKeys: [] });
 
   assert.equal(result.code, 0, result.output);
   assert.doesNotMatch(result.output, /\[d\]one/);
@@ -350,14 +350,25 @@ test('the wrapper runs a Diagnose as a Planning session, never an Attempt, and t
   assert.deepEqual(started?.['route'], { ...PLANNING, harnessVersion: '2.1.328' });
 });
 
-test('the Send to wayfinder button starts /wayfinder N in a fresh worktree linked to the issue and changes nothing', async (t) => {
+test('the Send to wayfinder button charts the issue as a new map in a fresh worktree linked to it, and cph itself changes nothing', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   addProject(env);
 
   const result = await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 7 });
 
-  assert.deepEqual(result, { kind: 'wayfinder', repo: 'acme/widgets', issue: 7, route: PLANNING, prompt: '/wayfinder 7' });
+  const prompt = String(result['prompt']);
+  assert.notEqual(prompt, '/wayfinder 7', 'a bare number tells the skill to work through an existing map');
+  assert.match(prompt, /^\/wayfinder /);
+  assert.match(prompt, /chart a new map from #7/i);
+  assert.match(prompt, /#7 itself becoming the map/i);
+  assert.match(prompt, /wayfinder:map/);
+  assert.match(prompt, /needs-triage/);
+  assert.match(prompt, /Notes/);
+  assert.deepEqual(
+    { ...result, prompt: null },
+    { kind: 'wayfinder', repo: 'acme/widgets', issue: 7, route: PLANNING, prompt: null },
+  );
   assert.deepEqual(orcaCalls(env, 'worktree', 'create').map((call) => call.argv), [
     [
       'worktree',
@@ -375,14 +386,53 @@ test('the Send to wayfinder button starts /wayfinder N in a fresh worktree linke
       '--surface',
       'terminal',
       '--prompt',
-      '/wayfinder 7',
+      prompt,
     ],
   ]);
   const [pending] = env.readPendingLaunches();
   assert.equal(pending?.['kind'], 'wayfinder');
   assert.equal(pending?.['issue'], 7);
+  assert.equal(pending?.['prompt'], prompt);
   assert.equal(pending?.['key'], 'acme/widgets#7');
   assert.deepEqual(env.logs('gh').filter((call) => call.argv.some((arg) => arg === 'edit' || arg === 'issue')), [], 'no label or body is written');
+});
+
+test('in a Project with no commits, every Planning launch that would create a worktree is refused before Orca is called', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  setWidgetsProject(env, unbornRepo(env));
+
+  const ui = await env.startUi();
+  for (const body of [
+    { button: 'grill', repo: 'acme/widgets', map: 1, issue: 5 },
+    { button: 'grill-issue', repo: 'acme/widgets', issue: 7 },
+    { button: 'diagnose', repo: 'acme/widgets', issue: 7 },
+    { button: 'wayfinder', repo: 'acme/widgets', issue: 7 },
+  ]) {
+    const result = await ui.postJson('api/planning', body);
+    assert.equal(result.status, 400, `${JSON.stringify(body)}: ${JSON.stringify(result.body)}`);
+    assert.match(
+      JSON.stringify(result.body),
+      /acme\/widgets has no commits yet: push a first commit, then retry\./,
+      JSON.stringify(body),
+    );
+  }
+  await ui.stop();
+  assert.deepEqual(env.logs('orca-ide').filter((call) => call.argv[0] !== 'repo'), [], 'Orca is never asked to launch');
+  assert.deepEqual(env.readPendingLaunches(), []);
+});
+
+test('Triage still launches in a Project with no commits, since it creates no worktree', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const path = unbornRepo(env);
+  setWidgetsProject(env, path);
+
+  const result = await launchPlanning(env, { button: 'triage', repo: 'acme/widgets', issue: 7 });
+
+  assert.equal(result['prompt'], '/triage 7');
+  const argv = orcaCalls(env, 'agent', 'launch')[0]?.argv ?? [];
+  assert.equal(argv[argv.indexOf('--worktree') + 1], `path:${path}`);
 });
 
 test('a second Plan action is refused while a Planning session is open for the Ticket', async (t) => {
@@ -407,7 +457,7 @@ test('a second Plan action is refused while a Planning session is open for the T
   // Once the session ends the same Ticket can be planned again.
   append(env, 'session.ended', at(30), { session: 'ses_open', via: 'exit', exitCode: 0 });
   const again = await launchPlanning(env, { button: 'wayfinder', repo: 'acme/widgets', issue: 7 });
-  assert.equal(again['prompt'], '/wayfinder 7');
+  assert.equal(again['kind'], 'wayfinder');
 });
 
 test('a second Plan action is refused while any launch for the Ticket waits for its tab', async (t) => {
