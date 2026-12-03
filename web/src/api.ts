@@ -2,6 +2,7 @@ import type { Board, TicketDetail } from '../../src/board.ts';
 import type { IssueContent } from '../../src/issues.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
+import type { QuotaReadout } from '../../src/quota.ts';
 import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
 import type { VersionStatus } from '../../src/ui-update.ts';
@@ -42,6 +43,7 @@ export type {
   Project,
   ReviewPick,
 };
+export type { HeadroomLevel, QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
 export type { BoardCard, BoardChild, BoardContainer, BoardPr, BoardPrLink, BoardTicket, LastOutcome, TicketAttempt, TicketCost, TicketDetail, TicketPlanningSession, TicketReview } from '../../src/board.ts';
@@ -201,6 +203,16 @@ export function markAttempt(request: PageMarkRequest): Promise<PageMarkResult> {
 export const gradingQuery = {
   queryKey: ['grading'],
   queryFn: () => getJson<GradingStatus>('/api/grading'),
+};
+
+/** How often the header rereads the Claude quota. */
+const QUOTA_POLL_MS = 60_000;
+
+/** The header's quota readout; null with no quota samples, which hides it. */
+export const quotaQuery = {
+  queryKey: ['quota'],
+  queryFn: () => getJson<{ readout: QuotaReadout | null }>('/api/quota'),
+  refetchInterval: QUOTA_POLL_MS,
 };
 
 /** How often the page asks which build `cph ui` is serving. */

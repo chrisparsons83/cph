@@ -224,13 +224,21 @@ plus a hint to consider a Claude Tier when Headroom is above `headroom.hintAbove
 is within `headroom.hintWithinHours`. Quota left at a reset is wasted, so that is when a Claude
 Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 
+Every page's header shows the Claude quota: a meter, `% left` and the time to reset for the 5h
+and 7d windows, the same Headroom the status bar shows (`~` marks an estimate), reread every
+minute. Under 25% Headroom a window turns amber and under 10% red; the 7d window is highlighted
+when the launch hint above would fire. A window whose reset passed since the last sample says
+so instead of claiming a full window, and a newest sample over 15 minutes old adds `as of … ago`.
+With no quota samples the readout is hidden. `GET /api/quota` serves it (`{ readout: null }`
+with no samples).
+
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/board?repo=owner/repo` (every Ticket with its stage, plus the containers; collects
 nothing), `POST /api/board/refresh` (`{ repo }`: collects that Project, then answers with the
 board), `GET /api/ticket?repo=&issue=` (one Ticket's whole Attempt, Review and PR history, with
 `onBoard` and a null `stage` when the board no longer shows it, and the `map` a Wayfinder ticket
 sits under; a map or spec answers 404),
-`GET /api/in-flight`, `GET /api/recent`,
+`GET /api/in-flight`, `GET /api/recent`, `GET /api/quota`,
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
 `POST /api/planning` (`{ button: grill|grill-issue|triage|diagnose|wayfinder, repo, issue?, map? }`),

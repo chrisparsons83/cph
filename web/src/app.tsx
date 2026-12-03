@@ -21,6 +21,7 @@ import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard } from './board.tsx';
 import { IdeaPage } from './idea.tsx';
 import { cn } from './lib/utils.ts';
+import { QuotaReadout } from './quota-readout.tsx';
 import { ReportView } from './report.tsx';
 import { RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
@@ -173,6 +174,7 @@ function Layout() {
           <NavLink to="/recent">Recent</NavLink>
           <NavLink to="/report">Report</NavLink>
         </nav>
+        <QuotaReadout />
         <div className="w-full sm:ml-auto sm:w-auto">
           <ProjectPicker />
         </div>

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type { QuotaReadout } from '../../src/quota.ts';
 import type { VersionStatus } from '../../src/ui-update.ts';
 
 import { registerDom, unregisterDom } from './dom.ts';
@@ -682,6 +683,16 @@ function board(asOf: string | null) {
 /** What /api/version answers; left null, it isn't stubbed, as for a page with no supervisor. */
 let versionStatus: VersionStatus | null = null;
 
+/** What /api/quota answers: null, as with no quota samples, unless a test sets it. */
+let quotaReadout: QuotaReadout | null = null;
+
+/** Answers that tests change as they run, read when the page asks. */
+const LIVE_STUBS: Record<string, () => unknown> = {
+  '/api/grading': () => grading,
+  '/api/version': () => versionStatus ?? undefined,
+  '/api/quota': () => ({ readout: quotaReadout }),
+};
+
 /** Paths the page fetched with GET, in order. */
 const fetched: string[] = [];
 
@@ -745,7 +756,8 @@ before(() => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     fetched.push(path);
-    const body = path === '/api/grading' ? grading : path === '/api/version' ? (versionStatus ?? undefined) : STUB_API[path];
+    const live = LIVE_STUBS[path];
+    const body = live === undefined ? STUB_API[path] : live();
     return new Response(JSON.stringify(body ?? { error: `no stub for ${path}` }), {
       status: body === undefined ? 404 : 200,
       headers: { 'content-type': 'application/json' },
@@ -2476,4 +2488,81 @@ test('an open page shows a failed update in one line and reloads once cph ui res
   await act(async () => root.unmount());
   container.remove();
   versionStatus = null;
+});
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** The header's quota readout once it has rendered, and each window's row text. */
+async function quotaRows(container: HTMLElement): Promise<{ readout: Element; rows: Record<string, Element> }> {
+  await until(() => container.querySelector('header [aria-label="Claude quota"]') !== null, 'the quota readout shows');
+  const readout = container.querySelector('header [aria-label="Claude quota"]')!;
+  const rows = Object.fromEntries([...readout.querySelectorAll('[data-window]')].map((row) => [row.getAttribute('data-window'), row]));
+  return { readout, rows };
+}
+
+const words = (element: Element | null | undefined): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+test("every page's header shows each window's Headroom meter, % left and reset, with the exact reset in a tooltip", async (t) => {
+  t.after(() => (quotaReadout = null));
+  const now = Date.now();
+  const fiveReset = new Date(now + 2 * HOUR + 14 * MINUTE + 30_000).toISOString();
+  const sevenReset = new Date(now + 76 * HOUR + 30_000).toISOString();
+  quotaReadout = {
+    sampledAt: new Date(now - 40 * MINUTE).toISOString(),
+    outdated: true,
+    fiveHour: { level: 'low', headroomPct: 18.4, estimate: true, resetsAt: fiveReset },
+    sevenDay: { level: 'waste', headroomPct: 72, estimate: false, resetsAt: sevenReset },
+  };
+  for (const [path, ready] of [['/recent', 'Ended Attempts'], ['/projects/acme/widgets', '#4 Add the knob']] as const) {
+    const page = await renderAt(path, ready);
+    const { readout, rows } = await quotaRows(page.container);
+    assert.equal(readout.previousElementSibling?.getAttribute('aria-label'), 'Primary', 'the readout follows the primary nav');
+
+    assert.equal(words(rows['5h']), '5h ~18.4% left resets in 2h 14m');
+    assert.equal(words(rows['7d']), '7d 72% left resets in 3d 4h');
+    const meters = [...readout.querySelectorAll('[role="meter"]')];
+    assert.deepEqual(
+      meters.map((meter) => [meter.getAttribute('aria-label'), meter.getAttribute('aria-valuenow'), meter.getAttribute('aria-valuemin'), meter.getAttribute('aria-valuemax')]),
+      [
+        ['5h Headroom', '18.4', '0', '100'],
+        ['7d Headroom', '72', '0', '100'],
+      ],
+    );
+    assert.equal(readout.querySelector('[data-window="5h"] [data-reset]')?.getAttribute('title'), new Date(fiveReset).toLocaleString());
+    assert.match(rows['7d']!.querySelector('[data-headroom]')?.getAttribute('title') ?? '', /consider a Claude Tier/);
+    assert.match(words(readout), /as of 40m ago/);
+    await page.unmount();
+  }
+});
+
+test('a window whose reset passed since the last sample says so with a muted bar, not a percentage; a fresh sample has no "as of"', async (t) => {
+  t.after(() => (quotaReadout = null));
+  const now = Date.now();
+  quotaReadout = {
+    sampledAt: new Date(now - 2 * HOUR).toISOString(),
+    outdated: false,
+    fiveHour: { level: 'stale', resetsAt: new Date(now - HOUR).toISOString() },
+    sevenDay: { level: 'critical', headroomPct: 6, estimate: false, resetsAt: new Date(now + 5 * HOUR + 30_000).toISOString() },
+  };
+  const page = await renderAt('/recent', 'Ended Attempts');
+  const { readout, rows } = await quotaRows(page.container);
+  assert.equal(words(rows['5h']), '5h reset 1h ago, no reading since');
+  assert.equal(rows['5h']!.querySelector('[role="meter"]'), null);
+  assert.equal(words(rows['7d']), '7d 6% left resets in 5h 0m');
+  assert.doesNotMatch(words(readout), /as of/);
+  await page.unmount();
+});
+
+test('with no quota samples the header shows no readout, and the readout is read again every minute', async () => {
+  const { quotaQuery } = await import('../src/api.ts');
+  assert.equal(quotaQuery.refetchInterval, 60_000);
+
+  const before = fetched.filter((path) => path === '/api/quota').length;
+  const page = await renderAt('/recent', 'Ended Attempts');
+  await until(() => fetched.filter((path) => path === '/api/quota').length > before, 'the quota was read');
+  await page.act(() => undefined);
+  assert.ok(page.container.querySelector('header nav[aria-label="Primary"]'), 'the header rendered');
+  assert.equal(page.container.querySelector('[aria-label="Claude quota"]'), null);
+  await page.unmount();
 });
