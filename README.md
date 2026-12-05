@@ -636,7 +636,8 @@ pnpm test        # builds, then runs the CLI suite and the front-end tests
 pnpm typecheck
 ```
 
-CI (`.github/workflows/check.yml`) runs `pnpm typecheck` and `pnpm test` on every PR and every push to `main`.
+CI (`.github/workflows/check.yml`) runs `pnpm typecheck` and `pnpm test` on every PR and every push
+to `main`.
 
 Both test suites run through `scripts/capped 3G -- <cmd…>`, which puts the run in a 3G scope inside
 `cph.slice` (or warns and runs it directly without systemd), with a 15-second per-test timeout. The

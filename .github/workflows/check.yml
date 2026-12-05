@@ -22,5 +22,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      # Builds first, then runs the CLI suite and the web suite.
       - run: pnpm test
