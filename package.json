@@ -5,6 +5,7 @@
   "engines": {
     "node": ">=24"
   },
+  "packageManager": "pnpm@12.5.1",
   "type": "module",
   "bin": {
     "cph": "./dist/cli.js",
