@@ -552,7 +552,9 @@ export function createTestEnv(): TestEnv {
       for (const server of servers) {
         server.kill();
       }
-      rmSync(root, { recursive: true, force: true });
+      // kill() doesn't wait: a server still shutting down can write under root mid-removal
+      // (ENOTEMPTY), so let rmSync retry until it has gone.
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     },
   };
 }
