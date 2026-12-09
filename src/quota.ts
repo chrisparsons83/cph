@@ -17,12 +17,6 @@ export type QuotaWindow = 'fiveHour' | 'sevenDay';
 
 const QUOTA_WINDOWS: readonly QuotaWindow[] = ['fiveHour', 'sevenDay'];
 
-/** How long each window lasts, from one reset to the next. */
-const WINDOW_MS: Record<QuotaWindow, number> = {
-  fiveHour: 5 * 60 * 60 * 1000,
-  sevenDay: 7 * 24 * 60 * 60 * 1000,
-};
-
 /** One value per quota window; a window with nothing to say is null. */
 export type PerWindow<T> = { [W in QuotaWindow]: T | null };
 
@@ -358,8 +352,8 @@ export type WindowReadout =
       estimate: boolean;
       /** Pace: the percentage of the window's time still to run. */
       pacePct: number;
-      /** The launch view's hint would hold: this quota goes to waste unless a Claude Tier runs. */
-      waste: boolean;
+      /** The launch view's hint would hold: this quota will go unused unless a Claude Tier runs. */
+      willGoUnused: boolean;
       resetsAt: string;
     };
 
@@ -389,21 +383,22 @@ export function quotaReadout(samples: readonly QuotaSample[], config: HeadroomCo
     if (!(msToReset > 0)) return { level: 'stale', resetsAt: reading.resetsAt };
     const used = shownUsed(rates, window, reading, now);
     const headroomPct = used.estimate ? roundDecimal(100 - used.pct) : Math.max(0, 100 - used.pct);
-    const pacePct = Math.min(100, (msToReset * 100) / WINDOW_MS[window]);
-    // `waste` reads the sample's Headroom, as `headroomNote` does, so the header and the launch
-    // view's hint never disagree.
-    const waste =
+    const pacePct = Math.min(100, (msToReset * 100) / WINDOW_LENGTH_MS[window]);
+    // `willGoUnused` reads the sample's Headroom, as `headroomNote` does, so the header and the
+    // launch view's hint never disagree.
+    const willGoUnused =
       window === 'sevenDay' && goesToWaste(Math.max(0, 100 - reading.usedPct), msToReset / (60 * 60 * 1000), config);
-    return { level: headroomLevel(headroomPct, pacePct), headroomPct, estimate: used.estimate, pacePct, waste, resetsAt: reading.resetsAt };
+    return { level: headroomLevel(headroomPct, pacePct), headroomPct, estimate: used.estimate, pacePct, willGoUnused, resetsAt: reading.resetsAt };
   };
-  const five = windowReadout('fiveHour');
-  const fiveHour = five !== null && five.level !== 'stale' && five.headroomPct <= FIVE_HOUR_SHOWN_AT_PCT ? five : null;
+  const fiveHour = windowReadout('fiveHour');
+  const shownFiveHour =
+    fiveHour !== null && fiveHour.level !== 'stale' && fiveHour.headroomPct <= FIVE_HOUR_SHOWN_AT_PCT ? fiveHour : null;
   const sevenDay = windowReadout('sevenDay');
-  if (fiveHour === null && sevenDay === null) return null;
+  if (shownFiveHour === null && sevenDay === null) return null;
   return {
     sampledAt: latest.timestamp,
     outdated: now.getTime() - Date.parse(latest.timestamp) > OUTDATED_AFTER_MS,
-    fiveHour,
+    fiveHour: shownFiveHour,
     sevenDay,
   };
 }

@@ -51,7 +51,7 @@ function WindowRow({ label, view, now }: { label: string; view: WindowReadout; n
   }
   const left = view.estimate ? `~${view.headroomPct.toFixed(1)}` : String(view.headroomPct);
   const pace = `pace: ${Math.round(view.pacePct)}% left`;
-  const aheadTip = view.waste
+  const aheadTip = view.willGoUnused
     ? `${label} Headroom will go unused before it resets - consider a Claude Tier`
     : `room to spare: ${Math.round(view.headroomPct - view.pacePct)} points over pace`;
   return (

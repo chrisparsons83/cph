@@ -46,10 +46,16 @@ function statusBar(samples: QuotaSample[]): Record<string, string> {
   return Object.fromEntries(line.split(' · ').map((part) => part.replace('%', '').split(' ') as [string, string]));
 }
 
-/** The Headroom a readout window shows, as the page labels it, or null when it shows none. */
-function shown(readout: ReturnType<typeof quotaReadout>, window: 'fiveHour' | 'sevenDay'): string | null {
+/** A readout's window that has a Headroom to show: neither missing nor stale. */
+function liveWindow(readout: ReturnType<typeof quotaReadout>, window: 'fiveHour' | 'sevenDay') {
   const view = readout?.[window];
-  if (view === null || view === undefined || view.level === 'stale') return null;
+  assert.ok(view && view.level !== 'stale');
+  return view;
+}
+
+/** The Headroom a readout window shows, as the page labels it. */
+function shown(readout: ReturnType<typeof quotaReadout>, window: 'fiveHour' | 'sevenDay'): string {
+  const view = liveWindow(readout, window);
   return view.estimate ? `~${view.headroomPct.toFixed(1)}` : String(view.headroomPct);
 }
 
@@ -79,9 +85,7 @@ function sevenDayResetIn(hours: number): string {
 /** The 7d row with this much Headroom, read when this share of the window is still to run. */
 function sevenDayAt(headroomPct: number, pacePct: number) {
   const reading = seven(100 - headroomPct, sevenDayResetIn((7 * 24 * pacePct) / 100));
-  const view = quotaReadout([sample(0, null, reading)], HEADROOM, at(0))?.sevenDay;
-  assert.ok(view && view.level !== 'stale');
-  return view;
+  return liveWindow(quotaReadout([sample(0, null, reading)], HEADROOM, at(0)), 'sevenDay');
 }
 
 test('a window is critical under 10% Headroom, whatever its Pace', () => {
@@ -99,25 +103,24 @@ test('a window is behind or ahead when its Headroom is more than 10 points from 
   assert.equal(sevenDayAt(54, 43).level, 'ahead');
 });
 
-test('the 7d window is flagged as waste when Headroom is above the hint threshold and the reset is close, as for the launch hint', () => {
-  const waste = (usedPct: number, hours: number) => {
-    const view = quotaReadout([sample(0, null, seven(usedPct, sevenDayResetIn(hours)))], HEADROOM, at(1))?.sevenDay;
-    assert.ok(view && view.level === 'ahead');
-    return view.waste;
+test('the 7d window is flagged as going unused when Headroom is above the hint threshold and the reset is close, as for the launch hint', () => {
+  const willGoUnused = (usedPct: number, hours: number) => {
+    const readout = quotaReadout([sample(0, null, seven(usedPct, sevenDayResetIn(hours)))], HEADROOM, at(1));
+    const view = liveWindow(readout, 'sevenDay');
+    assert.equal(view.level, 'ahead');
+    return view.willGoUnused;
   };
-  assert.equal(waste(40, 20), true);
-  assert.equal(waste(50, 20), false, 'at the threshold is not above it');
-  assert.equal(waste(40, 30), false, 'the reset is too far off');
+  assert.equal(willGoUnused(40, 20), true);
+  assert.equal(willGoUnused(50, 20), false, 'at the threshold is not above it');
+  assert.equal(willGoUnused(40, 30), false, 'the reset is too far off');
 });
 
-test('waste reads the same Headroom as the launch hint, even when the shown one rounds to the threshold', () => {
+test('going unused reads the same Headroom as the launch hint, even when the shown one rounds to the threshold', () => {
   const samples = [sample(0, null, seven(49.6, sevenDayResetIn(10)))];
   assert.equal(headroomNote(samples, HEADROOM, at(1))?.hint, true);
   const readout = quotaReadout(samples, HEADROOM, at(1));
   assert.equal(shown(readout, 'sevenDay'), '50');
-  const view = readout?.sevenDay;
-  assert.ok(view && view.level !== 'stale');
-  assert.equal(view.waste, true);
+  assert.equal(liveWindow(readout, 'sevenDay').willGoUnused, true);
 });
 
 test('a window whose reset passed after its last sample is stale, before any Headroom level, and shows no Headroom', () => {
@@ -145,16 +148,10 @@ test('with only a 5h window, and that one hidden, there is no readout', () => {
   assert.equal(quotaReadout([sample(0, five(10), null)], HEADROOM, at(1)), null);
 });
 
-/** A window's Pace, or null when its row is missing or stale. */
-function pace(readout: ReturnType<typeof quotaReadout>, window: 'fiveHour' | 'sevenDay'): number | null {
-  const view = readout?.[window];
-  return view === null || view === undefined || view.level === 'stale' ? null : view.pacePct;
-}
-
 test("a window's Pace is the share of its time still to run, as of now", () => {
   const readout = quotaReadout([sample(0, five(95, at(150).toISOString()), seven(50, at(3 * 24 * 60).toISOString()))], HEADROOM, at(0));
-  assert.equal(pace(readout, 'sevenDay')?.toFixed(1), '42.9', '3 of 7 days');
-  assert.equal(pace(readout, 'fiveHour'), 50, '2.5 of 5 hours');
+  assert.equal(liveWindow(readout, 'sevenDay').pacePct.toFixed(1), '42.9', '3 of 7 days');
+  assert.equal(liveWindow(readout, 'fiveHour').pacePct, 50, '2.5 of 5 hours');
 });
 
 test('a newest sample more than 15 minutes old is outdated, and a fresher one is not', () => {
