@@ -323,17 +323,20 @@ export function headroomNote(
 
 /**
  * How a window's Headroom reads on the page, checked in this order: `stale` once its reset has
- * passed since the last sample, then `critical` and `low` by Headroom, then `waste` (7d only) by
- * the same rule as `HeadroomNote.hint`, else `ok`.
+ * passed since the last sample, then `critical` by Headroom alone, then `behind` or `ahead` when
+ * Headroom is well under or over Pace, else `onPace`.
  */
-export type QuotaLevel = 'stale' | 'critical' | 'low' | 'waste' | 'ok';
+export type QuotaLevel = 'stale' | 'critical' | 'behind' | 'ahead' | 'onPace';
 
 /** The levels of a window with a Headroom to show: every one but `stale`. */
 export type HeadroomLevel = Exclude<QuotaLevel, 'stale'>;
 
-/** Below this much Headroom a window is critical, and below the next, low. Display only, so not config. */
+/** Below this much Headroom a window is critical. Display only, so not config. */
 const CRITICAL_HEADROOM_PCT = 10;
-const LOW_HEADROOM_PCT = 25;
+/** More than this many points from Pace is behind or ahead of it. Display only, so not config. */
+const PACE_MARGIN_PCT = 10;
+/** The 5h row shows only with this much Headroom or less: until then it needs no attention. */
+const FIVE_HOUR_SHOWN_AT_PCT = 10;
 
 /**
  * One window as the page's header shows it. A stale window has no Headroom: spend outside
@@ -347,10 +350,17 @@ export type WindowReadout =
       headroomPct: number;
       /** Fitted from a rate, as the status bar marks with `~`. */
       estimate: boolean;
+      /** Pace: the percentage of the window's time still to run. */
+      pacePct: number;
+      /** The launch view's hint would hold: this quota will go unused unless a Claude Tier runs. */
+      willGoUnused: boolean;
       resetsAt: string;
     };
 
-/** The quota readout of the page's header; null with no sample to read. */
+/**
+ * The quota readout of the page's header; null with no window to show. A window is null when the
+ * newest sample lacks it, and the 5h also until it is nearly spent or once it is stale.
+ */
 export interface QuotaReadout extends PerWindow<WindowReadout> {
   /** When the newest sample was taken. */
   sampledAt: string;
@@ -361,10 +371,10 @@ export interface QuotaReadout extends PerWindow<WindowReadout> {
 /** A newest sample older than this gets an `as of … ago` on the page. */
 const OUTDATED_AFTER_MS = 15 * 60 * 1000;
 
-/** Each window's Headroom, reset and level as of `now`, from the newest sample at or before it. */
+/** Each shown window's Headroom, Pace, reset and level as of `now`, from the newest sample at or before it. */
 export function quotaReadout(samples: readonly QuotaSample[], config: HeadroomConfig, now: Date): QuotaReadout | null {
   const latest = latestAtOrBefore(samples, now.getTime());
-  if (latest === undefined || (latest.fiveHour === null && latest.sevenDay === null)) return null;
+  if (latest === undefined) return null;
   const rates = fitQuota(samples);
   const windowReadout = (window: QuotaWindow): WindowReadout | null => {
     const reading = latest[window];
@@ -373,24 +383,31 @@ export function quotaReadout(samples: readonly QuotaSample[], config: HeadroomCo
     if (!(msToReset > 0)) return { level: 'stale', resetsAt: reading.resetsAt };
     const used = shownUsed(rates, window, reading, now);
     const headroomPct = used.estimate ? roundDecimal(100 - used.pct) : Math.max(0, 100 - used.pct);
-    // `waste` reads the sample's Headroom, as `headroomNote` does, so the header and the launch
-    // view's hint never disagree.
-    const level =
-      headroomPct < CRITICAL_HEADROOM_PCT
-        ? 'critical'
-        : headroomPct < LOW_HEADROOM_PCT
-          ? 'low'
-          : window === 'sevenDay' && goesToWaste(Math.max(0, 100 - reading.usedPct), msToReset / (60 * 60 * 1000), config)
-            ? 'waste'
-            : 'ok';
-    return { level, headroomPct, estimate: used.estimate, resetsAt: reading.resetsAt };
+    const pacePct = Math.min(100, (msToReset * 100) / WINDOW_LENGTH_MS[window]);
+    // `willGoUnused` reads the sample's Headroom, as `headroomNote` does, so the header and the
+    // launch view's hint never disagree.
+    const willGoUnused =
+      window === 'sevenDay' && goesToWaste(Math.max(0, 100 - reading.usedPct), msToReset / (60 * 60 * 1000), config);
+    return { level: headroomLevel(headroomPct, pacePct), headroomPct, estimate: used.estimate, pacePct, willGoUnused, resetsAt: reading.resetsAt };
   };
+  const fiveHour = windowReadout('fiveHour');
+  const shownFiveHour =
+    fiveHour !== null && fiveHour.level !== 'stale' && fiveHour.headroomPct <= FIVE_HOUR_SHOWN_AT_PCT ? fiveHour : null;
+  const sevenDay = windowReadout('sevenDay');
+  if (shownFiveHour === null && sevenDay === null) return null;
   return {
     sampledAt: latest.timestamp,
     outdated: now.getTime() - Date.parse(latest.timestamp) > OUTDATED_AFTER_MS,
-    fiveHour: windowReadout('fiveHour'),
-    sevenDay: windowReadout('sevenDay'),
+    fiveHour: shownFiveHour,
+    sevenDay,
   };
+}
+
+function headroomLevel(headroomPct: number, pacePct: number): HeadroomLevel {
+  if (headroomPct < CRITICAL_HEADROOM_PCT) return 'critical';
+  if (headroomPct < pacePct - PACE_MARGIN_PCT) return 'behind';
+  if (headroomPct > pacePct + PACE_MARGIN_PCT) return 'ahead';
+  return 'onPace';
 }
 
 /** 7d Headroom is high and the reset close: unless a Claude Tier runs, the quota goes to waste. */

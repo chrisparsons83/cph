@@ -145,6 +145,10 @@ _Avoid_: Budget, allowance
 One percent of a Claude quota window, the 5-hour or the 7-day. Anthropic reports usage only in whole Quota points.
 _Avoid_: Percent (bare), quota unit
 
+**Pace**:
+The Headroom a quota window would have now if its quota were spent evenly across it: the share of the window's time still to run. Headroom above Pace will partly go unused at the reset; Headroom below it runs out early at that rate.
+_Avoid_: Target, burn rate
+
 **Router**:
 The part that picks the Route for a Ticket's first Attempt, and for a Review. Each has its own rule table.
 _Avoid_: Classifier, dispatcher
