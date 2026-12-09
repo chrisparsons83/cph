@@ -135,6 +135,12 @@ test('the 5h row shows only at 10% Headroom or less, and never when stale', () =
   assert.equal(fiveHourShown(five(97), 5 * 60), false, 'stale');
 });
 
+test("the 5h row goes by the estimate when there is one, not the newest sample's reading", () => {
+  // Another session reports an older, lower reading: the sample says 20% left, the estimate 4.2.
+  const samples = [...TICKED, sample(5, five(80), seven(23), 1, 'b')];
+  assert.equal(shown(quotaReadout(samples, HEADROOM, at(5)), 'fiveHour'), '~4.2');
+});
+
 test('with only a 5h window, and that one hidden, there is no readout', () => {
   assert.equal(quotaReadout([sample(0, five(10), null)], HEADROOM, at(1)), null);
 });
