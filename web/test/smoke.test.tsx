@@ -2580,21 +2580,21 @@ test("every page's header shows each window's Headroom meter, % left and reset, 
   quotaReadout = {
     sampledAt: new Date(now - 40 * MINUTE).toISOString(),
     outdated: true,
-    fiveHour: { level: 'low', headroomPct: 18.4, estimate: true, resetsAt: fiveReset },
-    sevenDay: { level: 'waste', headroomPct: 72, estimate: false, resetsAt: sevenReset },
+    fiveHour: { level: 'critical', headroomPct: 8.4, estimate: true, pacePct: 44.8, waste: false, resetsAt: fiveReset },
+    sevenDay: { level: 'ahead', headroomPct: 72, estimate: false, pacePct: 45.2, waste: true, resetsAt: sevenReset },
   };
   for (const [path, ready] of [['/recent', 'Ended Attempts'], ['/projects/acme/widgets', '#4 Add the knob']] as const) {
     const page = await renderAt(path, ready);
     const { readout, rows } = await quotaRows(page.container);
     assert.equal(readout.previousElementSibling?.getAttribute('aria-label'), 'Primary', 'the readout follows the primary nav');
 
-    assert.equal(words(rows['5h']), '5h ~18.4% left resets in 2h 14m');
+    assert.equal(words(rows['5h']), '5h ~8.4% left resets in 2h 14m');
     assert.equal(words(rows['7d']), '7d 72% left resets in 3d 4h');
     const meters = [...readout.querySelectorAll('[role="meter"]')];
     assert.deepEqual(
       meters.map((meter) => [meter.getAttribute('aria-label'), meter.getAttribute('aria-valuenow'), meter.getAttribute('aria-valuemin'), meter.getAttribute('aria-valuemax')]),
       [
-        ['5h Headroom', '18.4', '0', '100'],
+        ['5h Headroom', '8.4', '0', '100'],
         ['7d Headroom', '72', '0', '100'],
       ],
     );
@@ -2605,20 +2605,56 @@ test("every page's header shows each window's Headroom meter, % left and reset, 
   }
 });
 
+test("a meter marks Pace with a tick that says so on hover and to a screen reader", async (t) => {
+  t.after(() => (quotaReadout = null));
+  const now = Date.now();
+  const resetsAt = new Date(now + 72 * HOUR).toISOString();
+  quotaReadout = {
+    sampledAt: new Date(now).toISOString(),
+    outdated: false,
+    fiveHour: null,
+    sevenDay: { level: 'onPace', headroomPct: 40, estimate: false, pacePct: 42.857, waste: false, resetsAt },
+  };
+  const page = await renderAt('/recent', 'Ended Attempts');
+  const { rows } = await quotaRows(page.container);
+  const tick = found(rows['7d'] as HTMLElement, '[data-pace]');
+  assert.equal((tick as HTMLElement).style.left, '42.857%');
+  assert.equal(tick.getAttribute('title'), 'pace: 43% left');
+  assert.equal(found(rows['7d'] as HTMLElement, '[role="meter"]').getAttribute('aria-valuetext'), '40% left, pace: 43% left');
+  assert.equal(rows['7d']!.querySelector('[data-headroom]')?.getAttribute('title'), null, 'only ahead has a tooltip');
+  await page.unmount();
+});
+
+test('a window ahead of Pace without quota about to go to waste says by how many points', async (t) => {
+  t.after(() => (quotaReadout = null));
+  const now = Date.now();
+  quotaReadout = {
+    sampledAt: new Date(now).toISOString(),
+    outdated: false,
+    fiveHour: null,
+    sevenDay: { level: 'ahead', headroomPct: 70, estimate: false, pacePct: 42.857, waste: false, resetsAt: new Date(now + 72 * HOUR).toISOString() },
+  };
+  const page = await renderAt('/recent', 'Ended Attempts');
+  const { rows } = await quotaRows(page.container);
+  assert.equal(rows['7d']!.querySelector('[data-headroom]')?.getAttribute('title'), 'room to spare: 27 points over pace');
+  await page.unmount();
+});
+
 test('a window whose reset passed since the last sample says so with a muted bar, not a percentage; a fresh sample has no "as of"', async (t) => {
   t.after(() => (quotaReadout = null));
   const now = Date.now();
   quotaReadout = {
     sampledAt: new Date(now - 2 * HOUR).toISOString(),
     outdated: false,
-    fiveHour: { level: 'stale', resetsAt: new Date(now - HOUR).toISOString() },
-    sevenDay: { level: 'critical', headroomPct: 6, estimate: false, resetsAt: new Date(now + 5 * HOUR + 30_000).toISOString() },
+    fiveHour: { level: 'critical', headroomPct: 6, estimate: false, pacePct: 100, waste: false, resetsAt: new Date(now + 5 * HOUR + 30_000).toISOString() },
+    sevenDay: { level: 'stale', resetsAt: new Date(now - HOUR).toISOString() },
   };
   const page = await renderAt('/recent', 'Ended Attempts');
   const { readout, rows } = await quotaRows(page.container);
-  assert.equal(words(rows['5h']), '5h reset 1h ago, no reading since');
-  assert.equal(rows['5h']!.querySelector('[role="meter"]'), null);
-  assert.equal(words(rows['7d']), '7d 6% left resets in 5h 0m');
+  assert.equal(words(rows['7d']), '7d reset 1h ago, no reading since');
+  assert.equal(rows['7d']!.querySelector('[role="meter"]'), null);
+  assert.equal(rows['7d']!.querySelector('[data-pace]'), null, 'a stale row has no Pace tick');
+  assert.equal(words(rows['5h']), '5h 6% left resets in 5h 0m');
   assert.doesNotMatch(words(readout), /as of/);
   await page.unmount();
 });

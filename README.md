@@ -244,13 +244,15 @@ plus a hint to consider a Claude Tier when Headroom is above `headroom.hintAbove
 is within `headroom.hintWithinHours`. Quota left at a reset is wasted, so that is when a Claude
 Attempt costs least. `GET /api/pick` carries it as `headroom` (null otherwise).
 
-Every page's header shows the Claude quota: a meter, `% left` and the time to reset for the 5h
-and 7d windows, the same Headroom the status bar shows (`~` marks an estimate), reread every
-minute. Under 25% Headroom a window turns amber and under 10% red; the 7d window is highlighted
-when the launch hint above would fire. A window whose reset passed since the last sample says
-so instead of claiming a full window, and a newest sample over 15 minutes old adds `as of … ago`.
-With no quota samples the readout is hidden. `GET /api/quota` serves it (`{ readout: null }`
-with no samples).
+Every page's header shows the Claude quota: a meter, `% left` and the time to reset for the 7d
+window, the same Headroom the status bar shows (`~` marks an estimate), reread every minute. The
+5h window shows only at 10% Headroom or less. A tick on each meter marks Pace, the share of the
+window still to run: a window turns amber when its Headroom is more than 10 points under Pace,
+is highlighted when more than 10 points over (the tooltip suggests a Claude Tier when the launch
+hint above would fire), and turns red under 10% Headroom. A 7d window whose reset passed since the
+last sample says so instead of claiming a full window, and a newest sample over 15 minutes old adds
+`as of … ago`. With no window to show the readout is hidden. `GET /api/quota` serves it
+(`{ readout: null }` then).
 
 The page talks to a small JSON API on the same server: `GET /api/projects`,
 `GET /api/board?repo=owner/repo` (every Ticket with its stage, plus the containers; collects
