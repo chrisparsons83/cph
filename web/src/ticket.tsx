@@ -25,7 +25,7 @@ import { cn } from './lib/utils.ts';
 import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
-import { GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
+import { FinishedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -282,6 +282,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
           <GradeText grade={attempt.grade} />
         </Badge>
         <span className="muted text-xs">{attempt.inFlight ? 'in flight' : (attempt.endReason ?? 'unmarked')}</span>
+        {attempt.finished && <FinishedChip />}
         <span className="text-xs">Blame {attempt.blame ?? 'none'}</span>
         <span className="muted text-xs">
           {attempt.inFlight ? `in flight for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
@@ -342,6 +343,12 @@ function ReviewLine({ review }: { review: TicketReview }) {
       ) : (
         <>
           <GradeText grade={review.grade} />, took {duration(review.elapsedMs)}
+        </>
+      )}
+      {review.finished && (
+        <>
+          {' '}
+          <FinishedChip />
         </>
       )}
       {result !== null && (

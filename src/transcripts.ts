@@ -87,6 +87,12 @@ export interface HarnessActivity {
   rateLimitHits: RateLimitHit[];
   /** The Review result the Harness's last summary line gave, or null when it gave none. */
   reviewResult: ReviewResult | null;
+  /** When the human last typed into a top-level session, a message or a command; null when never. */
+  lastHumanAt: string | null;
+  /** When the newest assistant text ending with the line `Implement result: committed` was written. */
+  implementResultAt: string | null;
+  /** When the newest assistant text with a Review result line was written; `reviewResult` keeps the earliest. */
+  reviewResultAt: string | null;
 }
 
 /**
@@ -112,6 +118,9 @@ export function emptyActivity(): HarnessActivity {
     routeDrift: [],
     rateLimitHits: [],
     reviewResult: null,
+    lastHumanAt: null,
+    implementResultAt: null,
+    reviewResultAt: null,
   };
 }
 
@@ -187,6 +196,43 @@ export class RouteDriftTracker {
       this.current.effort = effort;
     }
   }
+}
+
+const IMPLEMENT_RESULT_LINE = 'Implement result: committed';
+
+/** Whether this assistant text's last line is `/implement`'s `Implement result: committed`. */
+export function endsWithImplementResult(text: string): boolean {
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  return lines.at(-1)?.trim() === IMPLEMENT_RESULT_LINE;
+}
+
+/**
+ * Notes, in a Harness's own top-level records, the moments Finished is read from: the human's
+ * newest turn and the newest result line of each kind. Callers feed it in any order.
+ */
+export class FinishedTracker {
+  constructor(private readonly activity: HarnessActivity) {}
+
+  human(at: string): void {
+    this.activity.lastHumanAt = later(this.activity.lastHumanAt, at);
+  }
+
+  assistant(at: string, text: string): void {
+    if (endsWithImplementResult(text)) this.activity.implementResultAt = later(this.activity.implementResultAt, at);
+    if (parseReviewResult(text) !== null) this.activity.reviewResultAt = later(this.activity.reviewResultAt, at);
+  }
+}
+
+function later(current: string | null, at: string): string {
+  return current === null || at > current ? at : current;
+}
+
+/**
+ * Whether a result line written at `resultAt` still stands: it came after the human's last
+ * message, so no Follow-up turn has cleared it.
+ */
+export function standsAfterHuman(resultAt: string | null, lastHumanAt: string | null): boolean {
+  return resultAt !== null && (lastHumanAt === null || resultAt > lastHumanAt);
 }
 
 const REVIEW_RESULT_LINE = /^\s*Review result: fixed (\d+), judgement calls (\d+)\s*$/;

@@ -10,6 +10,7 @@ import { listInFlight, listRecent } from './in-flight.js';
 import { listProjects } from './orca.js';
 import { quotaReadout, readSamples } from './quota.js';
 import { readReport } from './report.js';
+import { readRevision } from './revision.js';
 import { parseWindowDays } from './report-format.js';
 import { EventStore } from './store.js';
 import {
@@ -75,7 +76,8 @@ export function createUiServer(options: UiServerOptions): Server {
 
   const api: Record<string, ApiHandler> = {
     '/api/projects': () => ({ projects: listProjects(env, here()) }),
-    '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env)) }),
+    '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env), env) }),
+    '/api/changes': () => ({ revision: readRevision(new EventStore({ env }), env) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
     '/api/board': (url) => boardForPage(url, context()),
     '/api/ticket': (url) => ticketForPage(url, context()),

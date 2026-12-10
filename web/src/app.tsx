@@ -20,10 +20,11 @@ import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard } from './board.tsx';
 import { IdeaPage } from './idea.tsx';
+import { useLiveUpdates } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
 import { QuotaReadout } from './quota-readout.tsx';
 import { ReportView } from './report.tsx';
-import { RowActions } from './ticket-parts.tsx';
+import { FinishedChip, RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
 import { UpdateBanner } from './update-banner.tsx';
 
@@ -160,6 +161,7 @@ function useRememberProject(): void {
 
 function Layout() {
   useRememberProject();
+  useLiveUpdates();
   return (
     <div className="space-y-6">
       <UpdateBanner />
@@ -373,6 +375,7 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
         {attempt.ticket} · {attempt.kind} on {attempt.tier ?? `${attempt.route.model} ${attempt.route.effort}`}
       </span>{' '}
       <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
+      {attempt.finished && <FinishedChip />}
       <RowActions label={`Actions for ${attempt.ticket}`} actions={actions} />
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
       <AttemptPanel attempt={attempt} panel={panel} onClose={close} doneError={doneError} />

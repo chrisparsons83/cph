@@ -101,6 +101,26 @@ Attempts keep theirs for the next Attempt while their issue is open. Loading or 
 page only reads. **Updated** says how long ago any of them
 was last observed, so it stays put when a Refresh finds nothing new.
 
+The page also updates by itself while in-flight work progresses, with no Refresh. While `cph ui`
+runs, a watcher collects only the in-flight Attempts and Reviews about every 30 seconds (`cph
+collect --in-flight` in a child process; `CPH_UI_WATCH_MS` changes the interval, 0 turns it off),
+with no worktree cleanup. A Review whose transcript shows its PR (Claude Code's `pr-link` record,
+or the Review result lines on dsh) gets its Attempt collected too, so the Ticket moves to **PR
+open** within about one interval. While visible, the page asks `GET /api/changes` for a revision
+about every 30 seconds and on focus and reconnect, and rereads the board, the Ticket and In flight
+only when it moves; a failed check is tried again on the next tick, so a phone that slept or lost
+its connection catches up on its own. Noticing merges and cleaning up worktrees is still Refresh's
+job.
+
+A card whose Attempt or Review is in flight and **Finished** carries a **Finished** chip (not a
+Needs-you flag), as does the Attempt in the In flight list and the Attempt or Review in the Ticket
+detail's history. Finished is read from the transcript each time, never recorded, and changes no
+stage: an Attempt is Finished while its last assistant message ends with the line `Implement
+result: committed`, written after the human's last message, and its branch has a commit since its
+base that isn't a Handoff commit; a Review is Finished while its final message holds the `Review
+result:` lines. A Follow-up turn clears it until the Harness writes the line again. Ending it, or
+starting its Review, is still up to you.
+
 Attempts still in flight are listed above every page, so they can be ended from wherever you are;
 on a narrow screen they fold away behind their count. **Recent** (`/recent`) is a page of its own,
 reached from the nav bar beside **Board** and **Report**: every ended Attempt that isn't Settled,
@@ -261,6 +281,8 @@ board), `GET /api/ticket?repo=&issue=` (one Ticket's whole Attempt, Review and P
 `onBoard` and a null `stage` when the board no longer shows it, and the `map` a Wayfinder ticket
 sits under; a map or spec answers 404),
 `GET /api/in-flight`, `GET /api/recent`, `GET /api/quota`,
+`GET /api/changes` (`{ revision }`: moves with every new event and whenever work starts or stops
+being Finished; asks `gh` nothing),
 `GET /api/pick?repo=&issue=[&size=s|m|l][&verifiable=yes|no]`, `POST /api/launch`,
 `GET /api/review-pick?attempt=<id>`, `POST /api/review` (`{ attempt, tier? }`),
 `POST /api/planning` (`{ button: grill|grill-issue|triage|diagnose|wayfinder, repo, issue?, map? }`),
@@ -274,7 +296,8 @@ base64),
 `POST /api/ruling` (`{ attempt, run, right: v1|grader }`),
 `POST /api/grade` (`{ attempt? }`: starts the run and answers at once) and
 `GET /api/grading` (`{ running, failed }`). The in-flight list
-carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry `needsMark`. Requests
+carries each Attempt's `escalation` (`{ refused, tiers }`), and both lists carry `needsMark` and
+`finished`, as do the board's cards and the Ticket's Attempts and Reviews. Requests
 whose `Host` isn't loopback or the address named with `--host` are refused, and a POST must be
 `application/json` with no foreign `Origin`.
 
@@ -432,7 +455,9 @@ API-error message with `error: "rate_limit"`, or one that says the limit was rea
 window it names (`fiveHour`, `sevenDay` or null); when the transcript has none, a sample at 99% or more stands in, once per window
 reset. A dsh Attempt has `quota: null`, and with no samples both windows are null.
 `cph collect` sweeps every Attempt that isn't Settled, and its Review (`--all` re-collects those
-too), and lists open Attempts with no activity for 3 days. `cph setup` raises Claude Code's
+too), and lists open Attempts with no activity for 3 days. `cph collect --in-flight` is the `cph ui`
+watcher's pass: only in-flight Attempts and Reviews, plus the Attempt of a Review that shows its PR,
+logging and skipping any one that fails. `cph setup` raises Claude Code's
 `cleanupPeriodDays` to 365 (never lowering it), so a missed sweep can't lose a transcript.
 
 `cph report [--json] [--days N]` collects first, then lists Attempts ended with no reason, mostly

@@ -89,6 +89,11 @@ export function findPr(options: FindPrOptions): PrLookup | null {
   return preferredPr(parseMany(listed));
 }
 
+/** Whether Claude Code recorded opening a PR in any of these transcripts. */
+export function hasPrLink(files: readonly TranscriptFile[]): boolean {
+  return readPrLink(files) !== null;
+}
+
 /** Reads the newest `pr-link` record from the Attempt's transcripts. */
 function readPrLink(files: readonly TranscriptFile[]): PrLink | null {
   let found: { link: PrLink; at: string } | null = null;

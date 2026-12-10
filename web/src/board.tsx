@@ -24,6 +24,7 @@ import { useInvalidateAfterAction, useInvalidateAttempts } from './invalidate.ts
 import { cn } from './lib/utils.ts';
 import { blockedReason, useTicketStageActions, type Plan } from './stage-actions.tsx';
 import {
+  FinishedChip,
   NEEDS_YOU_FLAGS,
   PrLine,
   ScoreLine,
@@ -488,6 +489,7 @@ function CardFrame({
         <PrLine pr={ticket.prLink} mergedAt={ticket.stage === 'merged' ? ticket.enteredAt : null} />
       </div>
       <Chips>
+        {ticket.finished && <FinishedChip />}
         <TicketChips ticket={ticket} />
         {chips}
         <WorktreeKept ticket={ticket} />

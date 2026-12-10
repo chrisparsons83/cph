@@ -10,6 +10,7 @@ import type { CommandContext } from './end-commands.js';
 import { CphError, messageOf } from './errors.js';
 import { DEFAULT_UI_HOST, isWildcard, parseUiHost, wildcardError } from './ui-host.js';
 import { createUiServer, type UiServerOptions } from './ui-server.js';
+import { watchInFlight } from './ui-watch.js';
 import { attachedHead, CHECKOUT, superviseUi } from './ui-supervisor.js';
 import { adoptSupervision, reportListening } from './ui-update.js';
 
@@ -111,12 +112,15 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
       : `cph ui: ${url} for the phone, ${localUrl} on this machine (Ctrl-C to stop)\n`,
   );
   reportListening(bound.port, localUrl);
+  // One loop for both servers: they share the store.
+  const stopWatching = watchInFlight(context.env, context.stderr);
   if (values['no-open'] !== true) {
     openBrowser(localUrl, context.env);
   }
 
   await new Promise<void>((resolve) => {
     const stop = (): void => {
+      stopWatching();
       void Promise.all([vite?.close(), ...servers.map(close)]).then(() => resolve());
     };
     process.once('SIGINT', stop);

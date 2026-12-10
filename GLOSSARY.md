@@ -95,6 +95,10 @@ _Avoid_: Spike branch, scratch branch
 Said of an Attempt that has started and not yet ended.
 _Avoid_: Running, active
 
+**Finished**:
+Said of an In flight Attempt or Review whose Harness has said its work is complete, waiting on the human to Review or end it. It is read from the transcript, never recorded, and a Follow-up turn clears it until the Harness says so again.
+_Avoid_: Done (that is an end reason), idle
+
 **Launch planner**:
 The one path a routed launch starts through: it works out the Route and the skill-command
 prompt, writes a pending-launch record, and asks Orca for a new worktree, or for a tab in an

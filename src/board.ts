@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 
-import { sweep } from './collector.js';
+import { finishedWork, sweep } from './collector.js';
 import { configFromEnv, routeChoice, type Config, type RouteChoice } from './config.js';
 import { addCost, emptyCost, type Cost } from './cost.js';
 import { messageOf, NotFound } from './errors.js';
@@ -122,6 +122,8 @@ export interface BoardTicket extends TicketBuild {
   enteredAt: string | null;
   /** How long the Attempt or Review in flight has run. */
   elapsedMs: number | null;
+  /** The Attempt or Review in flight is Finished: its Harness said its work is complete. Not a Needs-you flag. */
+  finished: boolean;
   /**
    * The Attempt the card's actions are about: the one in flight, else the one under Review, else
    * the newest.
@@ -207,6 +209,8 @@ export interface TicketReview {
   cost: Cost;
   /** What the Review found, or null when its transcript gave no result. */
   result: ReviewResult | null;
+  /** In flight, and its Harness has said its work is complete. */
+  finished: boolean;
 }
 
 /** What one Ticket took, over every Planning session, Attempt and Review about it. */
@@ -272,6 +276,8 @@ interface TicketContext {
   /** What is running in a worktree is read from it. */
   projection: Projection;
   session: PlanningKind | null;
+  /** The ids of the Finished Attempts and Reviews. */
+  finished: ReadonlySet<string>;
   now: number;
 }
 
@@ -303,6 +309,8 @@ interface BoardState {
   projection: Projection;
   histories: Map<number, ProjectedAttempt[]>;
   sessions: Map<number, PlanningKind>;
+  /** The ids of the Project's Finished Attempts and Reviews. */
+  finished: ReadonlySet<string>;
   /** The open issues, and the closed ones that may still be shown. */
   issues: ClassifiedIssue[];
   tickets: BoardCard[];
@@ -371,13 +379,14 @@ export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, 
       worktrees: state.projection.worktrees.filter((worktree) => worktree.repo === repo),
       projection: state.projection,
       session: state.sessions.get(issue) ?? null,
+      finished: state.finished,
       now,
     }),
     onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
     cost: { ...parts, total: breakdownTotal(parts) },
     planning,
-    attempts: ticketAttempts(history, state.events, state.config, now),
+    attempts: ticketAttempts(history, state.events, state.config, state.finished, now),
   };
 }
 
@@ -394,6 +403,7 @@ function readBoardState(
   const events = store.readEvents();
   const projection = projectWithQuota(events, store);
   const histories = attemptsByIssue(repo, projection);
+  const finished = finishedWork(projection, env, (attemptRepo) => attemptRepo === repo);
 
   // A merge usually closes its issue, so every closed one that may still be shown is asked for in
   // one batched lookup; what `gh` can't give falls back to the title the event log recorded.
@@ -463,7 +473,15 @@ function readBoardState(
     const container = issue.parent !== null && containerOf.has(issue.parent) ? issue.parent : null;
     return [
       {
-        ...boardTicket(repo, issue, history, placement, { config, events, worktrees: projectWorktrees, projection, session: sessions.get(issue.number) ?? null, now }),
+        ...boardTicket(repo, issue, history, placement, {
+          config,
+          events,
+          worktrees: projectWorktrees,
+          projection,
+          session: sessions.get(issue.number) ?? null,
+          finished,
+          now,
+        }),
         container,
         wayfinder: entry.wayfinder,
       },
@@ -490,6 +508,7 @@ function readBoardState(
     projection,
     histories,
     sessions,
+    finished,
     issues: allIssues,
     tickets: tickets.sort(boardOrder),
     containers,
@@ -583,7 +602,12 @@ function ticketFields(
     enteredAt,
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
-    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config),
+    finished: history.some(
+      (attempt) =>
+        (attempt.open && context.finished.has(attempt.id)) ||
+        (attempt.review?.open === true && context.finished.has(attempt.review.id)),
+    ),
+    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config, context.finished),
     ...worktreeOutcome(cleanup, context, issue.number),
   };
 }
@@ -622,16 +646,17 @@ function ticketAttempts(
   history: readonly ProjectedAttempt[],
   events: readonly StoredEvent[],
   config: Config,
+  finished: ReadonlySet<string>,
   now: number,
 ): TicketAttempt[] {
   return history.map((attempt) => {
     return {
-      ...attemptRow(attempt, events, config),
+      ...attemptRow(attempt, events, config, finished),
       grade: attempt.grade,
       elapsedMs: elapsedBetween(attempt.started.ts, attempt.open ? null : endOf(attempt), now),
       pr: boardPr(attempt),
       cost: attempt.cost,
-      reviewRun: attempt.review === null ? null : ticketReview(attempt.review, now),
+      reviewRun: attempt.review === null ? null : ticketReview(attempt.review, finished, now),
       disagreement: openDisagreement(attempt),
       retroCandidate: openRetroCandidate(attempt),
       awaitsGrading: awaitsGrading(attempt),
@@ -640,7 +665,7 @@ function ticketAttempts(
 }
 
 /** The Review's own record: which Tier it ran on, how long it took and what it found. */
-function ticketReview(review: ProjectedReview, now: number): TicketReview {
+function ticketReview(review: ProjectedReview, finished: ReadonlySet<string>, now: number): TicketReview {
   return {
     id: review.id,
     attempt: review.attempt,
@@ -653,6 +678,7 @@ function ticketReview(review: ProjectedReview, now: number): TicketReview {
     grade: review.grade,
     cost: review.cost,
     result: review.reviewResult,
+    finished: review.open && finished.has(review.id),
   };
 }
 
