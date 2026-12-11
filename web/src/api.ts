@@ -2,6 +2,7 @@ import type { Board, TicketDetail } from '../../src/board.ts';
 import type { IssueContent } from '../../src/issues.ts';
 import type { AttemptRow } from '../../src/in-flight.ts';
 import type { Project } from '../../src/orca.ts';
+import type { GithubStatus } from '../../src/gh.ts';
 import type { QuotaReadout } from '../../src/quota.ts';
 import type { ReportModel } from '../../src/report.ts';
 import type { GradingStatus, PageGradeRequest } from '../../src/ui-grade.ts';
@@ -43,6 +44,7 @@ export type {
   Project,
   ReviewPick,
 };
+export type { GithubStatus };
 export type { HeadroomLevel, QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
@@ -213,6 +215,16 @@ export const quotaQuery = {
   queryKey: ['quota'],
   queryFn: () => getJson<{ readout: QuotaReadout | null }>('/api/quota'),
   refetchInterval: QUOTA_POLL_MS,
+};
+
+/** How often the header rereads cph's GitHub calls and GitHub's budget; the server reads the budget at most once a minute. */
+const GITHUB_POLL_MS = 30_000;
+
+/** cph's `gh` calls this hour, GitHub's remaining budget, and whether cph is holding off GitHub. */
+export const githubQuery = {
+  queryKey: ['github'],
+  queryFn: () => getJson<GithubStatus>('/api/github'),
+  refetchInterval: GITHUB_POLL_MS,
 };
 
 /** How often a visible page asks whether anything it shows has changed. */

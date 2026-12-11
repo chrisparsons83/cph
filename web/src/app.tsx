@@ -22,6 +22,7 @@ import { ProjectBoard } from './board.tsx';
 import { IdeaPage } from './idea.tsx';
 import { useLiveUpdates } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
+import { GithubBanner, GithubReadout } from './github-readout.tsx';
 import { QuotaReadout } from './quota-readout.tsx';
 import { ReportView } from './report.tsx';
 import { FinishedChip, RowActions } from './ticket-parts.tsx';
@@ -165,6 +166,7 @@ function Layout() {
   return (
     <div className="space-y-6">
       <UpdateBanner />
+      <GithubBanner />
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-3">
         <h1 className="text-lg font-semibold tracking-tight">
           <Link to="/" activeOptions={{ exact: true }} className="text-foreground no-underline hover:no-underline">
@@ -177,6 +179,7 @@ function Layout() {
           <NavLink to="/report">Report</NavLink>
         </nav>
         <QuotaReadout />
+        <GithubReadout />
         <div className="w-full sm:ml-auto sm:w-auto">
           <ProjectPicker />
         </div>

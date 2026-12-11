@@ -3,6 +3,12 @@ import { useEffect, useRef } from 'react';
 
 import { changesQuery, ISSUE_CONTENT_KEY } from './api.ts';
 
+/** The Ticket an action touched, as far as the caller knows it. */
+export interface TouchedTicket {
+  repo: string;
+  issue: number | null;
+}
+
 /** The reads of Attempts, which an action or a sweep can change. */
 export function useInvalidateAttempts() {
   const queryClient = useQueryClient();
@@ -13,17 +19,24 @@ export function useInvalidateAttempts() {
   };
 }
 
-/** Everything an action on the page can change, the Project board and open Ticket included. */
+/**
+ * Everything an action on the page can change, the Project board and open Ticket included. The
+ * issue content (description, comments, PRs) of the Ticket the action touched is read again, and
+ * no other Ticket's.
+ */
 export function useInvalidateAfterAction() {
   const queryClient = useQueryClient();
   const attempts = useInvalidateAttempts();
-  return () => {
+  return (touched?: TouchedTicket | null) => {
     attempts();
     void queryClient.invalidateQueries({ queryKey: ['board'] });
     void queryClient.invalidateQueries({ queryKey: ['ticket'] });
     void queryClient.invalidateQueries({ queryKey: ['quota'] });
-    // An action can open a PR, so the Ticket's PR list rereads GitHub too.
-    void queryClient.invalidateQueries({ queryKey: ISSUE_CONTENT_KEY });
+    void queryClient.invalidateQueries({ queryKey: ['github'] });
+    if (touched?.issue != null) {
+      // An action can open a PR, so the Ticket's PR list rereads too.
+      void queryClient.invalidateQueries({ queryKey: [...ISSUE_CONTENT_KEY, touched.repo, touched.issue] });
+    }
   };
 }
 

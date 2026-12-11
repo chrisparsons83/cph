@@ -8,6 +8,7 @@ import type { ViteDevServer } from 'vite';
 
 import type { CommandContext } from './end-commands.js';
 import { CphError, messageOf } from './errors.js';
+import { GithubCache } from './github-cache.js';
 import { DEFAULT_UI_HOST, isWildcard, parseUiHost, wildcardError } from './ui-host.js';
 import { createUiServer, type UiServerOptions } from './ui-server.js';
 import { watchInFlight } from './ui-watch.js';
@@ -68,6 +69,8 @@ export async function runUi(args: string[], context: CommandContext): Promise<nu
     env: context.env,
     cwd: context.cwd,
     host,
+    // Both servers (loopback and the phone's address) answer from what one cache has read.
+    cache: new GithubCache(),
     pinPage: supervised,
     ...(devPage === undefined ? {} : { devPage }),
   };

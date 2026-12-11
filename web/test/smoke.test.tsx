@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type { GithubStatus } from '../../src/gh.ts';
 import type { QuotaReadout } from '../../src/quota.ts';
 import type { VersionStatus } from '../../src/ui-update.ts';
 
@@ -715,6 +716,9 @@ let versionStatus: VersionStatus | null = null;
 /** What /api/quota answers: null, as with no quota samples, unless a test sets it. */
 let quotaReadout: QuotaReadout | null = null;
 
+/** What /api/github answers: cph's calls this hour and GitHub's budget, unless a test says GitHub is being left alone. */
+let githubStatus: GithubStatus = { calls: 12, remaining: 3400, limit: 5000, resetAt: null, blockedUntil: null };
+
 /** What /api/changes answers; a test moves it to stand for a change in the store. */
 let revision = 'rev-1';
 
@@ -724,6 +728,7 @@ const LIVE_STUBS: Record<string, () => unknown> = {
   '/api/grading': () => grading,
   '/api/version': () => versionStatus ?? undefined,
   '/api/quota': () => ({ readout: quotaReadout }),
+  '/api/github': () => githubStatus,
 };
 
 /** Paths the page fetched with GET, in order. */
@@ -2696,6 +2701,56 @@ test('with no quota samples the header shows no readout, and the readout is read
   assert.ok(page.container.querySelector('header nav[aria-label="Primary"]'), 'the header rendered');
   assert.equal(page.container.querySelector('[aria-label="Claude quota"]'), null);
   await page.unmount();
+});
+
+test("the header shows cph's gh calls this hour beside GitHub's remaining budget, and a banner only while blocked", async (t) => {
+  t.after(() => {
+    githubStatus = { calls: 12, remaining: 3400, limit: 5000, resetAt: null, blockedUntil: null };
+  });
+  const page = await renderAt('/recent', 'Ended Attempts');
+  await until(() => page.container.querySelector('[aria-label="GitHub"]') !== null, 'the GitHub readout rendered');
+  assert.deepEqual(
+    [...(page.container.querySelector('[aria-label="GitHub"]')?.children ?? [])].map(words),
+    ['cph 12 calls', 'GitHub 3,400 / 5,000'],
+  );
+  assert.equal(page.container.querySelector('[role="status"].danger'), null, 'no banner while GitHub answers');
+  await page.unmount();
+
+  const until1 = new Date(2026, 11, 11, 15, 7).toISOString();
+  githubStatus = { calls: 80, remaining: 0, limit: 5000, resetAt: until1, blockedUntil: until1 };
+  const blocked = await renderAt('/recent', 'Ended Attempts');
+  await until(() => words(blocked.container).includes('GitHub limit, back at 15:07'), 'the banner names when GitHub is back');
+  await blocked.unmount();
+});
+
+test('an action invalidates the issue content of the Ticket it touched, and no other Ticket\'s', async () => {
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { act, createElement } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { useInvalidateAfterAction } = await import('../src/invalidate.ts');
+  const { issueContentQuery } = await import('../src/api.ts');
+  const queryClient = new QueryClient();
+  for (const issue of [50, 6]) {
+    queryClient.setQueryData(issueContentQuery('acme/widgets', issue).queryKey, { number: issue });
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  let invalidate: ReturnType<typeof useInvalidateAfterAction> | undefined;
+  const Probe = () => {
+    invalidate = useInvalidateAfterAction();
+    return null;
+  };
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Probe)));
+  });
+  const stale = (issue: number): boolean | undefined =>
+    queryClient.getQueryState(issueContentQuery('acme/widgets', issue).queryKey)?.isInvalidated;
+
+  await act(async () => invalidate?.({ repo: 'acme/widgets', issue: 50 }));
+  assert.equal(stale(50), true);
+  assert.equal(stale(6), false);
+  await act(async () => root.unmount());
 });
 
 /** How many times the page read a path whose GET starts with this. */

@@ -14,7 +14,7 @@ import type { Harness } from './config.js';
 import { messageOf } from './errors.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
-import { findPr, hasPrLink, type PrSnapshot } from './prs.js';
+import { findPr, PrBatch, readPrLink, type PrHint, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedRetro, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
@@ -105,6 +105,19 @@ interface SessionSnapshot {
   quota: ObservedQuota | null;
 }
 
+/** How one collection looks for the Attempt's PR. */
+interface CollectOptions {
+  /** The watcher only asks about a PR the transcript shows that the snapshot lacks. */
+  mode: PrMode;
+  /** The sweep's PRs, read together. */
+  prs?: PrBatch;
+  /** Watch only: what the Attempt's Review showed of its PR. */
+  hint?: PrHint | null;
+}
+
+const SWEEP: CollectOptions = { mode: 'sweep' };
+const WATCH: CollectOptions = { mode: 'watch' };
+
 export interface SweepResult {
   /** Attempts, Reviews, Planning and Retro sessions that got a new snapshot; an unchanged one is not written again. */
   collected: string[];
@@ -120,7 +133,7 @@ export interface SweepResult {
 export function sweep(
   store: EventStore,
   env: NodeJS.ProcessEnv,
-  options: { all?: boolean; repo?: string } = {},
+  options: { all?: boolean; repo?: string; prs?: PrBatch } = {},
 ): SweepResult {
   const now = new Date();
   const events = store.readEvents();
@@ -128,17 +141,22 @@ export function sweep(
   const projection = project(events);
   const result: SweepResult = { collected: [], stale: [] };
   const inScope = (item: { repo: string | null }): boolean => options.repo === undefined || item.repo === options.repo;
+  const collecting = (attempt: ProjectedAttempt): boolean => options.all === true || !attempt.settled;
+  // Every PR the sweep will ask about is read in one query per repo, before any snapshot is built.
+  const prs = options.prs ?? new PrBatch(env);
+  prefetchPrs(prs, projection, projection.attempts.filter((attempt) => inScope(attempt) && collecting(attempt)), env);
+  const sweeping: CollectOptions = { mode: 'sweep', prs };
 
   for (const attempt of projection.attempts.filter(inScope)) {
     let lastActivityAt = lastActivity(attempt);
-    if (options.all === true || !attempt.settled) {
-      const collected = collectAttempt(store, projection, attempt, env);
+    if (collecting(attempt)) {
+      const collected = collectAttempt(store, projection, attempt, env, sweeping);
       if (collected?.written === true) {
         result.collected.push(attempt.id);
       }
       lastActivityAt = collected?.snapshot.lastActivityAt ?? lastActivityAt;
       // A Review is collected for as long as its Attempt isn't Settled, as its Attempt is.
-      if (attempt.review !== null && collectReview(store, projection, attempt.review, env)?.written === true) {
+      if (attempt.review !== null && collectReview(store, projection, attempt.review, env, sweeping)?.written === true) {
         result.collected.push(attempt.review.id);
       }
     }
@@ -179,19 +197,24 @@ export function collectInFlight(
   };
 
   for (const open of projection.attempts.filter((candidate) => candidate.open)) {
-    guarded(open.id, () => collectAttempt(store, projection, open, env)?.written);
+    guarded(open.id, () => collectAttempt(store, projection, open, env, WATCH)?.written);
   }
   for (const review of projection.reviews.filter((candidate) => candidate.open)) {
     // Claude's pr-link record, or the Review result lines (dsh has no pr-link), say a PR may be open.
-    let mayHavePr = false;
+    let hint: PrHint | null = null;
     guarded(review.id, () => {
-      const collected = collectReview(store, projection, review, env);
-      mayHavePr = collected !== null && (collected.snapshot.reviewResult !== null || hasPrLink(collected.files));
+      const collected = collectReview(store, projection, review, env, WATCH);
+      if (collected !== null) {
+        const link = readPrLink(collected.files);
+        if (link !== null || collected.snapshot.reviewResult !== null) {
+          hint = { number: link?.number ?? null, repository: link?.repository ?? null };
+        }
+      }
       return collected?.written;
     });
     const subject = attempt(review.attempt);
-    if (mayHavePr && subject !== undefined) {
-      guarded(subject.id, () => collectAttempt(store, projection, subject, env)?.written);
+    if (hint !== null && subject !== undefined) {
+      guarded(subject.id, () => collectAttempt(store, projection, subject, env, { ...WATCH, hint })?.written);
     }
   }
   return result;
@@ -273,7 +296,7 @@ export function collectOne(
   const projection = project(store.readEvents());
   const attempt = projection.attempts.find((candidate) => candidate.id === id);
   if (attempt !== undefined) {
-    return collectAttempt(store, projection, attempt, env)?.snapshot ?? null;
+    return collectAttempt(store, projection, attempt, env, SWEEP)?.snapshot ?? null;
   }
   const session = projection.recordedSessions.find((candidate) => candidate.id === id);
   return session === undefined ? null : (collectSession(store, projection, session, env)?.snapshot ?? null);
@@ -339,6 +362,7 @@ function collectAttempt(
   projection: Projection,
   attempt: ProjectedAttempt,
   env: NodeJS.ProcessEnv,
+  collect: CollectOptions,
 ): { snapshot: ObservedEvent; written: boolean } | null {
   const harness = attempt.route?.harness;
   if (harness !== 'claude-code' && harness !== 'dsh-tui') {
@@ -358,7 +382,17 @@ function collectAttempt(
   const files = activity?.files ?? [];
   const path = typeof worktree === 'string' ? worktree : null;
   const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : null;
-  const lookup = findPr({ repo: attempt.repo, branch, files, cwd: path ?? process.cwd(), env });
+  const lookup = findPr({
+    repo: attempt.repo,
+    branch,
+    files,
+    cwd: path ?? process.cwd(),
+    env,
+    mode: collect.mode,
+    known: knownPr(attempt),
+    hint: collect.hint ?? null,
+    batch: collect.prs,
+  });
   const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
   const handoff = handoffOf(attempt.started);
   const takeover = commitsEndOf(projection, attempt);
@@ -424,6 +458,7 @@ function collectReview(
   projection: Projection,
   review: ProjectedReview,
   env: NodeJS.ProcessEnv,
+  collect: CollectOptions = SWEEP,
 ): { snapshot: ReviewObservedEvent; written: boolean; files: TranscriptFile[] } | null {
   const harness = review.route.harness;
   const worktree = review.started['worktree'];
@@ -445,7 +480,19 @@ function collectReview(
   // Without the Review's start there is no telling which commits are its own.
   let commits: ObservedCommits = { harness: [], hand: [], uncertain: true };
   if (head !== null) {
-    const lookup = findPr({ repo, branch, files: activity.files, cwd: worktree, env });
+    // The watcher leaves GitHub to the Attempt's own collection: the commits come from the worktree.
+    const lookup =
+      collect.mode === 'watch'
+        ? null
+        : findPr({
+            repo,
+            branch,
+            files: activity.files,
+            cwd: worktree,
+            env,
+            known: reviewKnownPr(projection, review),
+            batch: collect.prs,
+          });
     const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
     // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
     const nextHead = baseShaOf(nextReusedAttempt(projection, review.started));
@@ -598,6 +645,63 @@ function laterStartsOnPath(
   ]
     .filter((other) => other.started['worktree'] === worktree && other.started.ts > started.ts)
     .sort((left, right) => left.started.ts.localeCompare(right.started.ts));
+}
+
+/** The PR the Attempt's newest snapshot carries, or null when it has none. */
+function knownPr(attempt: ProjectedAttempt): PrSnapshot | null {
+  const pr = attempt.observed?.['pr'];
+  return typeof pr === 'object' && pr !== null && typeof (pr as { number?: unknown }).number === 'number'
+    ? (pr as PrSnapshot)
+    : null;
+}
+
+/** A Review's PR is its Attempt's. */
+function reviewKnownPr(projection: Projection, review: ProjectedReview): PrSnapshot | null {
+  const attempt = projection.attempts.find((candidate) => candidate.id === review.attempt);
+  return attempt === undefined ? null : knownPr(attempt);
+}
+
+/**
+ * Reads, before the sweep builds any snapshot, every PR it will ask about: the number the
+ * snapshot carries or the transcript's `pr-link` shows (a Review's too), one query per repo.
+ * An Attempt with neither is left to the branch lookup. The transcripts are read only for an
+ * Attempt whose snapshot doesn't have the number yet.
+ */
+function prefetchPrs(
+  batch: PrBatch,
+  projection: Projection,
+  attempts: readonly ProjectedAttempt[],
+  env: NodeJS.ProcessEnv,
+): void {
+  const wanted = new Map<string, Set<number>>();
+  const want = (repo: string | null, number: number): void => {
+    if (repo === null) return;
+    wanted.set(repo, (wanted.get(repo) ?? new Set<number>()).add(number));
+  };
+  for (const attempt of attempts) {
+    const known = knownPr(attempt)?.number ?? null;
+    if (known !== null) {
+      want(attempt.repo, known);
+      continue;
+    }
+    const sources = [
+      { id: attempt.id, started: attempt.started, route: attempt.route },
+      ...(attempt.review === null ? [] : [{ id: attempt.review.id, started: attempt.review.started, route: attempt.review.route }]),
+    ];
+    for (const source of sources) {
+      try {
+        const link = readPrLink(windowActivity(projection, source.id, source.started, source.route, env)?.files ?? []);
+        if (link !== null) {
+          want(link.repository ?? attempt.repo, link.number);
+        }
+      } catch {
+        // Unreadable transcripts are the collection's own failure to report.
+      }
+    }
+  }
+  for (const [repo, numbers] of wanted) {
+    batch.ensure(repo, [...numbers]);
+  }
 }
 
 function lastActivity(attempt: ProjectedAttempt): string {

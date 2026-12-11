@@ -115,7 +115,7 @@ export function useTicketStageActions(
   const implement = useMutation({
     mutationFn: launch,
     onSuccess: (result) => {
-      invalidate();
+      invalidate(ticket);
       launched(result);
     },
   });
