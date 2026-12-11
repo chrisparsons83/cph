@@ -16,7 +16,7 @@ import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
-import { useInvalidateAfterAction } from './invalidate.ts';
+import { useInvalidateAfterAction, type TouchedTicket } from './invalidate.ts';
 
 /** The action whose form is open under an Attempt. */
 export type Panel = 'review' | 'abandon' | 'escalate' | 'mark';
@@ -113,6 +113,12 @@ function BlameSelect({ value, onChange }: { value: Blame | null; onChange: (valu
   );
 }
 
+/** The Ticket an Attempt belongs to, as far as its row knows it. */
+function touchedBy(attempt: { ticket: string; issue: number | null }): TouchedTicket {
+  // `ticket` is `owner/repo#N`.
+  return { repo: attempt.ticket.replace(/#\d+$/, ''), issue: attempt.issue };
+}
+
 /** Abandon, with the optional Blame the end menu asks. */
 function AbandonView({ attempt, onCancel, onEnded }: { attempt: AttemptRow; onCancel: () => void; onEnded: () => void }) {
   const invalidate = useInvalidateAfterAction();
@@ -120,7 +126,7 @@ function AbandonView({ attempt, onCancel, onEnded }: { attempt: AttemptRow; onCa
   const end = useMutation({
     mutationFn: endAttempt,
     onSuccess: () => {
-      invalidate();
+      invalidate(touchedBy(attempt));
       onEnded();
     },
   });
@@ -153,7 +159,7 @@ function EscalateView({ attempt, onCancel, onEscalated }: { attempt: AttemptRow;
   const escalate = useMutation({
     mutationFn: escalateAttempt,
     onSuccess: (result) => {
-      invalidate();
+      invalidate(touchedBy(attempt));
       onEscalated(result.toTier);
     },
   });
@@ -204,7 +210,7 @@ function MarkView({ attempt, onCancel, onMarked }: { attempt: AttemptRow; onCanc
   const mark = useMutation({
     mutationFn: markAttempt,
     onSuccess: () => {
-      invalidate();
+      invalidate(touchedBy(attempt));
       onMarked();
     },
   });
@@ -267,7 +273,7 @@ export function ReviewView({
   const start = useMutation({
     mutationFn: launchReview,
     onSuccess: (result) => {
-      invalidate();
+      invalidate(touchedBy(attempt));
       onLaunched(result);
     },
   });

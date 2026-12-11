@@ -27,10 +27,12 @@ export function ideaFromPage(body: unknown, context: Context): PageIdeaResult {
   if (!Array.isArray(attachments)) {
     throw new BadRequest('attachments must be a list');
   }
-  return createIdea(
-    { repo: parseRepo(value['repo']), title: title.trim(), description, attachments: attachments.map(parseAttachment) },
-    context,
-  );
+  const repo = parseRepo(value['repo']);
+  try {
+    return createIdea({ repo, title: title.trim(), description, attachments: attachments.map(parseAttachment) }, context);
+  } finally {
+    context.cache.expireIssueList(repo);
+  }
 }
 
 function parseAttachment(value: unknown): Attachment {

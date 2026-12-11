@@ -217,9 +217,10 @@ test('cph collect takes the PR from the transcript pr-link, records its state an
   });
   assert.deepEqual(snapshot['commits'], { harness: [prSha], hand: [], uncertain: false });
 
-  const prCalls = env.logs('gh').filter((call) => call.argv[0] === 'pr');
-  assert.ok(prCalls.some((call) => call.argv[1] === 'view' && call.argv[2] === '7'), result.output);
-  assert.ok(!prCalls.some((call) => call.argv[1] === 'list'), 'the pr-link record wins over gh pr list');
+  // The sweep reads its PRs in one batched query, and the pr-link record wins over a branch lookup.
+  const calls = env.ghCalls();
+  assert.ok(calls.some((call) => call.argv[0] === 'api' && call.argv.some((arg) => arg.includes('pullRequest(number: 7)'))), result.output);
+  assert.ok(!calls.some((call) => call.argv[0] === 'pr'), 'no gh pr call is made');
 
   // The merged PR makes the Attempt Settled, so a later sweep writes nothing more.
   const snapshots = (): number =>

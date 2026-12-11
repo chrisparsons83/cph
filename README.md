@@ -110,7 +110,20 @@ open** within about one interval. While visible, the page asks `GET /api/changes
 about every 30 seconds and on focus and reconnect, and rereads the board, the Ticket and In flight
 only when it moves; a failed check is tried again on the next tick, so a phone that slept or lost
 its connection catches up on its own. Noticing merges and cleaning up worktrees is still Refresh's
-job.
+job. The watcher asks GitHub only about a PR the transcript shows that the Attempt's newest snapshot
+doesn't carry yet (one `gh pr view`), and never looks a PR up by branch; a Refresh and `cph
+collect` read every non-Settled Attempt's PR in one batched query.
+
+**GitHub use.** Every `gh` call cph makes goes through one gateway, which counts them (in
+`$CPH_HOME/github.json`, shared by `cph ui` and its watcher) and backs off when GitHub says to stop.
+The header shows cph's calls this hour beside GitHub's remaining GraphQL budget (read at most once a
+minute with the free `rateLimit` query); the gap is the agents' share. On a rate limit, primary or
+secondary, cph makes no `gh` call until GitHub's reset time (a short wait when it names none): reads
+answer from the cache or the event log, writes fail with "GitHub rate limit, back at HH:MM", and the
+page shows a banner. `cph ui` also keeps what it read from GitHub for the board and the Ticket
+page (open issues, closed issues, sub-issue order, each Ticket's issue content) for
+`CPH_GITHUB_CACHE_MS` (default 300000; 0 turns it off). A Refresh always rereads GitHub, and cph's own
+writes (a Score, a launch that writes labels, Remove anyway, a New idea) drop what they change.
 
 A card whose Attempt or Review is in flight and **Finished** carries a **Finished** chip (not a
 Needs-you flag), as does the Attempt in the In flight list and the Attempt or Review in the Ticket

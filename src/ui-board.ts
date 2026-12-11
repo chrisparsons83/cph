@@ -1,5 +1,5 @@
 import { attemptPrNumbers, readBoard, readTicket, refreshBoard, type Board, type TicketDetail } from './board.js';
-import { readIssueContent, writeScore, type IssueContent } from './issues.js';
+import { writeScore, type IssueContent } from './issues.js';
 import { isSize, type CompleteScore } from './router.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseIssue, parseRepo, type Context } from './ui-launch.js';
@@ -12,13 +12,13 @@ export interface PageRefreshRequest {
 
 /** `GET /api/board?repo=`: the Project board as the store and `gh` have it now. */
 export function boardForPage(url: URL, context: Context): Board {
-  return readBoard(parseRepo(url.searchParams.get('repo')), context.env, context.cwd);
+  return readBoard(parseRepo(url.searchParams.get('repo')), context.env, context.cwd, Date.now(), context.cache);
 }
 
 /** `POST /api/board/refresh`: collects that Project's work and answers with its board. */
 export function refreshFromPage(body: unknown, context: Context): Board {
   const { repo } = objectBody(body, 'the refresh');
-  return refreshBoard(parseRepo(repo), context.env, context.cwd);
+  return refreshBoard(parseRepo(repo), context.env, context.cwd, context.cache);
 }
 
 /** `GET /api/ticket?repo=&issue=`: one Ticket's whole history, on the board or long off it. */
@@ -28,6 +28,8 @@ export function ticketForPage(url: URL, context: Context): TicketDetail {
     parseIssue(url.searchParams.get('issue')),
     context.env,
     context.cwd,
+    Date.now(),
+    context.cache,
   );
 }
 
@@ -35,7 +37,7 @@ export function ticketForPage(url: URL, context: Context): TicketDetail {
 export function issueContentForPage(url: URL, context: Context): IssueContent {
   const repo = parseRepo(url.searchParams.get('repo'));
   const issue = parseIssue(url.searchParams.get('issue'));
-  return readIssueContent(repo, issue, context.env, context.cwd, attemptPrNumbers(repo, issue, context.env));
+  return context.cache.issueContent(repo, issue, context.env, context.cwd, attemptPrNumbers(repo, issue, context.env));
 }
 
 /** What the page's Score form sends: both of the Router's inputs for one Ticket. */
@@ -56,7 +58,11 @@ export function scoreFromPage(body: unknown, context: Context): PageScoreRequest
   if (typeof verifiable !== 'boolean') {
     throw new BadRequest('verifiable must be true or false');
   }
-  writeScore(repo, issue, { size, verifiable }, context.env, context.cwd);
+  try {
+    writeScore(repo, issue, { size, verifiable }, context.env, context.cwd);
+  } finally {
+    context.cache.expireTicket(repo, issue);
+  }
   return { repo, issue, size, verifiable };
 }
 
@@ -75,5 +81,8 @@ export function removeWorktreeFromPage(body: unknown, context: Context): { remov
     return removeKeptWorktree(new EventStore({ env: context.env }), repo, issue, context.env, context.cwd);
   } catch (error) {
     throw error instanceof NotRemovable ? new BadRequest(error.message) : error;
+  } finally {
+    // Removing the worktree can leave the issue's own state behind a closed lookup; read it again.
+    context.cache.expireTicket(repo, issue);
   }
 }

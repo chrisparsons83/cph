@@ -1,6 +1,6 @@
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { CphError, NotFound } from './errors.js';
-import { captureCommand, runCommand, tryRunCommand } from './exec.js';
+import { captureGh, runGh, tryRunGh } from './gh.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 import { labelNames, readIssue } from './orca.js';
 import { isUnscored, pickTier, scoreFromLabels, scoreLabelDiff, type CompleteScore, type Size } from './router.js';
@@ -247,19 +247,18 @@ export function editScoreLabels(
   // refuses to create one that already exists, which is fine.
   const ghOptions = { cwd, env, timeoutMs: 60_000 };
   for (const label of add) {
-    tryRunCommand('gh', ['label', 'create', label, '--repo', repo], ghOptions);
+    tryRunGh(['label', 'create', label, '--repo', repo], ghOptions);
   }
   const flags = [
     ...(add.length === 0 ? [] : ['--add-label', add.join(',')]),
     ...(remove.length === 0 ? [] : ['--remove-label', remove.join(',')]),
   ];
-  runCommand('gh', ['issue', 'edit', String(number), '--repo', repo, ...flags], ghOptions);
+  runGh(['issue', 'edit', String(number), '--repo', repo, ...flags], ghOptions);
 }
 
 /** The repo's open issues, by number, read through `gh`. */
 export function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string): Issue[] {
-  const result = runCommand(
-    'gh',
+  const result = runGh(
     ['issue', 'list', '--repo', repo, '--state', 'open', '--limit', String(ISSUE_LIMIT), '--json', ISSUE_FIELDS],
     { cwd, env, timeoutMs: 60_000 },
   );
@@ -277,7 +276,7 @@ export function readOpenIssues(repo: string, env: NodeJS.ProcessEnv, cwd: string
 
 /** One issue whatever its state, or null when `gh` can't give it. */
 export function readIssueByNumber(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string): Issue | null {
-  const result = tryRunCommand('gh', ['issue', 'view', String(number), '--repo', repo, '--json', ISSUE_FIELDS], {
+  const result = tryRunGh(['issue', 'view', String(number), '--repo', repo, '--json', ISSUE_FIELDS], {
     cwd,
     env,
     timeoutMs: 60_000,
@@ -361,7 +360,7 @@ export function readSubIssueOrder(
  * when gh couldn't answer at all. A number gh can't resolve makes it exit non-zero with the others
  * still printed, so a partial answer is kept.
  */
-function readRepository(
+export function readRepository(
   repo: string,
   query: string,
   env: NodeJS.ProcessEnv,
@@ -369,7 +368,7 @@ function readRepository(
 ): Record<string, unknown> | null {
   const [owner = '', name = ''] = repo.split('/');
   try {
-    const result = captureCommand('gh', ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`], {
+    const result = captureGh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`], {
       cwd,
       env,
       timeoutMs: 60_000,
@@ -434,7 +433,7 @@ export function readIssueContent(
     '} }',
   ].join(' ');
   const args = ['api', 'graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${query}`];
-  const result = captureCommand('gh', args, { cwd, env, timeoutMs: 60_000 });
+  const result = captureGh(args, { cwd, env, timeoutMs: 60_000 });
   let parsed: unknown = null;
   // Parsed by hand, not with parseJsonOutput: gh exits non-zero on any GraphQL error, yet a
   // NOT_FOUND for the issue (a 404) or for one asked-for PR (left out) still prints its data.

@@ -12,6 +12,7 @@ import { CphError, messageOf } from './errors.js';
 import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './launch.js';
 import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
+import type { GithubCache } from './github-cache.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
 import { BUILD_KINDS, DIAGNOSE_NOT_A_BUILD_KIND, type BuildKind, type PlanningKind } from './pending.js';
 import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton, type PlanningRequest } from './planning.js';
@@ -23,6 +24,8 @@ export class BadRequest extends CphError {}
 export interface Context {
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** What this server has read from GitHub; cph's own writes expire what they change. */
+  cache: GithubCache;
 }
 
 /** What the page shows before a Build launch: the Tier it starts on and the choices for an Override. */
@@ -135,9 +138,16 @@ export function launchFromPage(body: unknown, context: Context): PageLaunchResul
     throw new BadRequest(`${request.repo} is not one of Orca's repos`);
   }
 
-  const { launch } = refusalsAsBadRequest(() =>
-    planAndLaunch(request, { ...context, orcaProject: project, writeBackLabels: true }),
-  );
+  let launched: ReturnType<typeof planAndLaunch>;
+  try {
+    launched = refusalsAsBadRequest(() => planAndLaunch(request, { ...context, orcaProject: project, writeBackLabels: true }));
+  } finally {
+    // A score entered on the page was written onto the issue as labels, even if the launch then failed.
+    if (request.size != null || request.verifiable != null) {
+      context.cache.expireTicket(request.repo, request.issue);
+    }
+  }
+  const { launch } = launched;
   return {
     key: launch.key,
     kind: launch.kind,

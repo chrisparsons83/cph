@@ -25,7 +25,7 @@ export function NeedLine({ reason, text, children, error }: { reason: string; te
 /** Both sides of a Grader disagreement, with a button for whichever I call right. */
 export function DisagreementLine({ attempt, disagreement }: { attempt: string; disagreement: OpenDisagreement }) {
   const invalidate = useInvalidateAfterAction();
-  const rule = useMutation({ mutationFn: ruleGrade, onSettled: invalidate });
+  const rule = useMutation({ mutationFn: ruleGrade, onSettled: () => invalidate() });
   const button = (right: 'v1' | 'grader', label: string) => (
     <Button
       type="button"
@@ -67,12 +67,12 @@ const RETRO_REREAD_MS = [1_000, 3_000, 7_000, 15_000, 30_000];
 /** A Retro candidate: start its Retro session, or skip it for good. */
 export function RetroLine({ attempt, retro }: { attempt: string; retro: OpenRetroCandidate }) {
   const invalidate = useInvalidateAfterAction();
-  const start = useMutation({ mutationFn: startRetro, onSettled: invalidate });
-  const skip = useMutation({ mutationFn: skipRetro, onSettled: invalidate });
+  const start = useMutation({ mutationFn: startRetro, onSettled: () => invalidate() });
+  const skip = useMutation({ mutationFn: skipRetro, onSettled: () => invalidate() });
   // The line goes once the Retro session has started, which unmounts this and ends the reading.
   useEffect(() => {
     if (!start.isSuccess) return;
-    const timers = RETRO_REREAD_MS.map((delay) => setTimeout(invalidate, delay));
+    const timers = RETRO_REREAD_MS.map((delay) => setTimeout(() => invalidate(), delay));
     return () => timers.forEach(clearTimeout);
   }, [start.isSuccess]);
   const busy = start.isPending || skip.isPending || skip.isSuccess;

@@ -8,10 +8,6 @@ import {
   blockersOf,
   classifyIssues,
   isReadyForBuild,
-  readIssueByNumber,
-  readIssuesByNumber,
-  readOpenIssues,
-  readSubIssueOrder,
   ticketBuild,
   type ClassifiedIssue,
   type ContainerKind,
@@ -19,6 +15,7 @@ import {
   type IssueSummary,
   type TicketBuild,
 } from './issues.js';
+import { GithubCache } from './github-cache.js';
 import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
@@ -41,6 +38,7 @@ import {
   type ProjectedWorktree,
   type Projection,
 } from './projection.js';
+import { PrBatch } from './prs.js';
 import { EventStore, type StoredEvent } from './store.js';
 import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
@@ -289,17 +287,21 @@ interface Placement {
 }
 
 /** The page's Refresh: collects only this Project's work, removes its finished worktrees, then reads its board. */
-export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string): Board {
+export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, cache = new GithubCache()): Board {
+  // A Refresh always asks GitHub again.
+  cache.expireRepo(repo);
   const store = new EventStore({ env });
-  sweep(store, env, { repo });
+  // The sweep and the cleanup read the Project's PRs together.
+  const prs = new PrBatch(env, cwd);
+  sweep(store, env, { repo, prs });
   try {
-    cleanUpFinishedWorktrees(store, repo, env, cwd);
+    cleanUpFinishedWorktrees(store, repo, env, cwd, prs);
   } catch (error) {
     // Orca or git couldn't be asked: the board still answers, and the next Refresh tries again.
     process.stderr.write(`cph: worktree cleanup for ${repo} failed: ${messageOf(error)}\n`);
   }
   // The cleanup moves cph out of a worktree it removes from under it.
-  return readBoard(repo, env, existsSync(cwd) ? cwd : process.cwd());
+  return readBoard(repo, env, existsSync(cwd) ? cwd : process.cwd(), Date.now(), cache);
 }
 
 /** What reading a Project's work gathers, before the board's page payload is cut from it. */
@@ -320,8 +322,14 @@ interface BoardState {
 }
 
 /** One Project's board, read from `gh` and the store as they are: nothing is collected. */
-export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): Board {
-  const state = readBoardState(repo, env, cwd, now);
+export function readBoard(
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  now = Date.now(),
+  cache = new GithubCache(),
+): Board {
+  const state = readBoardState(repo, env, cwd, now, { cache });
   return {
     repo,
     asOf: state.asOf,
@@ -335,11 +343,18 @@ export function readBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, now
  * One Ticket with its whole history, whether or not the board lists it: an older merged Ticket
  * is off the board and has no stage, but its Attempts, Reviews and PR are still here.
  */
-export function readTicket(repo: string, issue: number, env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): TicketDetail {
+export function readTicket(
+  repo: string,
+  issue: number,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  now = Date.now(),
+  cache = new GithubCache(),
+): TicketDetail {
   // A Ticket read names its parent but never groups a container's children, so it skips the order read.
-  const state = readBoardState(repo, env, cwd, now, { subIssueOrder: false });
+  const state = readBoardState(repo, env, cwd, now, { subIssueOrder: false, cache });
   const history = historyOf(state.histories, issue);
-  const entry = ticketEntry(state, repo, issue, history, env, cwd);
+  const entry = ticketEntry(state, repo, issue, history, env, cwd, cache);
   if (entry === null) {
     throw new NotFound(`no Ticket #${issue} in ${repo}`);
   }
@@ -395,10 +410,11 @@ function readBoardState(
   env: NodeJS.ProcessEnv,
   cwd: string,
   now: number,
-  options: { subIssueOrder?: boolean } = {},
+  options: { subIssueOrder?: boolean; cache?: GithubCache } = {},
 ): BoardState {
   const config = configFromEnv(env);
-  const open = readOpenIssues(repo, env, cwd);
+  const cache = options.cache ?? new GithubCache();
+  const open = cache.openIssues(repo, env, cwd);
   const store = new EventStore({ env });
   const events = store.readEvents();
   const projection = projectWithQuota(events, store);
@@ -415,7 +431,7 @@ function readBoardState(
   const keptFor = keptWorktreeIssues(repo, projection).filter(
     ([number]) => !listed.has(number) && !candidates.some(([candidate]) => candidate === number),
   );
-  const fetched = readIssuesByNumber(repo, [...candidates, ...keptFor].map(([number]) => number), env, cwd);
+  const fetched = cache.issuesByNumber(repo, [...candidates, ...keptFor].map(([number]) => number), env, cwd);
   const closed = candidates.map(
     ([number, history]) => fetched.get(number) ?? recordedIssue(repo, number, history),
   );
@@ -436,7 +452,7 @@ function readBoardState(
   const subIssueOrder =
     options.subIssueOrder === false
       ? new Map<number, number[]>()
-      : readSubIssueOrder(repo, shownContainers.map((entry) => entry.issue.number), env, cwd);
+      : cache.subIssueOrder(repo, shownContainers.map((entry) => entry.issue.number), env, cwd);
   const containers: BoardContainer[] = shownContainers
     .map((entry) => {
       const subIssues = subIssueOrder.get(entry.issue.number) ?? [];
@@ -543,12 +559,13 @@ function ticketEntry(
   history: readonly ProjectedAttempt[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  cache: GithubCache,
 ): ClassifiedIssue | null {
   const known = state.issues.find((entry) => entry.issue.number === issue);
   if (known !== undefined) {
     return known;
   }
-  const read = readIssueByNumber(repo, issue, env, cwd) ?? (history.length > 0 ? recordedIssue(repo, issue, history) : null);
+  const read = cache.issueByNumber(repo, issue, env, cwd) ?? (history.length > 0 ? recordedIssue(repo, issue, history) : null);
   return read === null ? null : (classifyIssues([read])[0] ?? null);
 }
 

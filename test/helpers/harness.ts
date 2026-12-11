@@ -86,6 +86,14 @@ export interface TestEnv {
   setClosedIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
+  /** Makes the stub `gh` fail every call but the `rateLimit` read with this message, or work again with null. */
+  setGhRateLimited(message: string | null): void;
+  /** What the stub `gh`'s `rateLimit` query answers. */
+  setRateLimit(budget: { limit: number; remaining: number; resetAt: string }): void;
+  /** The state cph keeps of its own `gh` calls, or null before it has written any. */
+  githubState(): Record<string, unknown> | null;
+  /** Every call the stub `gh` was asked, the `rateLimit` reads left out. */
+  ghCalls(): StubCall[];
   /** What the stub \`claude -p\` answers: the first response whose \`match\` is in the prompt (or has none). */
   setClaudePrint(responses: ClaudePrintResponse[]): void;
   /** Every \`claude -p\` call, with the prompt it was given on stdin. */
@@ -322,6 +330,8 @@ export function createTestEnv(): TestEnv {
     result['ORCA_CLI_COMMAND'] = 'orca-ide';
     // Launches run bare unless a test turns the memory cap on.
     result['CPH_AGENT_MEMORY_MAX'] = 'off';
+    // Reads of GitHub are not reused unless a test is about that.
+    result['CPH_GITHUB_CACHE_MS'] = '0';
     return result;
   }
 
@@ -492,6 +502,19 @@ export function createTestEnv(): TestEnv {
     },
     setPrs(prs: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
+    },
+    setGhRateLimited(message: string | null): void {
+      setFixture('rate-limited.txt', message);
+    },
+    setRateLimit(budget: { limit: number; remaining: number; resetAt: string }): void {
+      setFixture('rate-limit.json', JSON.stringify(budget));
+    },
+    githubState(): Record<string, unknown> | null {
+      const path = join(cphHome, 'github.json');
+      return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>) : null;
+    },
+    ghCalls(): StubCall[] {
+      return readLog('gh').filter((call) => !call.argv.some((arg) => arg.startsWith('query=') && arg.includes('rateLimit {')));
     },
     setClaudePrint(responses: ClaudePrintResponse[]): void {
       writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify(responses));
@@ -861,6 +884,16 @@ if (name === 'claude') {
   }
   process.exit(Number(process.env.STUB_DSH_EXIT || 0));
 } else if (name === 'gh') {
+  const askedFor = args.find((arg) => arg.startsWith('query=')) || '';
+  if (args[0] === 'api' && args[1] === 'graphql' && askedFor.includes('rateLimit {')) {
+    // GitHub's own budget, which a rate limit never stops from being read.
+    const budget = fs.existsSync(path.join(fixtures, 'rate-limit.json'))
+      ? JSON.parse(read('rate-limit.json'))
+      : { limit: 5000, remaining: 4321, resetAt: new Date(Date.now() + 3600000).toISOString() };
+    process.stdout.write(JSON.stringify({ data: { rateLimit: budget } }));
+    process.exit(0);
+  }
+  if (fs.existsSync(path.join(fixtures, 'rate-limited.txt'))) fail(read('rate-limited.txt').trim());
   if (args[0] === 'pr' && args[1] === 'list') {
     process.stdout.write(read('prs.json'));
     process.exit(0);
@@ -868,7 +901,8 @@ if (name === 'claude') {
   if (args[0] === 'pr' && args[1] === 'view') {
     const prs = JSON.parse(read('prs.json'));
     const number = Number(args[2]);
-    const pr = prs.find((entry) => entry.number === number);
+    // A branch name (not a number) finds the branch's PR, which the stub holds as the only one.
+    const pr = Number.isNaN(number) ? prs[0] : prs.find((entry) => entry.number === number);
     if (!pr) fail('no pull requests found for branch');
     process.stdout.write(JSON.stringify(pr));
     process.exit(0);
@@ -929,8 +963,21 @@ if (name === 'claude') {
       if (pr === undefined) {
         errors.push({ type: 'NOT_FOUND', path: ['repository', match[1]], message: 'Could not resolve to a PullRequest with the number of ' + match[2] + '.' });
       }
+      // The sweep's batched read asks for the head commit and the commits too.
       repository[match[1]] =
-        pr === undefined ? null : { number: pr.number, title: pr.title || null, url: pr.url, state: pr.state || null };
+        pr === undefined
+          ? null
+          : query.includes('headRefOid')
+            ? {
+                number: pr.number,
+                url: pr.url,
+                state: pr.state || null,
+                mergedAt: pr.mergedAt || null,
+                mergeCommit: pr.mergeCommit || null,
+                headRefOid: pr.headRefOid || null,
+                commits: { nodes: (pr.commits || []).map((commit) => ({ commit })) },
+              }
+            : { number: pr.number, title: pr.title || null, url: pr.url, state: pr.state || null };
     }
     // As gh does: any error still prints the partial data, but exits non-zero.
     if (errors.length > 0) {

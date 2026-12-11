@@ -50,7 +50,7 @@ export function ScoreView({
   const save = useMutation({
     mutationFn: scoreTicket,
     onSuccess: () => {
-      invalidate();
+      invalidate(ticket);
       onScored();
     },
   });

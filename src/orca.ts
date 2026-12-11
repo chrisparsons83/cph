@@ -1,5 +1,6 @@
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
+import { runGh } from './gh.js';
 import { parseJsonOutput, record, stringOrNull } from './json.js';
 
 export interface WorktreeInfo {
@@ -156,11 +157,7 @@ export function resolveRepo(
     return providerless;
   }
 
-  const result = runCommand(
-    'gh',
-    ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'],
-    { cwd, env },
-  );
+  const result = runGh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd, env });
   const repo = result.stdout.trim();
   if (!isRepoSlug(repo)) {
     throw new CphError(`could not work out the repo (gh said "${repo}")`);
@@ -174,11 +171,10 @@ export function readIssue(
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
 ): IssueSpec {
-  const result = runCommand(
-    'gh',
-    ['issue', 'view', String(number), '--repo', repo, '--json', 'title,body,updatedAt,labels'],
-    { cwd, env },
-  );
+  const result = runGh(['issue', 'view', String(number), '--repo', repo, '--json', 'title,body,updatedAt,labels'], {
+    cwd,
+    env,
+  });
 
   const issue = record(parseJsonOutput(result.stdout, `gh issue view ${number}`));
   const title = typeof issue['title'] === 'string' ? issue['title'] : '';

@@ -3,9 +3,10 @@ import { existsSync } from 'node:fs';
 import { canonical } from './attempt.js';
 import { CphError, messageOf } from './errors.js';
 import { captureCommand, runCommand, tryRunCommand } from './exec.js';
-import { parseJsonOutput, record, stringOrNull } from './json.js';
+import { record, stringOrNull } from './json.js';
 import { findProject, listWorktrees, localPath, removeWorktree, type ListedWorktree, type Project } from './orca.js';
 import { readIssuesByNumber, type Issue } from './issues.js';
+import { PrBatch } from './prs.js';
 import {
   prState,
   project,
@@ -90,7 +91,13 @@ interface Candidate {
  * anything else in flight in it, or another recorded issue still open is kept, and `worktree.kept`
  * says why. Never forces. Issue states come from one batched read.
  */
-export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: NodeJS.ProcessEnv, cwd: string): void {
+export function cleanUpFinishedWorktrees(
+  store: EventStore,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  prs: PrBatch = new PrBatch(env, cwd),
+): void {
   const before = project(store.readEvents());
   const merged = cleanupAttempts(before, repo).filter(
     (attempt) => mergedAndDone(attempt) && attempt.worktreeRemoved === null && attempt.worktree !== null,
@@ -128,6 +135,19 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
   const mainPath = mainPathOf(rows, orcaProject, cwd);
   const mergedPaths: string[] = [];
 
+  // The PRs the checks below ask about come from one batched read (most were read by the sweep).
+  prs.ensure(repo, [
+    ...merged.flatMap((attempt) => {
+      const row = findListed(rows, attempt.worktree!);
+      return row === undefined || isMainWorktree(row, orcaProject) ? [] : observedPr(attempt);
+    }),
+    ...listedOrKept.flatMap((worktree) =>
+      worktree.issues.some(closed)
+        ? [...worktree.issues.flatMap((number) => issues.get(number)?.linkedPrs.map((pr) => pr.number) ?? []), ...worktree.attempts.flatMap(observedPr)]
+        : [],
+    ),
+  ]);
+
   for (const attempt of merged) {
     const path = attempt.worktree!;
     mergedPaths.push(path);
@@ -150,7 +170,7 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
     }
     const candidate = mergedCandidate(attempt, repo, path, row);
     const running = stillRunning(inFlightIn(projection, path));
-    const reason = running !== null ? `${running} here` : removeUnlessKept(store, candidate, mainPath, env, cwd);
+    const reason = running !== null ? `${running} here` : removeUnlessKept(store, candidate, mainPath, env, cwd, prs);
     if (reason !== null && reason !== attempt.worktreeKept) {
       appendKept(store, candidate, reason);
     }
@@ -181,7 +201,7 @@ export function cleanUpFinishedWorktrees(store: EventStore, repo: string, env: N
         ? `${running} here`
         : open.length > 0
           ? `${open.map((other) => `#${other}`).join(', ')} ${open.length === 1 ? 'is' : 'are'} still open`
-          : removeUnlessKept(store, candidate, mainPath, env, cwd);
+          : removeUnlessKept(store, candidate, mainPath, env, cwd, prs);
     if (reason !== null && reason !== worktree.kept?.['reason']) {
       appendKept(store, candidate, reason);
     }
@@ -209,10 +229,11 @@ function removeUnlessKept(
   mainPath: string,
   env: NodeJS.ProcessEnv,
   cwd: string,
+  prs: PrBatch,
 ): string | null {
   let removed: string;
   try {
-    const reason = keepReason(candidate, env);
+    const reason = keepReason(candidate, env, prs);
     if (reason !== null) {
       return reason;
     }
@@ -454,7 +475,7 @@ function endInFlightForRemoval(store: EventStore, inFlight: InFlight): void {
 }
 
 /** Why removing the worktree could lose work, or null when it can't. */
-function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null {
+function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv, prs: PrBatch): string | null {
   const { path, row, recorded } = candidate;
   if (row.branch !== null && recorded !== null && row.branch !== recorded) {
     return `it is on ${row.branch}, not ${recorded}`;
@@ -468,12 +489,14 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv): string | null
   if (row.branch === null && candidate.branch !== null && hasBranch(candidate.branch, path, env)) {
     refs.push(`refs/heads/${candidate.branch}`);
   }
-  return candidate.trigger === 'merged' ? unmergedForMerge(candidate, refs, env) : unmergedForClosed(candidate, refs, env);
+  return candidate.trigger === 'merged'
+    ? unmergedForMerge(candidate, refs, env, prs)
+    : unmergedForClosed(candidate, refs, env, prs);
 }
 
 /** A merge's rule: every ref is in the merged PR's head. */
-function unmergedForMerge(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv): string | null {
-  const pr = prOf(candidate, candidate.prs[0], env);
+function unmergedForMerge(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv, prs: PrBatch): string | null {
+  const pr = prOf(candidate, candidate.prs[0], prs);
   const head = pr?.head ?? null;
   if (head === null) {
     return "GitHub didn't give the PR's head commit";
@@ -491,11 +514,11 @@ function unmergedForMerge(candidate: Candidate, refs: string[], env: NodeJS.Proc
 }
 
 /** A closed issue's rule: every ref is on the default branch's remote-tracking ref or in a merged PR's head. */
-function unmergedForClosed(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv): string | null {
+function unmergedForClosed(candidate: Candidate, refs: string[], env: NodeJS.ProcessEnv, prs: PrBatch): string | null {
   const { path } = candidate;
   const tips = [
     tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'], { cwd: path, env })?.stdout.trim(),
-    ...candidate.prs.map((number) => prOf(candidate, number, env)).flatMap((pr) => (pr?.state === 'MERGED' ? [pr.head] : [])),
+    ...candidate.prs.map((number) => prOf(candidate, number, prs)).flatMap((pr) => (pr?.state === 'MERGED' ? [pr.head] : [])),
   ].filter((tip): tip is string => typeof tip === 'string' && tip !== '');
   for (const ref of refs) {
     const contained = tips.some(
@@ -512,25 +535,17 @@ function hasBranch(branch: string, cwd: string, env: NodeJS.ProcessEnv): boolean
   return captureCommand('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd, env }).status === 0;
 }
 
-/** A PR's state and head commit, from GitHub; null when it can't say. */
-function prOf(
-  candidate: Candidate,
-  number: number | undefined,
-  env: NodeJS.ProcessEnv,
-): { state: string | null; head: string } | null {
+/** A PR's state and head commit, from the batched read; null when GitHub can't say. */
+function prOf(candidate: Candidate, number: number | undefined, prs: PrBatch): { state: string | null; head: string } | null {
   if (number === undefined) {
     return null;
   }
-  const viewed = tryRunCommand('gh', ['pr', 'view', String(number), '--repo', candidate.repo, '--json', 'state,headRefOid'], {
-    cwd: candidate.path,
-    env,
-  });
-  if (viewed === null) {
+  prs.ensure(candidate.repo, [number]);
+  const details = prs.get(candidate.repo, number);
+  if (details === undefined || details === null || details.head === null) {
     return null;
   }
-  const pr = record(parseJsonOutput(viewed.stdout, `gh pr view ${number}`));
-  const head = stringOrNull(pr['headRefOid']);
-  return head === null ? null : { state: stringOrNull(pr['state']), head };
+  return { state: details.lookup.pr.state?.toUpperCase() ?? null, head: details.head };
 }
 
 /**

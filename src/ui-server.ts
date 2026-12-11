@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import { configFromEnv } from './config.js';
 import { messageOf, NotFound } from './errors.js';
+import { githubStatus, refreshRateLimit } from './gh.js';
+import { GithubCache } from './github-cache.js';
 import { MAX_IDEA_BODY_BYTES } from './idea-limits.js';
 import { listInFlight, listRecent } from './in-flight.js';
 import { listProjects } from './orca.js';
@@ -26,7 +28,7 @@ import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { ideaFromPage } from './ui-idea.js';
 import { versionStatus } from './ui-update.js';
-import { BadRequest, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
+import { BadRequest, type Context, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
@@ -44,6 +46,8 @@ export interface UiServerOptions {
    * `pnpm build` that runs under it before a restart, or fails, can't change what it serves.
    */
   pinPage?: boolean;
+  /** What the server has read from GitHub. The servers of one `cph ui` share one; left out, this one has its own. */
+  cache?: GithubCache;
 }
 
 type ApiHandler = (url: URL) => unknown;
@@ -71,7 +75,8 @@ export function createUiServer(options: UiServerOptions): Server {
   const page = options.pinPage === true && options.devPage === undefined ? pinnedPage() : diskPage(WEB_ROOT);
   // A Refresh can remove the worktree `cph ui` was started from, moving cph to the main worktree.
   const here = (): string => (existsSync(options.cwd) ? options.cwd : process.cwd());
-  const context = (): { env: NodeJS.ProcessEnv; cwd: string } => ({ env, cwd: here() });
+  const cache = options.cache ?? new GithubCache();
+  const context = (): Context => ({ env, cwd: here(), cache });
   const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
@@ -93,6 +98,11 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/quota': () => ({
       readout: quotaReadout(readSamples(new EventStore({ env })), configFromEnv(env).headroom, new Date()),
     }),
+    // cph's own `gh` calls this hour, GitHub's budget as last read, and whether cph is holding off GitHub.
+    '/api/github': () => {
+      refreshRateLimit(env, here());
+      return githubStatus(env);
+    },
     '/api/grading': () => gradingStatus(),
     '/api/version': () => versionStatus(),
     '/api/pick': (url) => readPick(url, context()),

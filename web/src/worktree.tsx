@@ -17,7 +17,7 @@ export function WorktreeKept({
 }) {
   const invalidate = useInvalidateAfterAction();
   const [confirming, setConfirming] = useState(false);
-  const remove = useMutation({ mutationFn: removeWorktree, onSettled: invalidate });
+  const remove = useMutation({ mutationFn: removeWorktree, onSettled: () => invalidate(ticket) });
   if (ticket.worktreeKept === null) {
     return null;
   }

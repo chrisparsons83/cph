@@ -42,7 +42,7 @@ export function LaunchView({
   const start = useMutation({
     mutationFn: launch,
     onSuccess: (result) => {
-      invalidate();
+      invalidate({ repo, issue });
       onLaunched(result);
     },
   });

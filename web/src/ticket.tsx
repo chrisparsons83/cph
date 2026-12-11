@@ -49,7 +49,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
     mutationFn: launchPlanning,
     onMutate: () => setNotice(null),
     onSuccess: (result) => {
-      invalidate();
+      invalidate(ticket);
       setNotice(`${result.prompt} on the Planning Route. Opening in Orca…`);
     },
   });

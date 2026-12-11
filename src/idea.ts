@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { CphError } from './errors.js';
-import { captureCommand, runCommand, tryRunCommand } from './exec.js';
+import { captureGh, runGh, tryRunGh } from './gh.js';
 
 /** The triage role (see docs/agents/triage-labels.md) a New idea's issue starts in. */
 const LABEL = 'needs-triage';
@@ -60,7 +60,7 @@ export function createIdea(idea: Idea, options: IdeaOptions): CreatedIdea {
 
 /** An older `gh` only says `--attach` is an unknown flag, so the version is checked and named. */
 function requireAttachingGh(options: IdeaOptions): void {
-  const { stdout } = runCommand('gh', ['--version'], { cwd: options.cwd, env: options.env });
+  const { stdout } = runGh(['--version'], { cwd: options.cwd, env: options.env, local: true });
   const [, version, major, minor] = /((\d+)\.(\d+)\.\d+)/.exec(stdout) ?? [];
   // A version that can't be read is left for `gh` itself to accept or refuse.
   if (version === undefined) {
@@ -88,9 +88,8 @@ function fileIssue(idea: Idea, written: readonly WrittenAttachment[], options: I
   const ghOptions = { cwd: options.cwd, env: options.env, timeoutMs: 60_000 };
   // `--label` fails on a label the repo doesn't have yet. gh refuses to create one that
   // already exists, which is fine.
-  tryRunCommand('gh', ['label', 'create', LABEL, '--repo', idea.repo], ghOptions);
-  const result = captureCommand(
-    'gh',
+  tryRunGh(['label', 'create', LABEL, '--repo', idea.repo], ghOptions);
+  const result = captureGh(
     [
       'issue', 'create', '--repo', idea.repo, '--title', idea.title, '--body', idea.description, '--label', LABEL,
       ...written.flatMap(({ path }) => ['--attach', path]),
