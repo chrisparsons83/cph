@@ -89,9 +89,9 @@ export interface HarnessActivity {
   reviewResult: ReviewResult | null;
   /** When the human last typed into a top-level session, a message or a command; null when never. */
   lastHumanAt: string | null;
-  /** When the newest assistant text ending with the line `Implement result: committed` was written. */
+  /** When the last assistant message was written, if it ends with the line `Implement result: committed`; else null. */
   implementResultAt: string | null;
-  /** When the newest assistant text with a Review result line was written; `reviewResult` keeps the earliest. */
+  /** When the last assistant message was written, if it holds the Review result lines; else null. */
   reviewResultAt: string | null;
 }
 
@@ -208,9 +208,12 @@ export function endsWithImplementResult(text: string): boolean {
 
 /**
  * Notes, in a Harness's own top-level records, the moments Finished is read from: the human's
- * newest turn and the newest result line of each kind. Callers feed it in any order.
+ * newest turn, and the last assistant message when it holds a result line. A result line that
+ * more assistant text follows no longer counts. Callers feed it in any order.
  */
 export class FinishedTracker {
+  private lastAssistantAt: string | null = null;
+
   constructor(private readonly activity: HarnessActivity) {}
 
   human(at: string): void {
@@ -218,8 +221,11 @@ export class FinishedTracker {
   }
 
   assistant(at: string, text: string): void {
-    if (endsWithImplementResult(text)) this.activity.implementResultAt = later(this.activity.implementResultAt, at);
-    if (parseReviewResult(text) !== null) this.activity.reviewResultAt = later(this.activity.reviewResultAt, at);
+    // Records with no text (tool calls, thinking) are not messages the human reads.
+    if (text.trim() === '' || (this.lastAssistantAt !== null && at < this.lastAssistantAt)) return;
+    this.lastAssistantAt = at;
+    this.activity.implementResultAt = endsWithImplementResult(text) ? at : null;
+    this.activity.reviewResultAt = parseReviewResult(text) !== null ? at : null;
   }
 }
 

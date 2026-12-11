@@ -172,6 +172,23 @@ test('an Attempt without the result line, or with no commit of its own, is not F
   }
 });
 
+test('more assistant text after the result line, with no human turn, is not Finished', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  issue42(env);
+  start(env, 'att_1', at(0));
+  commit(env, 'widget.txt', 'add the widget');
+  new SessionFixture(env.claudeConfig, env.worktree, 'pinned')
+    .skill(at(1), 'implement', '42')
+    .said(at(10), DONE_LINE)
+    .said(at(11), 'Actually, one question: knob or dial?')
+    .write();
+
+  const ui = await quietUi(env);
+  t.after(() => ui.stop());
+  assert.equal((await reads(ui)).inFlight, false, 'the last assistant message has no result line');
+});
+
 test('a Follow-up turn after the result line clears Finished, and a new result line sets it again', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
