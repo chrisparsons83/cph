@@ -182,14 +182,15 @@ export function collectInFlight(
     guarded(open.id, () => collectAttempt(store, projection, open, env)?.written);
   }
   for (const review of projection.reviews.filter((candidate) => candidate.open)) {
-    let showsPr = false;
+    // Claude's pr-link record, or the Review result lines (dsh has no pr-link), say a PR may be open.
+    let mayHavePr = false;
     guarded(review.id, () => {
       const collected = collectReview(store, projection, review, env);
-      showsPr = collected !== null && (collected.snapshot.reviewResult !== null || hasPrLink(collected.files));
+      mayHavePr = collected !== null && (collected.snapshot.reviewResult !== null || hasPrLink(collected.files));
       return collected?.written;
     });
     const subject = attempt(review.attempt);
-    if (showsPr && subject !== undefined) {
+    if (mayHavePr && subject !== undefined) {
       guarded(subject.id, () => collectAttempt(store, projection, subject, env)?.written);
     }
   }
@@ -199,7 +200,7 @@ export function collectInFlight(
 /**
  * The ids of the in-flight Attempts and Reviews that are Finished: their Harness wrote its result
  * line after the human's last message. An Attempt also needs a commit of its own since its base.
- * Read from the live transcripts each time and never recorded. With `include`, only the work it
+ * Read from the live transcripts each time and never recorded; ended work is never in it. With `include`, only the work it
  * accepts is read. Work whose transcripts can't be read is simply not Finished.
  */
 export function finishedWork(
@@ -247,11 +248,11 @@ function windowActivity(
   route: ProjectedAttempt['route'] | null,
   env: NodeJS.ProcessEnv,
 ): HarnessActivity | null {
-  const harness = route?.harness;
   const worktree = started['worktree'];
-  if ((harness !== 'claude-code' && harness !== 'dsh-tui') || typeof worktree !== 'string' || route == null) {
+  if (route === null || (route.harness !== 'claude-code' && route.harness !== 'dsh-tui') || typeof worktree !== 'string') {
     return null;
   }
+  const harness = route.harness;
   return readActivity(harness, claudeConfigDirFor(started, env), {
     worktree,
     from: new Date(started.ts),

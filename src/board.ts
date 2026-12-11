@@ -603,9 +603,7 @@ function ticketFields(
     elapsedMs:
       inFlight && stage !== 'planning' && enteredAt !== null ? context.now - Date.parse(enteredAt) : null,
     finished: history.some(
-      (attempt) =>
-        (attempt.open && context.finished.has(attempt.id)) ||
-        (attempt.review?.open === true && context.finished.has(attempt.review.id)),
+      (attempt) => context.finished.has(attempt.id) || (attempt.review !== null && context.finished.has(attempt.review.id)),
     ),
     attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config, context.finished),
     ...worktreeOutcome(cleanup, context, issue.number),
@@ -678,7 +676,7 @@ function ticketReview(review: ProjectedReview, finished: ReadonlySet<string>, no
     grade: review.grade,
     cost: review.cost,
     result: review.reviewResult,
-    finished: review.open && finished.has(review.id),
+    finished: finished.has(review.id),
   };
 }
 

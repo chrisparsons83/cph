@@ -62,7 +62,7 @@ export function listRecent(store: EventStore, config: Config, now = Date.now()):
     .map((attempt) => attemptRow(attempt, events, config));
 }
 
-/** `finished` holds the ids of the Finished work, as `finishedWork` reads it; an ended Attempt is never Finished. */
+/** `finished` holds the ids of the Finished work, as `finishedWork` reads it: only ever in-flight work. */
 export function attemptRow(
   attempt: ProjectedAttempt,
   events: readonly StoredEvent[],
@@ -85,7 +85,7 @@ export function attemptRow(
     endReason: attempt.endReason,
     review: { available: blocker === null, reason: blocker },
     escalation: attempt.open ? escalationTargets(events, config, attempt.id) : null,
-    finished: attempt.open && finished.has(attempt.id),
+    finished: finished.has(attempt.id),
     needsMark: attempt.closedTab && attempt.unmarked,
     blame: attempt.blame,
     note: attempt.note,

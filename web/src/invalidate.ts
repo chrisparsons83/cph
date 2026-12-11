@@ -29,10 +29,12 @@ export function useInvalidateAfterAction() {
 
 /**
  * Keeps the page caught up by itself: when the store's revision moves (new snapshots, or work
- * that started or stopped being Finished), the board, the Ticket and In flight are read again.
+ * that started or stopped being Finished), the board, the Ticket and every read of Attempts (In
+ * flight, Recent, the report) are read again.
  */
 export function useLiveUpdates() {
   const queryClient = useQueryClient();
+  const attempts = useInvalidateAttempts();
   const { data } = useQuery(changesQuery);
   const seen = useRef<string | null>(null);
   const revision = data?.revision ?? null;
@@ -40,9 +42,9 @@ export function useLiveUpdates() {
   useEffect(() => {
     if (revision === null) return;
     if (seen.current !== null && seen.current !== revision) {
-      for (const key of ['board', 'ticket', 'in-flight']) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
+      attempts();
+      void queryClient.invalidateQueries({ queryKey: ['board'] });
+      void queryClient.invalidateQueries({ queryKey: ['ticket'] });
     }
     seen.current = revision;
   }, [revision]);

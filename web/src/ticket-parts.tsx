@@ -12,10 +12,9 @@ const SESSION_LABELS: Record<PlanningKind, string> = {
 };
 const OUTCOME_LABELS: Record<LastOutcome, string> = { escalated: 'escalated', abandoned: 'abandoned', 'pr-closed': 'PR closed' };
 
-export type NeedsYouFlag = keyof BoardTicket['needsYou'];
 /**
  * Said of an in-flight Attempt or Review whose Harness has said its work is complete, waiting on
- * me to Review or end it. It is not a Needs-you flag.
+ * the human to Review or end it. It is not a Needs-you flag.
  */
 export function FinishedChip() {
   return (
@@ -25,6 +24,7 @@ export function FinishedChip() {
   );
 }
 
+export type NeedsYouFlag = keyof BoardTicket['needsYou'];
 /** The Needs-you flags' chips, in card order. The flags never move a Ticket between stages. */
 const NEEDS_YOU_LABELS: Record<NeedsYouFlag, string> = {
   unmarked: 'unmarked',
