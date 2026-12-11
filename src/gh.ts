@@ -164,12 +164,13 @@ function readRateLimit(env: NodeJS.ProcessEnv, cwd: string): GithubRateLimit | n
   } catch {
     return null;
   }
-  const budget = record(record(record(parsed)['data'])['rateLimit']);
-  const { remaining, limit, resetAt } = budget;
-  if (typeof remaining !== 'number' || typeof limit !== 'number' || typeof resetAt !== 'string') {
+  const reading = parseRateLimit({
+    ...record(record(record(parsed)['data'])['rateLimit']),
+    checkedAt: new Date().toISOString(),
+  });
+  if (reading === null) {
     return null;
   }
-  const reading: GithubRateLimit = { remaining, limit, resetAt, checkedAt: new Date().toISOString() };
   updateState(env, (state) => {
     state.rateLimit = reading;
   });
@@ -256,24 +257,27 @@ function statePath(env: NodeJS.ProcessEnv): string {
 function readState(env: NodeJS.ProcessEnv): GithubState {
   try {
     const parsed = record(JSON.parse(readFileSync(statePath(env), 'utf8')));
-    const budget = record(parsed['rateLimit']);
-    const rateLimit =
-      typeof budget['remaining'] === 'number' &&
-      typeof budget['limit'] === 'number' &&
-      typeof budget['resetAt'] === 'string' &&
-      typeof budget['checkedAt'] === 'string'
-        ? { remaining: budget['remaining'], limit: budget['limit'], resetAt: budget['resetAt'], checkedAt: budget['checkedAt'] }
-        : null;
     return {
       hour: typeof parsed['hour'] === 'string' ? parsed['hour'] : '',
       calls: typeof parsed['calls'] === 'number' ? parsed['calls'] : 0,
-      rateLimit,
+      rateLimit: parseRateLimit(record(parsed['rateLimit'])),
       budgetAskedAt: typeof parsed['budgetAskedAt'] === 'string' ? parsed['budgetAskedAt'] : null,
       blockedUntil: typeof parsed['blockedUntil'] === 'string' ? parsed['blockedUntil'] : null,
     };
   } catch {
     return emptyState();
   }
+}
+
+/** A budget reading, or null when any of its fields is missing or the wrong type. */
+function parseRateLimit(budget: Record<string, unknown>): GithubRateLimit | null {
+  const { remaining, limit, resetAt, checkedAt } = budget;
+  const valid =
+    typeof remaining === 'number' &&
+    typeof limit === 'number' &&
+    typeof resetAt === 'string' &&
+    typeof checkedAt === 'string';
+  return valid ? { remaining, limit, resetAt, checkedAt } : null;
 }
 
 /**
@@ -302,7 +306,11 @@ function updateState(env: NodeJS.ProcessEnv, change: (state: GithubState) => voi
   }
 }
 
-/** Takes the lock directory, waiting for another process's and stealing one left by a process that died. */
+/**
+ * Takes the lock directory, waiting for another process's and stealing one left by a process that
+ * died. A holder keeps it for one small write, so one still held at the deadline is taken over
+ * rather than losing this write (a call count, or worse a rate-limit block).
+ */
 function acquire(lock: string): boolean {
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
@@ -323,7 +331,13 @@ function acquire(lock: string): boolean {
       // Gone already: try again.
     }
     if (Date.now() > deadline) {
-      return false;
+      rmSync(lock, { recursive: true, force: true });
+      try {
+        mkdirSync(lock);
+        return true;
+      } catch {
+        return false;
+      }
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
   }

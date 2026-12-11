@@ -14,7 +14,7 @@ import type { Harness } from './config.js';
 import { messageOf } from './errors.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
-import { findPr, PrBatch, prLinkOf, type PrHint, type PrSnapshot } from './prs.js';
+import { findPr, PrBatch, readPrLink, type PrHint, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedRetro, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
@@ -108,7 +108,7 @@ interface SessionSnapshot {
 /** How one collection looks for the Attempt's PR. */
 interface CollectOptions {
   /** The watcher only asks about a PR the transcript shows that the snapshot lacks. */
-  mode: 'sweep' | 'watch';
+  mode: PrMode;
   /** The sweep's PRs, read together. */
   prs?: PrBatch;
   /** Watch only: what the Attempt's Review showed of its PR. */
@@ -205,7 +205,7 @@ export function collectInFlight(
     guarded(review.id, () => {
       const collected = collectReview(store, projection, review, env, WATCH);
       if (collected !== null) {
-        const link = prLinkOf(collected.files);
+        const link = readPrLink(collected.files);
         if (link !== null || collected.snapshot.reviewResult !== null) {
           hint = { number: link?.number ?? null, repository: link?.repository ?? null };
         }
@@ -391,7 +391,7 @@ function collectAttempt(
     mode: collect.mode,
     known: knownPr(attempt),
     hint: collect.hint ?? null,
-    ...(collect.prs === undefined ? {} : { batch: collect.prs }),
+    batch: collect.prs,
   });
   const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
   const handoff = handoffOf(attempt.started);
@@ -491,7 +491,7 @@ function collectReview(
             cwd: worktree,
             env,
             known: reviewKnownPr(projection, review),
-            ...(collect.prs === undefined ? {} : { batch: collect.prs }),
+            batch: collect.prs,
           });
     const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
     // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
@@ -690,7 +690,7 @@ function prefetchPrs(
     ];
     for (const source of sources) {
       try {
-        const link = prLinkOf(windowActivity(projection, source.id, source.started, source.route, env)?.files ?? []);
+        const link = readPrLink(windowActivity(projection, source.id, source.started, source.route, env)?.files ?? []);
         if (link !== null) {
           want(link.repository ?? attempt.repo, link.number);
         }

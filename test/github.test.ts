@@ -88,8 +88,12 @@ const contentReads = (env: TestEnv): number =>
 
 // The gateway.
 
-/** A command helper or spawn that is handed `gh`, however it's called. */
-const SPAWNS_GH = /\b(?:spawn|spawnSync|spawnInherited|exec|execSync|execFile|execFileSync|runCommand|tryRunCommand|captureCommand)\(\s*['"`]gh['"`]/;
+/**
+ * `gh` as a command anywhere: handed straight to a spawn or command helper, or held as a quoted
+ * `'gh'` value (an argument, an assignment, an array entry) to be handed to one later.
+ */
+const SPAWNS_GH =
+  /\b(?:spawn|spawnSync|spawnInherited|exec|execSync|execFile|execFileSync|runCommand|tryRunCommand|captureCommand)\(\s*['"`]gh['"`]|(?:[=(,[:]\s*)['"]gh['"]/;
 
 test('no module outside the gateway spawns gh', () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
@@ -261,6 +265,30 @@ test('a Refresh over several Attempts with known PR numbers makes one PR-reading
   const reads = env.ghCalls().filter(isPrRead);
   assert.equal(reads.length, 1, JSON.stringify(env.ghCalls().map((call) => call.argv.slice(0, 3))));
   assert.ok(reads[0]!.argv.some((arg) => ['7', '8', '9'].every((number) => arg.includes(`pullRequest(number: ${number})`))));
+});
+
+test('the page\'s Refresh reads every known PR in one call, the worktree cleanup included', async (t) => {
+  const env = setup(t);
+  const prs = [7, 8, 9].map((number) => ({ ...OPENED_PR, number, url: `https://github.com/acme/widgets/pull/${number}` }));
+  env.setPrs(prs);
+  for (const [index, pr] of prs.entries()) {
+    const attempt = `att_${pr.number}`;
+    start(env, attempt, at(index), { worktree: `${env.worktree}-${index}`, ticket: { ...TICKET, issue: 50 + index, key: `acme/widgets#${50 + index}` } });
+    append(env, 'attempt.observed', at(index + 10), {
+      attempt,
+      transcripts: [],
+      followUpTurns: 0,
+      commits: { harness: [], hand: [], uncertain: false },
+      pr: { url: pr.url, number: pr.number, state: 'open', mergedAt: null, mergeSha: null },
+    });
+  }
+  const ui = await started(env, t);
+
+  const refreshed = await ui.postJson('api/board/refresh', { repo: 'acme/widgets' });
+
+  assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+  const reads = env.ghCalls().filter(isPrRead);
+  assert.equal(reads.length, 1, JSON.stringify(env.ghCalls().map((call) => call.argv.slice(0, 3))));
 });
 
 // The rate limit.

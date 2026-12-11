@@ -41,7 +41,7 @@ export interface FindPrOptions {
    * branch. `watch` is the in-flight watcher's: it never runs the branch lookup, and asks GitHub
    * only about a PR the transcript shows that `known` doesn't carry yet.
    */
-  mode?: 'sweep' | 'watch';
+  mode?: PrMode;
   /** The PR the Attempt's newest snapshot carries; null when it has none. */
   known?: PrSnapshot | null;
   /**
@@ -50,8 +50,11 @@ export interface FindPrOptions {
    */
   hint?: PrHint | null;
   /** PRs already read in one query; a number it lacks is read on its own. */
-  batch?: PrBatch;
+  batch?: PrBatch | undefined;
 }
+
+/** How a PR is looked up: a full `sweep`, or the in-flight `watch`. */
+export type PrMode = 'sweep' | 'watch';
 
 /** The PR a Review's transcript shows. */
 export interface PrHint {
@@ -175,16 +178,6 @@ function viewPr(options: FindPrOptions, cwd: string, repo: string | null, number
   return viewed === null ? null : parseOne(viewed);
 }
 
-/** Whether Claude Code recorded opening a PR in any of these transcripts. */
-export function hasPrLink(files: readonly TranscriptFile[]): boolean {
-  return readPrLink(files) !== null;
-}
-
-/** The newest PR Claude Code recorded opening in these transcripts. */
-export function prLinkOf(files: readonly TranscriptFile[]): PrLink | null {
-  return readPrLink(files);
-}
-
 /**
  * The PRs of a whole sweep, read together: one aliased GraphQL query per repo, the way closed
  * issues are. A PR GitHub can't return is remembered as null, so nobody asks again.
@@ -247,8 +240,8 @@ function fromGraphqlPr(pr: Record<string, unknown>): PrDetails | null {
   return lookup === null ? null : { lookup, head: stringOrNull(pr['headRefOid']) };
 }
 
-/** Reads the newest `pr-link` record from the Attempt's transcripts. */
-function readPrLink(files: readonly TranscriptFile[]): PrLink | null {
+/** The newest PR Claude Code recorded opening (its `pr-link` record) in the Attempt's transcripts. */
+export function readPrLink(files: readonly TranscriptFile[]): PrLink | null {
   let found: { link: PrLink; at: string } | null = null;
   for (const file of files) {
     for (const row of parseJsonLines(file.content)) {

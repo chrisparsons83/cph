@@ -646,7 +646,8 @@ Everything is written to `$CPH_HOME`:
 - `events.jsonl` — append-only events;
 - `quota.jsonl` — quota samples;
 - `blobs/` — content-addressed, zstd-compressed spec and prompt text;
-- `pending/` — pending-launch records waiting for their Orca worktree.
+- `pending/` — pending-launch records waiting for their Orca worktree;
+- `github.json` — cph's `gh` calls this hour, GitHub's last known budget and any rate-limit block.
 
 `$CPH_HOME` defaults to `$XDG_DATA_HOME/cph`, then `~/.local/share/cph`. Nothing is written
 into project repos. `cph paths` prints the resolved locations.
