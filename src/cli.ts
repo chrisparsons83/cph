@@ -33,8 +33,10 @@ Usage:
   cph mark <id> [--reason done|escalated|abandoned]
            [--blame route|spec|environment] [--note text]
                         record a correction to an Attempt's end
-  cph collect [--all]   read the transcripts of every Attempt that isn't Settled
-                        (--all re-collects them too)
+  cph collect [--all | --in-flight]
+                        read the transcripts of every Attempt that isn't Settled
+                        (--all re-collects them too; --in-flight reads only the
+                        in-flight Attempts and Reviews, as cph ui's watcher does)
   cph grade [<id>]      collect, then give every Attempt that was escalated, abandoned or
                         merged (or just the one named) a Grader verdict (Sonnet via
                         \`claude -p\`), if it has none at the current prompt version

@@ -1,3 +1,4 @@
+import { finishedWork } from './collector.js';
 import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { escalationTargets, type EscalationTargets } from './escalate.js';
 import type { AttemptKind } from './pending.js';
@@ -25,6 +26,8 @@ export interface AttemptRow {
   review: { available: boolean; reason: string | null };
   /** Where an in-flight Attempt can escalate to, or why it can't; null once it has ended. */
   escalation: EscalationTargets | null;
+  /** In flight, and its Harness has said its work is complete: read from the transcript, never recorded. */
+  finished: boolean;
   /** Ended by closing the tab and still with no end reason, so the mark form should be ready. */
   needsMark: boolean;
   /** The end as recorded, corrections applied, for the mark form to start from. */
@@ -35,12 +38,12 @@ export interface AttemptRow {
 /** Settled Attempts stay on the recent list this long after they end. */
 const RECENT_SETTLED_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Every open Attempt in the store, oldest first. */
-export function listInFlight(store: EventStore, config: Config): AttemptRow[] {
+/** Every open Attempt in the store, oldest first, each saying whether it is Finished. */
+export function listInFlight(store: EventStore, config: Config, env: NodeJS.ProcessEnv): AttemptRow[] {
   const events = store.readEvents();
-  return project(events)
-    .attempts.filter((attempt) => attempt.open)
-    .map((attempt) => attemptRow(attempt, events, config));
+  const projection = project(events);
+  const finished = finishedWork(projection, env);
+  return projection.attempts.filter((attempt) => attempt.open).map((attempt) => attemptRow(attempt, events, config, finished));
 }
 
 /**
@@ -59,7 +62,13 @@ export function listRecent(store: EventStore, config: Config, now = Date.now()):
     .map((attempt) => attemptRow(attempt, events, config));
 }
 
-export function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEvent[], config: Config): AttemptRow {
+/** `finished` holds the ids of the Finished work, as `finishedWork` reads it: only ever in-flight work. */
+export function attemptRow(
+  attempt: ProjectedAttempt,
+  events: readonly StoredEvent[],
+  config: Config,
+  finished: ReadonlySet<string> = new Set(),
+): AttemptRow {
   const blocker = reviewBlocker(attempt);
   return {
     id: attempt.id,
@@ -76,6 +85,7 @@ export function attemptRow(attempt: ProjectedAttempt, events: readonly StoredEve
     endReason: attempt.endReason,
     review: { available: blocker === null, reason: blocker },
     escalation: attempt.open ? escalationTargets(events, config, attempt.id) : null,
+    finished: finished.has(attempt.id),
     needsMark: attempt.closedTab && attempt.unmarked,
     blame: attempt.blame,
     note: attempt.note,

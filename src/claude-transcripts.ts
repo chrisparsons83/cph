@@ -8,6 +8,7 @@ import {
   emptyActivity,
   hourOf,
   parseJsonLines,
+  FinishedTracker,
   ReviewResultTracker,
   RouteDriftTracker,
   sortedTokens,
@@ -48,6 +49,7 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
   const seenMessages = new Set<string>();
   const assistantRecords: TranscriptRecord[] = [];
   const reviewResult = new ReviewResultTracker();
+  const finished = new FinishedTracker(activity);
 
   const countTokens = (record: TranscriptRecord): void => {
     const message = assistantMessage(record);
@@ -92,11 +94,13 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
       if (assistantMessage(record) !== null) {
         assistantRecords.push(record);
         reviewResult.apply(record['timestamp'] as string, messageText(record));
+        finished.assistant(record['timestamp'] as string, messageText(record));
       }
       const hit = rateLimitHit(record);
       if (hit !== null) activity.rateLimitHits.push(hit);
       if (isHumanTurn(record)) {
         activity.humanTurns += 1;
+        finished.human(record['timestamp'] as string);
         if (isCommand(record)) activity.commandTurns += 1;
       }
     }

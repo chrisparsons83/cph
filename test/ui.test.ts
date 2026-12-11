@@ -300,6 +300,7 @@ test('the in-flight API lists Attempts that have not ended', async (t) => {
         endReason: null,
         review: { available: true, reason: null },
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
+        finished: false,
         needsMark: false,
         blame: null,
         note: null,

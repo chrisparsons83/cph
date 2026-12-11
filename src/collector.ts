@@ -11,13 +11,22 @@ import {
   type ObservedCommits,
 } from './commits.js';
 import type { Harness } from './config.js';
+import { messageOf } from './errors.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
-import { findPr, type PrSnapshot } from './prs.js';
+import { findPr, hasPrLink, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedRetro, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
-import type { ActivityWindow, HarnessActivity, ReviewResult, RouteDrift, TokenBucket, TranscriptFile } from './transcripts.js';
+import {
+  standsAfterHuman,
+  type ActivityWindow,
+  type HarnessActivity,
+  type ReviewResult,
+  type RouteDrift,
+  type TokenBucket,
+  type TranscriptFile,
+} from './transcripts.js';
 
 /** The collector source each Harness's snapshot names. */
 const HARNESS_SOURCE: Record<Harness, string> = {
@@ -143,6 +152,113 @@ export function sweep(
     }
   }
   return result;
+}
+
+/**
+ * The watcher's pass while `cph ui` runs: collects only the in-flight Attempts and Reviews, by
+ * the same path the sweep takes. A Review whose transcript shows its PR (Claude's `pr-link`
+ * record, or the Review result lines on dsh, which has none) also gets its Attempt collected, so
+ * the Attempt's PR snapshot moves the Ticket to PR open. One failure is logged and skipped.
+ * Nothing Settled or ended is looked at, and no worktree is cleaned up.
+ */
+export function collectInFlight(
+  store: EventStore,
+  env: NodeJS.ProcessEnv,
+  log: (line: string) => void,
+): { collected: string[]; failed: string[] } {
+  const projection = project(store.readEvents());
+  const result = { collected: [] as string[], failed: [] as string[] };
+  const attempt = (id: string): ProjectedAttempt | undefined => projection.attempts.find((candidate) => candidate.id === id);
+  const guarded = (id: string, collect: () => boolean | undefined): void => {
+    try {
+      if (collect() === true) result.collected.push(id);
+    } catch (error) {
+      result.failed.push(id);
+      log(`cph: collecting ${id} failed: ${messageOf(error)}`);
+    }
+  };
+
+  for (const open of projection.attempts.filter((candidate) => candidate.open)) {
+    guarded(open.id, () => collectAttempt(store, projection, open, env)?.written);
+  }
+  for (const review of projection.reviews.filter((candidate) => candidate.open)) {
+    // Claude's pr-link record, or the Review result lines (dsh has no pr-link), say a PR may be open.
+    let mayHavePr = false;
+    guarded(review.id, () => {
+      const collected = collectReview(store, projection, review, env);
+      mayHavePr = collected !== null && (collected.snapshot.reviewResult !== null || hasPrLink(collected.files));
+      return collected?.written;
+    });
+    const subject = attempt(review.attempt);
+    if (mayHavePr && subject !== undefined) {
+      guarded(subject.id, () => collectAttempt(store, projection, subject, env)?.written);
+    }
+  }
+  return result;
+}
+
+/**
+ * The ids of the in-flight Attempts and Reviews that are Finished: their Harness wrote its result
+ * line after the human's last message. An Attempt also needs a commit of its own since its base.
+ * Read from the live transcripts each time and never recorded; ended work is never in it. With `include`, only the work it
+ * accepts is read. Work whose transcripts can't be read is simply not Finished.
+ */
+export function finishedWork(
+  projection: Projection,
+  env: NodeJS.ProcessEnv,
+  include: (repo: string | null) => boolean = () => true,
+): Set<string> {
+  const finished = new Set<string>();
+  const check = (id: string, read: () => boolean): void => {
+    try {
+      if (read()) finished.add(id);
+    } catch {
+      // Unreadable now; the next read tries again.
+    }
+  };
+  for (const attempt of projection.attempts) {
+    if (attempt.open && include(attempt.repo)) {
+      check(attempt.id, () => attemptFinished(projection, attempt, env));
+    }
+    const { review } = attempt;
+    if (review?.open === true && include(attempt.repo)) {
+      check(review.id, () => {
+        const activity = windowActivity(projection, review.id, review.started, review.route, env);
+        return activity !== null && standsAfterHuman(activity.reviewResultAt, activity.lastHumanAt);
+      });
+    }
+  }
+  return finished;
+}
+
+function attemptFinished(projection: Projection, attempt: ProjectedAttempt, env: NodeJS.ProcessEnv): boolean {
+  const activity = windowActivity(projection, attempt.id, attempt.started, attempt.route, env);
+  if (activity === null || !standsAfterHuman(activity.implementResultAt, activity.lastHumanAt)) {
+    return false;
+  }
+  const handoff = new Set(handoffOf(attempt.started).map((commit) => commit.sha));
+  return localCommitsFor(attempt, attempt.worktree, env).some((commit) => !handoff.has(commit.sha));
+}
+
+/** What the Harness logged over one Attempt's or Review's window, read as the collector reads it. */
+function windowActivity(
+  projection: Projection,
+  id: string,
+  started: StoredEvent,
+  route: ProjectedAttempt['route'] | null,
+  env: NodeJS.ProcessEnv,
+): HarnessActivity | null {
+  const worktree = started['worktree'];
+  if (route === null || (route.harness !== 'claude-code' && route.harness !== 'dsh-tui') || typeof worktree !== 'string') {
+    return null;
+  }
+  const harness = route.harness;
+  return readActivity(harness, claudeConfigDirFor(started, env), {
+    worktree,
+    from: new Date(started.ts),
+    until: nextStartOnPath(projection, started, id, worktree),
+    route,
+  }, env);
 }
 
 /**
@@ -308,7 +424,7 @@ function collectReview(
   projection: Projection,
   review: ProjectedReview,
   env: NodeJS.ProcessEnv,
-): { snapshot: ReviewObservedEvent; written: boolean } | null {
+): { snapshot: ReviewObservedEvent; written: boolean; files: TranscriptFile[] } | null {
   const harness = review.route.harness;
   const worktree = review.started['worktree'];
   if ((harness !== 'claude-code' && harness !== 'dsh-tui') || typeof worktree !== 'string') {
@@ -360,7 +476,7 @@ function collectReview(
   if (!unchanged) {
     store.append(snapshot);
   }
-  return { snapshot, written: !unchanged };
+  return { snapshot, written: !unchanged, files: activity.files };
 }
 
 /**
@@ -513,8 +629,14 @@ function withoutEnvelope(event: StoredEvent): Record<string, unknown> {
 
 /** `cph collect [--all]`. */
 export function runCollect(args: string[], context: CommandContext): number {
-  const { values } = parseArgs({ args, strict: true, options: { all: { type: 'boolean' } } });
+  const { values } = parseArgs({ args, strict: true, options: { all: { type: 'boolean' }, 'in-flight': { type: 'boolean' } } });
   const store = new EventStore({ env: context.env });
+  if (values['in-flight'] === true) {
+    const watched = collectInFlight(store, context.env, (line) => context.stderr.write(`${line}\n`));
+    const count = watched.collected.length;
+    context.stdout.write(`${count} new snapshot${count === 1 ? '' : 's'}\n`);
+    return 0;
+  }
   const result = sweep(store, context.env, { all: values.all === true });
 
   const count = result.collected.length;

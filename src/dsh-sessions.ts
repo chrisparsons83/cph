@@ -9,6 +9,7 @@ import {
   emptyActivity,
   hourOf,
   parseJsonLines,
+  FinishedTracker,
   ReviewResultTracker,
   RouteDriftTracker,
   sortedTokens,
@@ -110,9 +111,14 @@ export function readDshActivity(window: ActivityWindow): HarnessActivity {
   topLevelRecords.sort((a, b) => a.time - b.time || a.seq - b.seq);
   activity.routeDrift = driftIn(topLevelRecords, window.route);
   const reviewResult = new ReviewResultTracker();
+  const finished = new FinishedTracker(activity);
   for (const record of topLevelRecords) {
+    const at = new Date(record.time).toISOString();
     if (record.type === 'assistant/message') {
-      reviewResult.apply(new Date(record.time).toISOString(), assistantText(record));
+      reviewResult.apply(at, assistantText(record));
+      finished.assistant(at, assistantText(record));
+    } else if (isHumanMessage(record) || isCommand(record)) {
+      finished.human(at);
     }
   }
   activity.reviewResult = reviewResult.result;

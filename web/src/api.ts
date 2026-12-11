@@ -215,6 +215,24 @@ export const quotaQuery = {
   refetchInterval: QUOTA_POLL_MS,
 };
 
+/** How often a visible page asks whether anything it shows has changed. */
+const CHANGES_POLL_MS = 30_000;
+
+/**
+ * The store's revision, which moves when anything the board, a Ticket or In flight shows has
+ * changed. Asked for while the page is visible, and again on focus and on reconnect; a failed
+ * check is just tried again on the next tick, so a phone that slept or lost its network catches up.
+ */
+export const changesQuery = {
+  queryKey: ['changes'],
+  queryFn: () => getJson<{ revision: string }>('/api/changes'),
+  refetchInterval: CHANGES_POLL_MS,
+  refetchIntervalInBackground: false,
+  refetchOnWindowFocus: 'always' as const,
+  refetchOnReconnect: 'always' as const,
+  retry: false,
+};
+
 /** How often the page asks which build `cph ui` is serving. */
 const VERSION_POLL_MS = 5000;
 

@@ -153,6 +153,7 @@ const REVIEW_50 = {
   elapsedMs: 12 * 60_000,
   grade: 'assisted',
   result: { fixed: 2, judgementCalls: 3, applied: 1 },
+  finished: false,
 };
 
 /** Issue #50 as /api/ticket/issue answers: 150 comments, of which the newest 100 came back (two shown here). */
@@ -266,7 +267,24 @@ const DETAIL_61 = detail(61, 'Merged long ago', 'merged', {
 const DETAIL_40 = detail(40, 'Still being built', 'implementing', {
   elapsedMs: (2 * 60 + 5) * 60_000,
   attempt: acting(40),
-  attempts: [{ ...acting(40), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null, ...NO_LINES }],
+  attempts: [{ ...acting(40, { finished: true }), grade: null, elapsedMs: (2 * 60 + 5) * 60_000, pr: null, cost: { ...ZERO }, reviewRun: null, ...NO_LINES }],
+});
+
+/** A Ticket whose Review is in flight and has said it is complete. */
+const DETAIL_51 = detail(51, 'Under Review', 'in-review', {
+  finished: true,
+  attempt: over(51, 'done', 'the Attempt already has a Review'),
+  attempts: [
+    {
+      ...over(51, 'done', 'the Attempt already has a Review'),
+      grade: null,
+      elapsedMs: 20 * 60_000,
+      pr: null,
+      cost: { ...ZERO },
+      reviewRun: { ...REVIEW_50, id: 'rev_51', attempt: 'att_51', open: true, endedAt: null, grade: null, result: null, finished: true, cost: { ...ZERO } },
+      ...NO_LINES,
+    },
+  ],
 });
 
 /** A Ready Ticket, so Implement can be started from its detail. */
@@ -345,6 +363,7 @@ const STUB_API: Record<string, unknown> = {
         endReason: null,
         review: { available: true, reason: null },
         escalation: { refused: 'opus-high is the top Tier; there is no higher Tier to escalate to', tiers: [] },
+        finished: true,
         needsMark: false,
         blame: null,
         note: null,
@@ -472,6 +491,7 @@ const STUB_API: Record<string, unknown> = {
   '/api/ticket/issue?repo=acme%2Fwidgets&issue=6': ISSUE_6,
   '/api/ticket?repo=acme%2Fwidgets&issue=61': DETAIL_61,
   '/api/ticket?repo=acme%2Fwidgets&issue=40': DETAIL_40,
+  '/api/ticket?repo=acme%2Fwidgets&issue=51': DETAIL_51,
   '/api/ticket?repo=acme%2Fwidgets&issue=6': DETAIL_6,
   '/api/ticket?repo=acme%2Fwidgets&issue=1': DETAIL_1,
   '/api/ticket?repo=acme%2Fwidgets&issue=14': DETAIL_14,
@@ -512,6 +532,7 @@ function ticket(issue: number, title: string, stage: string, patch: Record<strin
     lastOutcome: null,
     enteredAt: null,
     elapsedMs: null,
+    finished: false,
     attempt: null,
     worktreeKept: null,
     worktreeRemovable: false,
@@ -547,6 +568,7 @@ function acting(issue: number, patch: Record<string, unknown> = {}) {
     endReason: null,
     review: { available: true, reason: null },
     escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
+    finished: false,
     needsMark: false,
     blame: null,
     note: null,
@@ -606,6 +628,7 @@ function board(asOf: string | null) {
       ticket(41, 'At the top', 'implementing', {
         path: [step(41, { rowName: 'claude-code claude-opus-5-5 max', endReason: null, open: true })],
         elapsedMs: 30_000,
+        finished: true,
         attempt: acting(41, {
           tier: null,
           route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'max' },
@@ -628,6 +651,7 @@ function board(asOf: string | null) {
           reason: 'the Attempt already has a Review',
         },
         elapsedMs: (3 * 24 * 60 + 4 * 60) * 60_000,
+        finished: true,
         attempt: over(51, 'done', 'the Attempt already has a Review'),
       }),
       ticket(52, 'Tab was closed', 'in-review', {
@@ -691,8 +715,12 @@ let versionStatus: VersionStatus | null = null;
 /** What /api/quota answers: null, as with no quota samples, unless a test sets it. */
 let quotaReadout: QuotaReadout | null = null;
 
+/** What /api/changes answers; a test moves it to stand for a change in the store. */
+let revision = 'rev-1';
+
 /** Answers that tests change as they run, read when the page asks. */
 const LIVE_STUBS: Record<string, () => unknown> = {
+  '/api/changes': () => ({ revision }),
   '/api/grading': () => grading,
   '/api/version': () => versionStatus ?? undefined,
   '/api/quota': () => ({ readout: quotaReadout }),
@@ -2668,4 +2696,88 @@ test('with no quota samples the header shows no readout, and the readout is read
   assert.ok(page.container.querySelector('header nav[aria-label="Primary"]'), 'the header rendered');
   assert.equal(page.container.querySelector('[aria-label="Claude quota"]'), null);
   await page.unmount();
+});
+
+/** How many times the page read a path whose GET starts with this. */
+function readsOf(prefix: string): number {
+  return fetched.filter((path) => path.startsWith(prefix)).length;
+}
+
+test('the revision is polled about every 30s while visible, and on focus and reconnect', async () => {
+  const { changesQuery } = await import('../src/api.ts');
+  assert.equal(changesQuery.refetchInterval, 30_000);
+  assert.equal(changesQuery.refetchIntervalInBackground, false);
+  assert.equal(changesQuery.refetchOnWindowFocus, 'always');
+  assert.equal(changesQuery.refetchOnReconnect, 'always');
+  assert.equal(changesQuery.retry, false, 'a failed check waits for the next tick');
+});
+
+test('when the revision moves the page rereads the board, the Ticket and In flight; when it stays, nothing', async () => {
+  const { QueryClient } = await import('@tanstack/react-query');
+  const { createMemoryHistory } = await import('@tanstack/react-router');
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { App, createAppRouter } = await import('../src/app.tsx');
+
+  revision = 'rev-1';
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/projects/acme/widgets/tickets/40'] }));
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<App router={router} queryClient={queryClient} />);
+  });
+  await until(() => container.querySelector('[data-ticket="40"]') !== null, 'the Ticket rendered');
+  await until(() => readsOf('/api/changes') > 0, 'the revision was asked for');
+
+  // A board read the page made earlier, still in the cache.
+  const { boardQuery } = await import('../src/api.ts');
+  await queryClient.fetchQuery(boardQuery('acme/widgets'));
+  const counts = () => [readsOf('/api/board?'), readsOf('/api/ticket?'), readsOf('/api/in-flight')];
+  const before = counts();
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['changes'] });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(counts(), before, 'the same revision rereads nothing');
+
+  revision = 'rev-2';
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['changes'] });
+  });
+  await until(() => readsOf('/api/ticket?') > before[1]! && readsOf('/api/in-flight') > before[2]!, 'the Ticket and In flight were read again');
+  assert.equal(queryClient.getQueryState(boardQuery('acme/widgets').queryKey)?.isInvalidated, true, 'the board is marked for a reread');
+
+  // A failed check costs nothing but that check.
+  const saved = revision;
+  revision = undefined as unknown as string;
+  await act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['changes'] }).catch(() => {});
+  });
+  revision = saved;
+  assert.ok(container.querySelector('[data-ticket="40"]'), 'the page still shows the Ticket');
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('a Finished chip shows on the card, the In flight list and the Ticket history, for an Attempt and a Review', async () => {
+  const page = await renderProject();
+  await waitForText('At the top');
+  const card = (issue: number) => found(page.container, `[data-issue="${issue}"]`);
+  assert.match(card(41).textContent ?? '', /Finished/);
+  assert.match(card(51).textContent ?? '', /Finished/);
+  assert.doesNotMatch(card(40).textContent ?? '', /Finished/);
+  assert.match(found(page.container, '[data-attempt="att_top"]').textContent ?? '', /Finished/);
+  assert.doesNotMatch(found(page.container, '[data-attempt="att_1"]').textContent ?? '', /Finished/);
+  await page.unmount();
+
+  const attemptPage = await renderTicket('/projects/acme/widgets/tickets/40', 40, 'Still being built');
+  assert.match(found(attemptPage.container, '[data-ticket="40"] [data-attempt="att_40"]').textContent ?? '', /Finished/);
+  await attemptPage.unmount();
+
+  const reviewPage = await renderTicket('/projects/acme/widgets/tickets/51', 51, 'Under Review');
+  assert.match(found(reviewPage.container, '[data-review="rev_51"]').textContent ?? '', /Finished/);
+  await reviewPage.unmount();
 });
