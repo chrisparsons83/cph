@@ -47,6 +47,8 @@ interface GithubState {
   hour: string;
   calls: number;
   rateLimit: GithubRateLimit | null;
+  /** When cph last asked for the budget, answered or not, as an ISO time. */
+  budgetAskedAt: string | null;
   /** An ISO time before which no call is made; null when nothing is blocked. */
   blockedUntil: string | null;
 }
@@ -127,11 +129,12 @@ export function githubStatus(env: NodeJS.ProcessEnv, now = Date.now()): GithubSt
 
 /**
  * Reads GitHub's GraphQL budget with the `rateLimit` query, which costs nothing, unless it was
- * read in the last minute or cph is holding off GitHub. A failure leaves the last reading.
+ * asked for in the last minute (answered or not) or cph is holding off GitHub. A failure leaves
+ * the last reading.
  */
 export function refreshRateLimit(env: NodeJS.ProcessEnv, cwd: string, now = Date.now()): void {
-  const known = readState(env).rateLimit;
-  if (known !== null && now - Date.parse(known.checkedAt) < RATE_LIMIT_READ_MS) {
+  const asked = readState(env).budgetAskedAt;
+  if (asked !== null && now - Date.parse(asked) < RATE_LIMIT_READ_MS) {
     return;
   }
   if (blockedUntil(env, now) !== null) {
@@ -148,7 +151,9 @@ const RATE_LIMIT_QUERY = 'query { rateLimit { limit remaining resetAt } }';
 
 /** One `rateLimit` read, kept in the state file. It runs even while blocked, to learn when the block ends. */
 function readRateLimit(env: NodeJS.ProcessEnv, cwd: string): GithubRateLimit | null {
-  noteCall(env);
+  noteCall(env, (state) => {
+    state.budgetAskedAt = new Date().toISOString();
+  });
   const result = captureCommand('gh', ['api', 'graphql', '-f', `query=${RATE_LIMIT_QUERY}`], { cwd, env, timeoutMs: 30_000 });
   if (result.status !== 0) {
     return null;
@@ -218,7 +223,8 @@ function recordBlock(env: NodeJS.ProcessEnv, cwd: string, result: CommandResult)
   return new Date(latest);
 }
 
-function noteCall(env: NodeJS.ProcessEnv): void {
+/** Counts one call, with whatever else that call changes in the same write. */
+function noteCall(env: NodeJS.ProcessEnv, also: (state: GithubState) => void = () => undefined): void {
   updateState(env, (state) => {
     const hour = hourStart(Date.now());
     if (state.hour !== hour) {
@@ -226,6 +232,7 @@ function noteCall(env: NodeJS.ProcessEnv): void {
       state.calls = 0;
     }
     state.calls += 1;
+    also(state);
   });
 }
 
@@ -239,7 +246,7 @@ function clockTime(time: Date): string {
 }
 
 function emptyState(): GithubState {
-  return { hour: hourStart(Date.now()), calls: 0, rateLimit: null, blockedUntil: null };
+  return { hour: hourStart(Date.now()), calls: 0, rateLimit: null, budgetAskedAt: null, blockedUntil: null };
 }
 
 function statePath(env: NodeJS.ProcessEnv): string {
@@ -261,6 +268,7 @@ function readState(env: NodeJS.ProcessEnv): GithubState {
       hour: typeof parsed['hour'] === 'string' ? parsed['hour'] : '',
       calls: typeof parsed['calls'] === 'number' ? parsed['calls'] : 0,
       rateLimit,
+      budgetAskedAt: typeof parsed['budgetAskedAt'] === 'string' ? parsed['budgetAskedAt'] : null,
       blockedUntil: typeof parsed['blockedUntil'] === 'string' ? parsed['blockedUntil'] : null,
     };
   } catch {

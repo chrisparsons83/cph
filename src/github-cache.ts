@@ -26,7 +26,7 @@ interface Entry {
 }
 
 /**
- * What `cph ui` has read from GitHub for the board and the Ticket page, in memory: each Project's
+ * What `cph ui` has read from GitHub for the board and the Ticket detail page, in memory: each Project's
  * open-issue list, closed-issue lookup and sub-issue order, and each Ticket's issue content. An
  * entry is reused for `CPH_GITHUB_CACHE_MS`. A write cph made, or a Refresh, expires what it
  * affects; an expired entry still answers while GitHub is being left alone after a rate limit.
@@ -52,7 +52,7 @@ export class GithubCache {
     return this.read(env, `${repo}\0issue\0${number}`, () => readIssueByNumber(repo, number, env, cwd), (found) => found !== null);
   }
 
-  /** The Ticket page's issue content; a different set of Attempt PRs is a different read. */
+  /** The Ticket detail page's issue content; a different set of Attempt PRs is a different read. */
   issueContent(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string, prNumbers: readonly number[]): IssueContent {
     return this.read(env, `${repo}\0content\0${number}\0${sorted(prNumbers)}`, () => readIssueContent(repo, number, env, cwd, prNumbers));
   }

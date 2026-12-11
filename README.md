@@ -121,7 +121,7 @@ minute with the free `rateLimit` query); the gap is the agents' share. On a rate
 secondary, cph makes no `gh` call until GitHub's reset time (a short wait when it names none): reads
 answer from the cache or the event log, writes fail with "GitHub rate limit, back at HH:MM", and the
 page shows a banner. `cph ui` also keeps what it read from GitHub for the board and the Ticket
-page (open issues, closed issues, sub-issue order, each Ticket's issue content) for
+detail page (open issues, closed issues, sub-issue order, each Ticket's issue content) for
 `CPH_GITHUB_CACHE_MS` (default 300000; 0 turns it off). A Refresh always rereads GitHub, and cph's own
 writes (a Score, a launch that writes labels, Remove anyway, a New idea) drop what they change.
 

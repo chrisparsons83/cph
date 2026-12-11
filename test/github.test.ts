@@ -351,6 +351,18 @@ test('GitHub\'s budget is read at most once a minute', async (t) => {
   assert.equal(env.logs('gh').length, 1);
 });
 
+test('a budget read that fails is not tried again inside the minute', async (t) => {
+  const env = setup(t);
+  env.setRateLimit('fails');
+  const ui = await started(env, t);
+
+  await ui.getJson('api/github');
+  await ui.getJson('api/github');
+  await ui.getJson('api/github');
+
+  assert.equal(env.logs('gh').length, 1);
+});
+
 test('the call counter is shared between cph ui and its watcher child', async (t) => {
   const env = setup(t);
   start(env, 'att_1', at(0));

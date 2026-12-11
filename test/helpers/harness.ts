@@ -88,8 +88,8 @@ export interface TestEnv {
   setPrs(prs: Array<Record<string, unknown>>): void;
   /** Makes the stub `gh` fail every call but the `rateLimit` read with this message, or work again with null. */
   setGhRateLimited(message: string | null): void;
-  /** What the stub `gh`'s `rateLimit` query answers. */
-  setRateLimit(budget: { limit: number; remaining: number; resetAt: string }): void;
+  /** What the stub `gh`'s `rateLimit` query answers; `'fails'` makes it exit non-zero. */
+  setRateLimit(budget: { limit: number; remaining: number; resetAt: string } | 'fails'): void;
   /** The state cph keeps of its own `gh` calls, or null before it has written any. */
   githubState(): Record<string, unknown> | null;
   /** Every call the stub `gh` was asked, the `rateLimit` reads left out. */
@@ -506,7 +506,7 @@ export function createTestEnv(): TestEnv {
     setGhRateLimited(message: string | null): void {
       setFixture('rate-limited.txt', message);
     },
-    setRateLimit(budget: { limit: number; remaining: number; resetAt: string }): void {
+    setRateLimit(budget: { limit: number; remaining: number; resetAt: string } | 'fails'): void {
       setFixture('rate-limit.json', JSON.stringify(budget));
     },
     githubState(): Record<string, unknown> | null {
@@ -890,6 +890,7 @@ if (name === 'claude') {
     const budget = fs.existsSync(path.join(fixtures, 'rate-limit.json'))
       ? JSON.parse(read('rate-limit.json'))
       : { limit: 5000, remaining: 4321, resetAt: new Date(Date.now() + 3600000).toISOString() };
+    if (budget === 'fails') fail('HTTP 502: Bad Gateway');
     process.stdout.write(JSON.stringify({ data: { rateLimit: budget } }));
     process.exit(0);
   }
