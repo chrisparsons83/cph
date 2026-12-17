@@ -46,6 +46,17 @@ export interface PendingSpec {
 }
 
 /**
+ * How long a launched Retro session or Walkthrough holds off a second one while it waits for its
+ * tab. A tab opens in seconds, so an older record is one nothing is going to pick up.
+ */
+const WAITING_LAUNCH_MS = 5 * 60 * 1000;
+
+/** Whether a pending record is still waiting for its tab, rather than stranded. */
+export function stillWaiting(record: { ts: string }, now = Date.now()): boolean {
+  return now - Date.parse(record.ts) < WAITING_LAUNCH_MS;
+}
+
+/**
  * One planned launch, written before Orca creates the worktree, or opens a tab in the one the
  * Ticket's grill or diagnosis left. The wrapper treats its presence as the only reason to route a launch.
  */

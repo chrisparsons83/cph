@@ -11,8 +11,8 @@ import { record, stringOrNull } from './json.js';
 /** Where an Outside PR sits on the PRs page. */
 export type OutsidePrGroup = 'needs-review' | 'waiting' | 'drafts-and-bots';
 
-/** The state of a counting review. */
-export type ReviewVerdict = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
+/** The state of a counting review: a GitHub PR review, not a cph Review. */
+export type GithubReviewState = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED';
 
 export interface OutsidePr {
   repo: string;
@@ -39,7 +39,7 @@ export interface OutsidePr {
   /** I have an unsubmitted (`PENDING`) review on it. */
   draftReview: boolean;
   /** My newest counting review's state, or null when I have none. */
-  verdict: ReviewVerdict | null;
+  verdict: GithubReviewState | null;
   /** I have a counting review on it, on any commit. */
   reviewed: boolean;
   group: OutsidePrGroup;
@@ -125,7 +125,8 @@ function pageOrder(left: OutsidePr, right: OutsidePr): number {
   );
 }
 
-interface Review {
+/** One of my GitHub reviews on the PR. */
+interface GithubReview {
   state: string;
   body: string;
   submittedAt: string;
@@ -145,15 +146,15 @@ function outsidePrOf(node: Record<string, unknown>, viewer: string | null): Outs
   const head = stringOrNull(node['headRefOid']) ?? '';
   const mine = nodesOf(node['reviews'])
     .filter((entry) => entry['viewerDidAuthor'] === true)
-    .map((entry): Review => ({
+    .map((entry): GithubReview => ({
       state: stringOrNull(entry['state']) ?? '',
       body: stringOrNull(entry['body']) ?? '',
       submittedAt: stringOrNull(entry['submittedAt']) ?? '',
       commit: stringOrNull(record(entry['commit'])['oid']),
     }));
   const newest = mine
-    .filter(isCounting)
-    .reduce<Review | null>((found, entry) => (found === null || entry.submittedAt >= found.submittedAt ? entry : found), null);
+    .filter(isCountingReview)
+    .reduce<GithubReview | null>((found, entry) => (found === null || entry.submittedAt >= found.submittedAt ? entry : found), null);
   const requested =
     viewer !== null &&
     nodesOf(node['reviewRequests']).some((request) => stringOrNull(record(request['requestedReviewer'])['login']) === viewer);
@@ -176,7 +177,7 @@ function outsidePrOf(node: Record<string, unknown>, viewer: string | null): Outs
     fork: node['isCrossRepository'] === true,
     requested,
     draftReview: mine.some((entry) => entry.state === 'PENDING'),
-    verdict: newest === null ? null : (newest.state as ReviewVerdict),
+    verdict: newest === null ? null : (newest.state as GithubReviewState),
     reviewed: newest !== null,
     group: draft || bot ? 'drafts-and-bots' : needsReview ? 'needs-review' : 'waiting',
   };
@@ -187,7 +188,7 @@ function outsidePrOf(node: Record<string, unknown>, viewer: string | null): Outs
  * summary. A thread reply or a lone line comment is an empty-bodied `COMMENTED` review, and a
  * `PENDING` one isn't submitted.
  */
-function isCounting(review: Review): boolean {
+function isCountingReview(review: GithubReview): boolean {
   return (
     review.state === 'APPROVED' ||
     review.state === 'CHANGES_REQUESTED' ||

@@ -15,7 +15,7 @@ import {
   type ProjectedReview,
   type ProjectedWorktree,
   type Projection,
-  type RecordedSessionOf,
+  type AnyRecordedSession,
   type WalkthroughCleanupTrigger,
 } from './projection.js';
 import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
@@ -235,9 +235,9 @@ export function cleanUpWalkthroughWorktrees(
     return;
   }
   prs.ensure(repo, live.map((worktree) => worktree.pr!));
-  const finished = live.flatMap((worktree) => {
-    const state = prs.get(repo, worktree.pr!)?.lookup.pr.state?.toLowerCase() ?? null;
-    return state === 'merged' || state === 'closed' ? [{ worktree, trigger: state as CleanupTrigger }] : [];
+  const finished = live.flatMap((worktree): Array<{ worktree: ProjectedWorktree; trigger: CleanupTrigger }> => {
+    const state = prs.get(repo, worktree.pr!)?.lookup.pr.state ?? null;
+    return state === 'merged' || state === 'closed' ? [{ worktree, trigger: state }] : [];
   });
   removeWalkthroughWorktrees(store, repo, finished, env, cwd, prs);
 }
@@ -259,6 +259,17 @@ export function removeSupersededWalkthroughWorktrees(
   );
   const prs = new PrBatch(env, cwd);
   removeWalkthroughWorktrees(store, repo, earlier.map((worktree) => ({ worktree, trigger: 'superseded' as const })), env, cwd, prs);
+}
+
+/** A Walkthrough worktree, as Orca lists it now, to remove or keep for its Outside PR. */
+function walkthroughCandidate(
+  repo: string,
+  worktree: ProjectedWorktree,
+  row: ListedWorktree,
+  trigger: WalkthroughCleanupTrigger,
+): Candidate {
+  const pr = worktree.pr!;
+  return { repo, issue: null, pr, attempt: null, trigger, path: worktree.path, row, recorded: null, branch: row.branch, prs: [pr] };
 }
 
 /** The Project's Walkthrough worktrees that are not removed yet. */
@@ -294,7 +305,7 @@ function removeWalkthroughWorktrees(
       continue;
     }
     if (isMainWorktree(row, orcaProject)) continue;
-    const candidate: Candidate = { ...subject, row, recorded: null, branch: row.branch, prs: [worktree.pr!] };
+    const candidate = walkthroughCandidate(repo, worktree, row, trigger);
     const running = stillRunning(inFlightIn(projection, worktree.path));
     const reason = running !== null ? `${running} here` : removeWalkthroughUnlessKept(store, candidate, mainPath, env, cwd, prs);
     if (reason !== null && reason !== worktree.kept?.['reason']) {
@@ -373,18 +384,7 @@ export function removeKeptWalkthroughWorktree(
   }
   const kept = worktree.kept!;
   const trigger = kept['trigger'];
-  const candidate: Candidate = {
-    repo,
-    issue: null,
-    pr: worktree.pr!,
-    attempt: null,
-    trigger: trigger === 'merged' || trigger === 'closed' ? trigger : 'superseded',
-    path: worktree.path,
-    row,
-    recorded: null,
-    branch: row.branch,
-    prs: [worktree.pr!],
-  };
+  const candidate = walkthroughCandidate(repo, worktree, row, trigger === 'merged' || trigger === 'closed' ? trigger : 'superseded');
   const mainPath = mainPathOf(rows, orcaProject, cwd);
   assertDetachable(candidate, mainPath);
   endInFlightForRemoval(store, inFlight);
@@ -610,7 +610,7 @@ interface InFlight {
   attempts: ProjectedAttempt[];
   reviews: ProjectedReview[];
   /** Its Planning sessions, Retro sessions and Walkthroughs. */
-  sessions: RecordedSessionOf[];
+  sessions: AnyRecordedSession[];
 }
 
 /** What is in flight in `path`: its open Attempts, Reviews, Planning sessions, Retro sessions and Walkthroughs. */
@@ -645,7 +645,7 @@ function stillRunning(inFlight: InFlight): string | null {
   return `${listed} ${names.length === 1 ? 'is' : 'are'} still running`;
 }
 
-const SESSION_NAMES: Record<RecordedSessionOf['family'], string> = {
+const SESSION_NAMES: Record<AnyRecordedSession['family'], string> = {
   session: 'a Planning session',
   retro: 'a Retro session',
   walkthrough: 'a Walkthrough',

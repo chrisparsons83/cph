@@ -150,6 +150,25 @@ test('the nav count is served from the cache until a Refresh asks GitHub again',
   assert.equal(searches(env).length, 2);
 });
 
+test('once a Walkthrough ends, the next page read asks GitHub again instead of serving the cached list', async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  env.setOutsidePrs([pr(1)]);
+  const server = await ui(t, env, { env: { CPH_GITHUB_CACHE_MS: '600000' } });
+  await page(server);
+  await page(server);
+  assert.equal(searches(env).length, 1, 'served from the cache');
+
+  // A Walkthrough that started a minute ago ends now, after the cached read.
+  walkthroughWorktree(fixture, 1, 'just-ended', { minutesAgo: 1 });
+  env.setOutsidePrs([pr(1), pr(2)]);
+
+  assert.equal((await page(server)).prs.length, 2);
+  assert.equal(searches(env).length, 2);
+  await page(server);
+  assert.equal(searches(env).length, 2, 'and cached again after');
+});
+
 test('Review on a same-repo PR cuts the worktree from its fetched head, with setup, and opens /review-pr on the Planning Route', async (t) => {
   const { env, featureHead } = setup(t);
   env.setOutsidePrs([pr(7)]);
@@ -181,7 +200,10 @@ test('Review on a same-repo PR cuts the worktree from its fetched head, with set
 
 test("Review on a fork PR cuts the worktree from the default branch and never runs setup on a stranger's code", async (t) => {
   const { env } = setup(t);
+  // The search's head is older than what GitHub's refs/pull/9/head names now.
   env.setOutsidePrs([pr(9, { isCrossRepository: true, headRefName: 'main', headRefOid: 'e'.repeat(40) })]);
+  git(env.worktree, 'push', '-q', 'origin', 'main:refs/pull/9/head');
+  const forkHead = git(env.worktree, 'rev-parse', 'main');
   const server = await ui(t, env);
 
   const launched = await server.postJson('api/prs/review', { repo: 'acme/widgets', pr: 9 });
@@ -193,7 +215,7 @@ test("Review on a fork PR cuts the worktree from the default branch and never ru
   assert.equal(create.argv[create.argv.indexOf('--setup') + 1], 'skip');
   assert.equal(create.argv[create.argv.indexOf('--pr') + 1], '9');
   const [pending] = env.readPendingLaunches();
-  assert.equal(pending?.['head'], 'e'.repeat(40));
+  assert.equal(pending?.['head'], forkHead, 'the head as the remote names it at launch');
   assert.equal(pending?.['fork'], true);
 });
 

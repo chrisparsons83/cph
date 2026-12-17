@@ -16,7 +16,7 @@ import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, PrBatch, readPrLink, type PrHint, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
-import { project, type ProjectedAttempt, type ProjectedReview, type Projection, type RecordedSessionOf } from './projection.js';
+import { project, type ProjectedAttempt, type ProjectedReview, type Projection, type AnyRecordedSession } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import {
   standsAfterHuman,
@@ -319,7 +319,7 @@ export function collectOne(
 function collectSession(
   store: EventStore,
   projection: Projection,
-  session: RecordedSessionOf,
+  session: AnyRecordedSession,
   env: NodeJS.ProcessEnv,
 ): { snapshot: AnySessionObserved; written: boolean } | null {
   const harness = session.route?.harness;

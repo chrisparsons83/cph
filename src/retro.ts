@@ -11,6 +11,7 @@ import {
   pendingKeys,
   pendingWorktreeKey,
   readPendingLaunch,
+  stillWaiting,
   writePendingLaunch,
   type PendingRetro,
 } from './pending.js';
@@ -20,12 +21,6 @@ import { EventStore } from './store.js';
 
 /** A Retro session asked for on an Attempt that doesn't exist or isn't waiting for one. */
 export class NotRetroable extends CphError {}
-
-/**
- * How long a launched Retro session holds off a second one while it waits for its tab. A tab opens
- * in seconds, so an older record is one that nothing is going to pick up.
- */
-const WAITING_RETRO_MS = 5 * 60 * 1000;
 
 /** Why the Attempt is a Retro candidate, refusing one that isn't waiting for a retro. */
 export function requireRetroCandidate(attempt: ProjectedAttempt): OpenRetroCandidate {
@@ -96,7 +91,7 @@ function clearWaitingRetro(store: EventStore, attempt: string): void {
     if (record === null || !isRetroRecord(record) || record.attempt !== attempt) {
       continue;
     }
-    if (Date.now() - Date.parse(record.ts) < WAITING_RETRO_MS) {
+    if (stillWaiting(record)) {
       throw new NotRetroable(`a Retro session for ${attempt} is already waiting for its tab (${record.key})`);
     }
     deletePendingLaunch(store, key);

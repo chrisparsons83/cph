@@ -1,7 +1,7 @@
 import { canonical } from './attempt.js';
 import { configFromEnv } from './config.js';
 import { CphError, messageOf } from './errors.js';
-import { runCommand } from './exec.js';
+import { runCommand, tryRunCommand } from './exec.js';
 import type { GithubCache } from './github-cache.js';
 import { agentLaunchArgs } from './launch.js';
 import { listProjects, localPath, orcaCommand, type Project } from './orca.js';
@@ -12,6 +12,7 @@ import {
   pendingKeys,
   pendingWorktreeKey,
   readPendingLaunch,
+  stillWaiting,
   writePendingLaunch,
   type PendingWalkthrough,
 } from './pending.js';
@@ -22,12 +23,6 @@ import { removeSupersededWalkthroughWorktrees } from './worktree-cleanup.js';
 
 /** A Walkthrough asked for on a PR that isn't an open Outside PR, or that one is already under way for. */
 export class NotWalkable extends CphError {}
-
-/**
- * How long a launched Walkthrough holds off a second one while it waits for its tab. A tab opens
- * in seconds, so an older record is one nothing is going to pick up.
- */
-const WAITING_WALKTHROUGH_MS = 5 * 60 * 1000;
 
 export interface WalkthroughRequest {
   repo: string;
@@ -43,12 +38,23 @@ export function outsidePrKey(repo: string, pr: number): string {
 export function walkthroughsUnderway(store: EventStore, projection: Projection = project(store.readEvents())): Set<string> {
   const keys = new Set<string>();
   for (const walkthrough of projection.walkthroughs) {
-    if (walkthrough.open && walkthrough.repo !== null) keys.add(outsidePrKey(walkthrough.repo, walkthrough.pr));
+    if (walkthrough.open && walkthrough.repo !== null && walkthrough.pr !== null) keys.add(outsidePrKey(walkthrough.repo, walkthrough.pr));
   }
   for (const record of waitingRecords(store)) {
-    if (fresh(record)) keys.add(outsidePrKey(record.project.repo, record.pr));
+    if (stillWaiting(record)) keys.add(outsidePrKey(record.project.repo, record.pr));
   }
   return keys;
+}
+
+/**
+ * When the newest Walkthrough ended, or null when none has. A Walkthrough may have posted a
+ * review, so an Outside PRs read older than this is stale.
+ */
+export function lastWalkthroughEnd(projection: Projection): string | null {
+  return projection.walkthroughs.reduce<string | null>(
+    (newest, walkthrough) => (walkthrough.ended !== null && (newest === null || walkthrough.ended.ts > newest) ? walkthrough.ended.ts : newest),
+    null,
+  );
 }
 
 /**
@@ -114,7 +120,7 @@ function worktreePlan(orcaProject: Project, pr: OutsidePr, env: NodeJS.ProcessEn
     // A fork's head is a stranger's code. The repo's setup hooks (`npm install`, `.env` symlinks)
     // would run it with the human's secrets, so the worktree is cut from the default branch with
     // setup skipped, and the skill makes its own throwaway checkout of the PR.
-    return { extra: [...link, '--setup', 'skip'], head: pr.head };
+    return { extra: [...link, '--setup', 'skip'], head: forkHead(orcaProject, pr, env) };
   }
   // A same-repo PR's branch is the team's own, so the worktree starts at its current head, set up as usual.
   if (orcaProject.path === null) {
@@ -125,6 +131,21 @@ function worktreePlan(orcaProject: Project, pr: OutsidePr, env: NodeJS.ProcessEn
   runCommand('git', ['fetch', 'origin', `+refs/heads/${pr.headRef}:${remote}`], git);
   const head = runCommand('git', ['rev-parse', '--verify', `${remote}^{commit}`], git).stdout.trim();
   return { extra: [...link, '--base-branch', `origin/${pr.headRef}`, '--setup', 'run'], head };
+}
+
+/**
+ * A fork PR's head as GitHub's `refs/pull/N/head` names it now, asked of the remote without
+ * fetching a stranger's commits; the search's (possibly cached) head when the remote can't say.
+ */
+function forkHead(orcaProject: Project, pr: OutsidePr, env: NodeJS.ProcessEnv): string {
+  if (orcaProject.path === null) return pr.head;
+  const listed = tryRunCommand('git', ['ls-remote', 'origin', `refs/pull/${pr.number}/head`], {
+    cwd: localPath(orcaProject.path),
+    env,
+    timeoutMs: 60_000,
+  });
+  const sha = listed?.stdout.trim().split(/\s+/)[0] ?? '';
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : pr.head;
 }
 
 /**
@@ -142,7 +163,7 @@ function refuseSecondWalkthrough(store: EventStore, pr: OutsidePr): void {
   }
   for (const record of waitingRecords(store)) {
     if (record.project.repo !== pr.repo || record.pr !== pr.number) continue;
-    if (fresh(record)) {
+    if (stillWaiting(record)) {
       throw new NotWalkable(`a Walkthrough of ${key} is already waiting for its tab (${record.key})`);
     }
     deletePendingLaunch(store, record.key);
@@ -159,10 +180,6 @@ function waitingRecords(store: EventStore): PendingWalkthrough[] {
       return [];
     }
   });
-}
-
-function fresh(record: PendingWalkthrough): boolean {
-  return Date.now() - Date.parse(record.ts) < WAITING_WALKTHROUGH_MS;
 }
 
 /** Turns a refusal into the page's own mistake. */

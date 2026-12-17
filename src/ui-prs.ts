@@ -7,7 +7,7 @@ import { project } from './projection.js';
 import { PrBatch } from './prs.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, parseRepo, type Context } from './ui-launch.js';
-import { isWalkthroughRefusal, outsidePrKey, planAndLaunchWalkthrough, walkthroughsUnderway } from './walkthrough.js';
+import { isWalkthroughRefusal, lastWalkthroughEnd, outsidePrKey, planAndLaunchWalkthrough, walkthroughsUnderway } from './walkthrough.js';
 import { cleanUpWalkthroughWorktrees, NotRemovable, removeKeptWalkthroughWorktree } from './worktree-cleanup.js';
 
 /** One row of the PRs page. */
@@ -42,13 +42,8 @@ export function prsForPage(context: Context): PrsPage {
   const { env, cwd, cache } = context;
   const store = new EventStore({ env });
   const projection = project(store.readEvents());
-  // A Walkthrough that ended since the last read may have posted a review, so its row would be stale.
-  const lastEnd = projection.walkthroughs.reduce<string | null>(
-    (newest, walkthrough) => (walkthrough.ended !== null && (newest === null || walkthrough.ended.ts > newest) ? walkthrough.ended.ts : newest),
-    null,
-  );
   const repos = listProjects(env, cwd).map((candidate) => candidate.repo);
-  const read = cache.outsidePrs(repos, env, cwd, lastEnd);
+  const read = cache.outsidePrs(repos, env, cwd, lastWalkthroughEnd(projection));
   const underway = walkthroughsUnderway(store, projection);
   const prs = read.prs.map((pr) => ({ ...pr, reviewing: underway.has(outsidePrKey(pr.repo, pr.number)) }));
   const counts: Record<OutsidePrGroup, number> = { 'needs-review': 0, waiting: 0, 'drafts-and-bots': 0 };
