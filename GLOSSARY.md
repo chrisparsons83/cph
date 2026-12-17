@@ -105,6 +105,14 @@ prompt, writes a pending-launch record, and asks Orca for a new worktree, or for
 existing one. It does not choose the Route; the Router does.
 _Avoid_: Dispatcher, launcher
 
+**Outside PR**:
+An open PR in a Project that the human did not write. It is not a Ticket and is not a Linked PR. It is worked by Walkthroughs, never by Build.
+_Avoid_: External PR, others' PR, PR to review
+
+**Walkthrough**:
+One conversation that reviews an Outside PR, goes through its findings with the human one by one, and posts the approved ones to GitHub as a review. It runs on the fixed Planning Route and is recorded for its usage, but it is not a Review, not a Planning session, is never graded and is never part of a Ticket cost.
+_Avoid_: PR review, review session
+
 **Pending launch**:
 A record the launch planner writes just before Orca creates the worktree, or just before Orca
 opens a tab in an existing one (a Review, or an Attempt after a grill or diagnosis). Its presence is the only

@@ -12,11 +12,11 @@ import {
   project,
   type CleanupTrigger,
   type ProjectedAttempt,
-  type ProjectedRetro,
   type ProjectedReview,
-  type ProjectedSession,
   type ProjectedWorktree,
   type Projection,
+  type RecordedSessionOf,
+  type WalkthroughCleanupTrigger,
 } from './projection.js';
 import { isInside, stopProcessesIn, type StoppedProcess } from './processes.js';
 import type { EventStore } from './store.js';
@@ -29,15 +29,17 @@ export class NotRemovable extends CphError {}
 export interface WorktreeRemovedEvent {
   type: 'worktree.removed';
   repo: string;
-  /** The issue it was cleaned up for: the merged Ticket, or the closed issue. */
-  issue: number;
+  /** The issue it was cleaned up for: the merged Ticket, or the closed issue; null for a Walkthrough's worktree. */
+  issue: number | null;
+  /** The Outside PR a Walkthrough's worktree was cleaned up for; absent for an issue's. */
+  pr?: number;
   /**
    * The Attempt it was cleaned up by: the merged one, or a closed issue's newest Attempt there.
    * Null for a worktree only Planning sessions recorded.
    */
   attempt: string | null;
   /** What finished it. Events from before closed issues counted have none, and were all merges. */
-  trigger?: CleanupTrigger;
+  trigger?: WalkthroughCleanupTrigger;
   path: string;
   /** The local branch it was on, or null when it was on another branch than the recorded one. */
   branch: string | null;
@@ -53,11 +55,14 @@ export interface WorktreeRemovedEvent {
 export interface WorktreeKeptEvent {
   type: 'worktree.kept';
   repo: string;
-  issue: number;
+  /** As `WorktreeRemovedEvent['issue']`. */
+  issue: number | null;
+  /** As `WorktreeRemovedEvent['pr']`. */
+  pr?: number;
   /** As `WorktreeRemovedEvent['attempt']`. */
   attempt: string | null;
   /** As `WorktreeRemovedEvent['trigger']`. */
-  trigger?: CleanupTrigger;
+  trigger?: WalkthroughCleanupTrigger;
   path: string;
   branch: string | null;
   reason: string;
@@ -66,9 +71,11 @@ export interface WorktreeKeptEvent {
 /** A finished worktree, as Orca lists it now. */
 interface Candidate {
   repo: string;
-  issue: number;
+  /** Null for a Walkthrough's worktree, which names its `pr` instead. */
+  issue: number | null;
+  pr?: number;
   attempt: string | null;
-  trigger: CleanupTrigger;
+  trigger: WalkthroughCleanupTrigger;
   /** Its recorded path. */
   path: string;
   row: ListedWorktree;
@@ -107,7 +114,8 @@ export function cleanUpFinishedWorktrees(
   for (const attempt of merged) {
     endReviewsOf(store, before, attempt, 'merged');
   }
-  const live = before.worktrees.filter((worktree) => worktree.repo === repo && worktree.removed === null);
+  // A Walkthrough's worktree is cleaned up by its Outside PR instead; see `cleanUpWalkthroughWorktrees`.
+  const live = before.worktrees.filter((worktree) => worktree.repo === repo && worktree.pr === null && worktree.removed === null);
   const reviewed = before.reviews.flatMap((review) => {
     const attempt = before.attempts.find((candidate) => candidate.id === review.attempt);
     return review.open && attempt?.repo === repo && attempt.issue !== null ? [attempt] : [];
@@ -208,11 +216,188 @@ export function cleanUpFinishedWorktrees(
   }
 }
 
+/**
+ * A Refresh of the PRs page or of a Project's board: removes the worktree of every Walkthrough
+ * whose Outside PR has since merged or closed, along with its local branch, unless it has
+ * uncommitted changes, commits on neither the PR nor the default branch, or a Walkthrough (or
+ * anything else) still open in it. Those are kept, and `worktree.kept` says why. It never ends an
+ * open Walkthrough and never forces. PR states come from one batched read.
+ */
+export function cleanUpWalkthroughWorktrees(
+  store: EventStore,
+  repo: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  prs: PrBatch = new PrBatch(env, cwd),
+): void {
+  const live = liveWalkthroughWorktrees(project(store.readEvents()), repo);
+  if (live.length === 0) {
+    return;
+  }
+  prs.ensure(repo, live.map((worktree) => worktree.pr!));
+  const finished = live.flatMap((worktree) => {
+    const state = prs.get(repo, worktree.pr!)?.lookup.pr.state?.toLowerCase() ?? null;
+    return state === 'merged' || state === 'closed' ? [{ worktree, trigger: state as CleanupTrigger }] : [];
+  });
+  removeWalkthroughWorktrees(store, repo, finished, env, cwd, prs);
+}
+
+/**
+ * Once a new Walkthrough's worktree exists: removes the PR's earlier Walkthrough worktrees, by the
+ * same rules a merged or closed PR's go by.
+ */
+export function removeSupersededWalkthroughWorktrees(
+  store: EventStore,
+  repo: string,
+  pr: number,
+  newest: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): void {
+  const earlier = liveWalkthroughWorktrees(project(store.readEvents()), repo).filter(
+    (worktree) => worktree.pr === pr && !samePath(worktree.path, newest),
+  );
+  const prs = new PrBatch(env, cwd);
+  removeWalkthroughWorktrees(store, repo, earlier.map((worktree) => ({ worktree, trigger: 'superseded' as const })), env, cwd, prs);
+}
+
+/** The Project's Walkthrough worktrees that are not removed yet. */
+function liveWalkthroughWorktrees(projection: Projection, repo: string): ProjectedWorktree[] {
+  return projection.worktrees.filter((worktree) => worktree.repo === repo && worktree.pr !== null && worktree.removed === null);
+}
+
+function removeWalkthroughWorktrees(
+  store: EventStore,
+  repo: string,
+  finished: ReadonlyArray<{ worktree: ProjectedWorktree; trigger: WalkthroughCleanupTrigger }>,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  prs: PrBatch,
+): void {
+  if (finished.length === 0) {
+    return;
+  }
+  const orcaProject = findProject(repo, env, cwd);
+  if (orcaProject === undefined) {
+    return;
+  }
+  const rows = listWorktrees(orcaProject.id, env, cwd);
+  const mainPath = mainPathOf(rows, orcaProject, cwd);
+  for (const { worktree, trigger } of finished) {
+    const projection = project(store.readEvents());
+    const subject = { repo, issue: null, pr: worktree.pr!, attempt: null, trigger, path: worktree.path };
+    const row = findListed(rows, worktree.path);
+    if (row === undefined) {
+      if (!existsSync(worktree.path)) {
+        appendRemoved(store, { ...subject, branch: null }, { forced: false, branchDeleted: false, processes: [], outside: true });
+      }
+      continue;
+    }
+    if (isMainWorktree(row, orcaProject)) continue;
+    const candidate: Candidate = { ...subject, row, recorded: null, branch: row.branch, prs: [worktree.pr!] };
+    const running = stillRunning(inFlightIn(projection, worktree.path));
+    const reason = running !== null ? `${running} here` : removeWalkthroughUnlessKept(store, candidate, mainPath, env, cwd, prs);
+    if (reason !== null && reason !== worktree.kept?.['reason']) {
+      appendKept(store, candidate, reason);
+    }
+  }
+}
+
+function removeWalkthroughUnlessKept(
+  store: EventStore,
+  candidate: Candidate,
+  mainPath: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  prs: PrBatch,
+): string | null {
+  let removed: string;
+  try {
+    prs.ensure(candidate.repo, candidate.prs);
+    const head = prs.get(candidate.repo, candidate.pr!)?.head ?? walkthroughHead(store, candidate);
+    const reason = walkthroughKeepReason(candidate, head, env);
+    if (reason !== null) {
+      return reason;
+    }
+    removed = detach(candidate, mainPath, { force: false }, env, cwd);
+  } catch (error) {
+    return messageOf(error);
+  }
+  finishRemoval(store, candidate, mainPath, removed, { force: false }, env);
+  return null;
+}
+
+/** The head the newest Walkthrough in the worktree was launched on, when GitHub gave none. */
+function walkthroughHead(store: EventStore, candidate: Candidate): string | null {
+  const here = project(store.readEvents()).walkthroughs.filter(
+    (walkthrough) => walkthrough.worktree !== null && samePath(walkthrough.worktree, candidate.path),
+  );
+  return here.at(-1)?.head ?? null;
+}
+
+/**
+ * The PRs page's Remove anyway, for a Walkthrough worktree a Refresh or a newer Walkthrough kept:
+ * it ends any Walkthrough still open there, `via: removed`, then forces the worktree out and
+ * deletes its branch. An Attempt in flight there refuses it.
+ */
+export function removeKeptWalkthroughWorktree(
+  store: EventStore,
+  repo: string,
+  path: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): { removed: true } {
+  const projection = project(store.readEvents());
+  const worktree = liveWalkthroughWorktrees(projection, repo).find(
+    (candidate) => candidate.kept !== null && samePath(candidate.path, path),
+  );
+  if (worktree === undefined) {
+    throw new NotRemovable(`no kept Walkthrough worktree at ${path}`);
+  }
+  const inFlight = inFlightIn(projection, worktree.path);
+  if (inFlight.attempts.length > 0) {
+    throw new NotRemovable(`an Attempt is in flight in ${worktree.path}; end it on its Ticket first`);
+  }
+  const orcaProject = findProject(repo, env, cwd);
+  if (orcaProject === undefined) {
+    throw new NotRemovable(`${repo} is not one of Orca's repos`);
+  }
+  const rows = listWorktrees(orcaProject.id, env, cwd);
+  const row = findListed(rows, worktree.path);
+  if (row === undefined) {
+    throw new NotRemovable(`Orca no longer lists ${worktree.path}`);
+  }
+  if (isMainWorktree(row, orcaProject)) {
+    throw new NotRemovable(`${worktree.path} is the repo's main worktree, which is never removed`);
+  }
+  const kept = worktree.kept!;
+  const trigger = kept['trigger'];
+  const candidate: Candidate = {
+    repo,
+    issue: null,
+    pr: worktree.pr!,
+    attempt: null,
+    trigger: trigger === 'merged' || trigger === 'closed' ? trigger : 'superseded',
+    path: worktree.path,
+    row,
+    recorded: null,
+    branch: row.branch,
+    prs: [worktree.pr!],
+  };
+  const mainPath = mainPathOf(rows, orcaProject, cwd);
+  assertDetachable(candidate, mainPath);
+  endInFlightForRemoval(store, inFlight);
+  const removed = detach(candidate, mainPath, { force: true }, env, cwd);
+  finishRemoval(store, candidate, mainPath, removed, { force: true }, env);
+  return { removed: true };
+}
+
 function appendKept(store: EventStore, candidate: Candidate, reason: string): void {
   const kept: WorktreeKeptEvent = {
     type: 'worktree.kept',
     repo: candidate.repo,
     issue: candidate.issue,
+    ...(candidate.pr === undefined ? {} : { pr: candidate.pr }),
     attempt: candidate.attempt,
     trigger: candidate.trigger,
     path: candidate.path,
@@ -423,11 +608,11 @@ function endReviewsOf(store: EventStore, projection: Projection, attempt: Projec
 interface InFlight {
   attempts: ProjectedAttempt[];
   reviews: ProjectedReview[];
-  /** Its Planning sessions and Retro sessions. */
-  sessions: Array<ProjectedSession | ProjectedRetro>;
+  /** Its Planning sessions, Retro sessions and Walkthroughs. */
+  sessions: RecordedSessionOf[];
 }
 
-/** What is in flight in `path`: its open Attempts, Reviews, Planning sessions and Retro sessions. */
+/** What is in flight in `path`: its open Attempts, Reviews, Planning sessions, Retro sessions and Walkthroughs. */
 function inFlightIn(projection: Projection, path: string): InFlight {
   const here = (other: string | null): boolean => other !== null && samePath(other, path);
   return {
@@ -451,7 +636,7 @@ function stillRunning(inFlight: InFlight): string | null {
   if (inFlight.attempts.length > 0) kinds.add('an Attempt');
   if (inFlight.reviews.length > 0) kinds.add('a Review');
   for (const session of inFlight.sessions) {
-    kinds.add(session.family === 'retro' ? 'a Retro session' : 'a Planning session');
+    kinds.add(SESSION_NAMES[session.family]);
   }
   const names = [...kinds];
   if (names.length === 0) return null;
@@ -459,7 +644,13 @@ function stillRunning(inFlight: InFlight): string | null {
   return `${listed} ${names.length === 1 ? 'is' : 'are'} still running`;
 }
 
-/** Remove anyway's ends: each Review, Planning session and Retro session in flight, `via: removed`. */
+const SESSION_NAMES: Record<RecordedSessionOf['family'], string> = {
+  session: 'a Planning session',
+  retro: 'a Retro session',
+  walkthrough: 'a Walkthrough',
+};
+
+/** Remove anyway's ends: each Review, Planning session, Retro session and Walkthrough in flight, `via: removed`. */
 function endInFlightForRemoval(store: EventStore, inFlight: InFlight): void {
   for (const review of inFlight.reviews) {
     const ended: ReviewEndedEvent = { type: 'review.ended', review: review.id, via: 'removed', exitCode: null };
@@ -469,7 +660,9 @@ function endInFlightForRemoval(store: EventStore, inFlight: InFlight): void {
     const ended: SessionEndedEvent =
       session.family === 'retro'
         ? { type: 'retro.ended', retro: session.id, via: 'removed', exitCode: null }
-        : { type: 'session.ended', session: session.id, via: 'removed', exitCode: null };
+        : session.family === 'walkthrough'
+          ? { type: 'walkthrough.ended', walkthrough: session.id, via: 'removed', exitCode: null }
+          : { type: 'session.ended', session: session.id, via: 'removed', exitCode: null };
     store.append(ended);
   }
 }
@@ -492,6 +685,32 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv, prs: PrBatch):
   return candidate.trigger === 'merged'
     ? unmergedForMerge(candidate, refs, env, prs)
     : unmergedForClosed(candidate, refs, env, prs);
+}
+
+/** Why removing a Walkthrough's worktree could lose work, or null when it can't. */
+function walkthroughKeepReason(candidate: Candidate, head: string | null, env: NodeJS.ProcessEnv): string | null {
+  const { path, row } = candidate;
+  const status = runCommand('git', ['status', '--porcelain'], { cwd: path, env });
+  if (status.stdout.trim() !== '') {
+    return 'uncommitted changes';
+  }
+  const refs = ['HEAD'];
+  if (row.branch === null && candidate.branch !== null && hasBranch(candidate.branch, path, env)) {
+    refs.push(`refs/heads/${candidate.branch}`);
+  }
+  const tips = [
+    tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'], { cwd: path, env })?.stdout.trim(),
+    head,
+  ].filter((tip): tip is string => typeof tip === 'string' && tip !== '');
+  for (const ref of refs) {
+    const contained = tips.some(
+      (tip) => captureCommand('git', ['merge-base', '--is-ancestor', ref, tip], { cwd: path, env }).status === 0,
+    );
+    if (!contained) {
+      return 'commits on neither the PR nor the default branch';
+    }
+  }
+  return null;
 }
 
 /** A merge's rule: every ref is in the merged PR's head. */
@@ -604,13 +823,14 @@ function finishRemoval(
 
 function appendRemoved(
   store: EventStore,
-  subject: Pick<Candidate, 'repo' | 'issue' | 'attempt' | 'trigger' | 'path' | 'branch'>,
+  subject: Pick<Candidate, 'repo' | 'issue' | 'pr' | 'attempt' | 'trigger' | 'path' | 'branch'>,
   outcome: Pick<WorktreeRemovedEvent, 'forced' | 'branchDeleted' | 'processes' | 'outside'>,
 ): void {
   const removed: WorktreeRemovedEvent = {
     type: 'worktree.removed',
     repo: subject.repo,
     issue: subject.issue,
+    ...(subject.pr === undefined ? {} : { pr: subject.pr }),
     attempt: subject.attempt,
     trigger: subject.trigger,
     path: subject.path,

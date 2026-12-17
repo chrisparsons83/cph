@@ -30,6 +30,7 @@ import { ideaFromPage } from './ui-idea.js';
 import { versionStatus } from './ui-update.js';
 import { BadRequest, type Context, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
+import { prsForPage, refreshPrsFromPage, removeWalkthroughWorktreeFromPage, walkthroughFromPage } from './ui-prs.js';
 
 /** Where `vite build` puts the front end, next to the compiled server. */
 const WEB_ROOT = fileURLToPath(new URL('./web/', import.meta.url));
@@ -87,6 +88,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/board': (url) => boardForPage(url, context()),
     '/api/ticket': (url) => ticketForPage(url, context()),
     '/api/ticket/issue': (url) => issueContentForPage(url, context()),
+    '/api/prs': () => prsForPage(context()),
     '/api/report': (url) => {
       const days = parseWindowDays(url.searchParams.get('days'));
       if (days === null) {
@@ -123,6 +125,9 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/ruling': (body) => ruleFromPage(body, context()),
     '/api/retro': (body) => retroFromPage(body, context()),
     '/api/retro/skip': (body) => skipRetroFromPage(body, context()),
+    '/api/prs/refresh': (body) => refreshPrsFromPage(body, context()),
+    '/api/prs/review': (body) => walkthroughFromPage(body, context()),
+    '/api/prs/worktree/remove': (body) => removeWalkthroughWorktreeFromPage(body, context()),
   };
 
   return createServer((request, response) => {

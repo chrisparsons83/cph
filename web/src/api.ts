@@ -11,6 +11,7 @@ import type { PageRetroRequest, PageRetroResult, PageRulingRequest, PageRulingRe
 import type { Size } from '../../src/router.ts';
 import type { PageRefreshRequest, PageRemoveWorktreeRequest, PageScoreRequest } from '../../src/ui-board.ts';
 import type { PageIdeaRequest, PageIdeaResult } from '../../src/ui-idea.ts';
+import type { PageRemoveWalkthroughWorktreeRequest, PageWalkthroughRequest, PageWalkthroughResult, PrsPage } from '../../src/ui-prs.ts';
 import type { PageEndReason, PageEndRequest, PageEndResult, PageEscalateRequest, PageEscalateResult, PageMarkRequest, PageMarkResult } from '../../src/ui-end.ts';
 import type {
   LaunchPick,
@@ -45,6 +46,8 @@ export type {
   ReviewPick,
 };
 export type { GithubStatus };
+export type { KeptWalkthroughWorktree, PageWalkthroughResult, PrRow, PrsPage } from '../../src/ui-prs.ts';
+export type { OutsidePrGroup } from '../../src/outside-prs.ts';
 export type { HeadroomLevel, QuotaLevel, QuotaReadout, WindowReadout } from '../../src/quota.ts';
 export type { Blame, EndReason } from '../../src/attempt.ts';
 export type { IssueComment, IssueContent, LinkedPr, PrSummary } from '../../src/issues.ts';
@@ -274,4 +277,25 @@ export function skipRetro(request: PageSkipRequest): Promise<PageSkipResult> {
 /** Records a Grade ruling on a Grader disagreement. */
 export function ruleGrade(request: PageRulingRequest): Promise<PageRulingResult> {
   return postJson<PageRulingResult>('/api/ruling', request);
+}
+
+/** Every Outside PR across Orca's Projects, as the server's GitHub cache has it; the nav's count reads it too. */
+export const prsQuery = {
+  queryKey: ['prs'],
+  queryFn: () => getJson<PrsPage>('/api/prs'),
+};
+
+/** The PRs page's Refresh: asks GitHub again, and removes merged or closed PRs' Walkthrough worktrees. */
+export function refreshPrs(): Promise<PrsPage> {
+  return postJson<PrsPage>('/api/prs/refresh', {});
+}
+
+/** Starts a Walkthrough (`/review-pr N`) of one Outside PR, in a fresh worktree. */
+export function startWalkthrough(request: PageWalkthroughRequest): Promise<PageWalkthroughResult> {
+  return postJson<PageWalkthroughResult>('/api/prs/review', request);
+}
+
+/** Remove anyway: ends any Walkthrough open in a kept Walkthrough worktree, then forces it out. */
+export function removeWalkthroughWorktree(request: PageRemoveWalkthroughWorktreeRequest): Promise<{ removed: true }> {
+  return postJson<{ removed: true }>('/api/prs/worktree/remove', request);
 }

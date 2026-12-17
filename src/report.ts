@@ -38,6 +38,7 @@ import {
   QUOTA_LABEL,
   quotaCell,
   retrosText,
+  walkthroughsText,
   usd,
 } from './report-format.js';
 import { isSize, isUnscored, type Size } from './router.js';
@@ -219,6 +220,8 @@ export interface ReportModel {
   planning: PlanningLine;
   /** Retro sessions started in the window, never part of Planning or of a Ticket's cost. */
   retros: UsageLine;
+  /** Walkthroughs of Outside PRs started in the window, never part of Planning or of any Ticket or Map cost. */
+  walkthroughs: UsageLine;
   /**
    * Ladder order, then any Tier seen in the window that the current Ladder no longer has. A Tier
    * has a row per resolved model ID, or one empty row when it had no Attempts.
@@ -310,6 +313,7 @@ export function buildReport(
     grader: graderLine(projection, inWindow, from, now),
     planning: planningLine(projection, from, now),
     retros: usageLine(startedWithin(projection.retros, from, now)),
+    walkthroughs: usageLine(startedWithin(projection.walkthroughs, from, now)),
     tiers: flattenRows(tierRows),
     offLadder: flattenRows(offLadderRows),
     tickets: ticketCostRows(projection, inWindow, maps),
@@ -688,7 +692,7 @@ export function renderReport(report: ReportModel): string {
       ),
     );
   }
-  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning), retrosText(report.retros));
+  lines.push('', graderText(report.grader, report.priceTable), planningText(report.planning), retrosText(report.retros), walkthroughsText(report.walkthroughs));
 
   if (report.reviewResults.length > 0) {
     lines.push(

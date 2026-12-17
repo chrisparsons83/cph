@@ -68,6 +68,7 @@ function report(days: number) {
     grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
     planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0, diagnose: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
     retros: { sessions: 1, tokens: 3000, notionalCostUSD: 0.75, sevenDayPct: 0.5 },
+    walkthroughs: { sessions: 2, tokens: 4000, notionalCostUSD: 1.5, sevenDayPct: 1 },
     tiers: [
       row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
       row('sonnet-high', 'claude-sonnet-5-5', {
@@ -317,6 +318,47 @@ let ideaReply: { status: number; body: unknown } = { status: 200, body: {} };
 /** Bodies the page POSTed, in order. */
 const posted: Array<{ path: string; body: unknown }> = [];
 
+/** One Outside PR as /api/prs answers. */
+function outsidePr(number: number, group: string, patch: Record<string, unknown> = {}) {
+  return {
+    repo: 'acme/widgets',
+    number,
+    title: `Their change ${number}`,
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    author: 'teammate',
+    bot: false,
+    draft: false,
+    additions: 12,
+    deletions: 3,
+    ci: 'SUCCESS',
+    updatedAt: '2026-11-21T10:00:00.000Z',
+    headRef: `feature-${number}`,
+    head: 'f'.repeat(40),
+    fork: false,
+    requested: false,
+    draftReview: false,
+    verdict: null,
+    reviewed: false,
+    group,
+    reviewing: false,
+    ...patch,
+  };
+}
+
+/** What /api/prs answers: two to review (one requested, one a fork I'm already reviewing), one waiting, one bot. */
+const PRS_PAGE = {
+  prs: [
+    outsidePr(71, 'needs-review', { requested: true, draftReview: true }),
+    outsidePr(72, 'needs-review', { fork: true, reviewing: true, reviewed: true, verdict: 'CHANGES_REQUESTED' }),
+    outsidePr(73, 'waiting', { reviewed: true, verdict: 'APPROVED' }),
+    outsidePr(74, 'drafts-and-bots', { bot: true, author: 'dependabot' }),
+  ],
+  counts: { 'needs-review': 2, waiting: 1, 'drafts-and-bots': 1 },
+  total: 4,
+  readAt: '2026-11-21T10:00:00.000Z',
+  kept: [{ repo: 'acme/widgets', pr: 70, path: '/worktrees/walkthrough-70', reason: 'uncommitted changes' }],
+};
+
 const STUB_API: Record<string, unknown> = {
   '/api/pick?repo=acme%2Fwidgets&issue=6': stubPick(null, null, { name: 'sonnet-high', route: SONNET }),
   '/api/pick?repo=acme%2Fwidgets&issue=6&size=s': stubPick('S', null, { name: 'sonnet-high', route: SONNET }),
@@ -485,6 +527,7 @@ const STUB_API: Record<string, unknown> = {
     pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
     ladder: LADDER,
   },
+  '/api/prs': PRS_PAGE,
   '/api/board?repo=acme%2Fwidgets': board(null),
   '/api/board?repo=acme%2Fgadgets': { repo: 'acme/gadgets', asOf: null, tickets: [], containers: [], keptWorktrees: [] },
   '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
@@ -785,6 +828,13 @@ before(() => {
       if (path === '/api/board/refresh') {
         const asOf = new Date(Date.now() - 5 * 60_000).toISOString();
         return new Response(JSON.stringify(board(asOf)), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/prs/review') {
+        const walkthrough = { repo: sent['repo'], pr: sent['pr'], route: SONNET, prompt: `/review-pr ${String(sent['pr'])}` };
+        return new Response(JSON.stringify(walkthrough), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/prs/refresh' || path === '/api/prs/worktree/remove') {
+        return new Response(JSON.stringify(path === '/api/prs/refresh' ? PRS_PAGE : { removed: true }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       if (path === '/api/review') {
         const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };
@@ -1694,7 +1744,7 @@ test('Recent is its own page, linked from the nav beside Board and Report', asyn
   assert.equal(page.container.querySelector('[data-attempt="att_2"]'), null, 'Recent is not on the board');
 
   const nav = found(page.container, 'nav[aria-label="Primary"]');
-  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Recent', 'Report']);
+  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Recent', 'PRs 2', 'Report']);
   const recent = [...nav.querySelectorAll<HTMLAnchorElement>('a')].find((link) => link.textContent === 'Recent');
   assert.ok(recent, 'the nav has Recent');
   await page.act(() => recent.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
@@ -2022,6 +2072,7 @@ test('the Report view shows Needs you, the Tier table with Off-Ladder below a di
     'Grader: agreed on 3 of 4 (75%)',
     'Planning: 2 sessions (1 grill, 1 triage)',
     'Retros: 1 session · 3,000 tokens · ~7d quota 0.5% · ~$0.75 notional',
+    'Walkthroughs: 2 sessions · 4,000 tokens · ~7d quota 1.0% · ~$1.50 notional',
   ]) {
     assert.ok(text.includes(expected), `the Report shows "${expected}"; page text: ${text}`);
   }
@@ -2835,4 +2886,27 @@ test('a Finished chip shows on the card, the In flight list and the Ticket histo
   const reviewPage = await renderTicket('/projects/acme/widgets/tickets/51', 51, 'Under Review');
   assert.match(found(reviewPage.container, '[data-review="rev_51"]').textContent ?? '', /Finished/);
   await reviewPage.unmount();
+});
+
+test('the PRs page groups Outside PRs, and Review starts a Walkthrough unless one is under way', async () => {
+  const page = await renderAt('/prs', 'Their change 71');
+  const text = page.container.textContent ?? '';
+  for (const expected of ['Needs review 2', 'Waiting on author 1', 'Drafts and bots 1', 'Kept: uncommitted changes', 'I changes requested', 'I approved']) {
+    assert.ok(text.includes(expected), `the PRs page shows "${expected}"; page text: ${text}`);
+  }
+  const row = (number: number) => found(page.container, `[data-pr="acme/widgets#${number}"]`);
+  const chips = (number: number) => [...row(number).querySelectorAll('[data-slot="badge"]')].map((chip) => chip.textContent);
+  assert.deepEqual(chips(71), ['requested', 'draft review']);
+  assert.deepEqual(chips(72), ['fork', 'Reviewing']);
+  const button = (number: number) => [...row(number).querySelectorAll<HTMLButtonElement>('button')].at(-1)!;
+  assert.equal(button(71).textContent, 'Review');
+  assert.equal(button(72).textContent, 'Review again');
+  assert.equal(button(72).disabled, true, 'a Walkthrough under way disables Review');
+  assert.equal(found(page.container, 'details[aria-label="Drafts and bots"]').hasAttribute('open'), false, 'drafts and bots fold away');
+
+  posted.length = 0;
+  await page.act(() => button(71).click());
+  await waitForText('Opened /review-pr 71 in Orca');
+  assert.deepEqual(posted, [{ path: '/api/prs/review', body: { repo: 'acme/widgets', pr: 71 } }]);
+  await page.unmount();
 });

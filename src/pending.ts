@@ -154,8 +154,30 @@ export interface PendingRetro {
   prompt: string;
 }
 
-/** Any record the wrapper may find waiting: an Attempt's launch, a Review's, a Planning or a Retro session's. */
-export type PendingRecord = PendingLaunch | PendingReview | PendingSession | PendingRetro;
+/**
+ * One planned Walkthrough, written before Orca opens its terminal in a fresh worktree linked to the
+ * Outside PR it reviews. It runs the fixed Planning Route.
+ */
+export interface PendingWalkthrough {
+  v: number;
+  id: string;
+  ts: string;
+  /** `worktree:<path>`; see `pendingWorktreeKey`. */
+  key: string;
+  kind: 'walkthrough';
+  project: { repo: string };
+  /** The Outside PR's number. */
+  pr: number;
+  /** The PR's head commit when the Walkthrough was launched. */
+  head: string;
+  /** Its head lives in a fork, so the worktree was cut from the default branch instead. */
+  fork: boolean;
+  route: RouteChoice;
+  prompt: string;
+}
+
+/** Any record the wrapper may find waiting: an Attempt's launch, a Review's, a Planning, Retro or Walkthrough session's. */
+export type PendingRecord = PendingLaunch | PendingReview | PendingSession | PendingRetro | PendingWalkthrough;
 
 export function isBuildRecord(record: PendingRecord): record is PendingLaunch {
   return (BUILD_KINDS as readonly string[]).includes(record.kind);
@@ -167,6 +189,10 @@ export function isPlanningRecord(record: PendingRecord): record is PendingSessio
 
 export function isRetroRecord(record: PendingRecord): record is PendingRetro {
   return record.kind === 'retro';
+}
+
+export function isWalkthroughRecord(record: PendingRecord): record is PendingWalkthrough {
+  return record.kind === 'walkthrough';
 }
 
 export function pendingLaunchKey(repo: string, issue: number): string {
@@ -186,7 +212,7 @@ export function pendingAttemptKey(worktree: string): string {
   return `attempt:${worktree}`;
 }
 
-/** A launch keyed by the worktree it opens in: Triage in the main worktree, or a Retro session in its own. */
+/** A launch keyed by the worktree it opens in: Triage in the main worktree, or a Retro session or Walkthrough in its own. */
 export function pendingWorktreeKey(worktree: string): string {
   return `worktree:${worktree}`;
 }
@@ -268,6 +294,7 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
     isRouteChoice(record['route']) &&
     (isPlanningKind(record['kind']) ||
       (record['kind'] === 'retro' && typeof record['attempt'] === 'string') ||
+      (record['kind'] === 'walkthrough' && typeof record['pr'] === 'number') ||
       isRoutedRecord(record))
   );
 }

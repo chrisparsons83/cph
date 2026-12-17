@@ -13,12 +13,13 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 
-import { inFlightQuery, projectsQuery, recentQuery, type AttemptRow } from './api.ts';
+import { inFlightQuery, projectsQuery, prsQuery, recentQuery, type AttemptRow } from './api.ts';
 import { DEFAULT_WINDOW_DAYS as DEFAULT_DAYS } from '../../src/report-format.ts';
 import { AttemptPanel, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { NativeSelect } from './components/ui/native-select.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
 import { ProjectBoard } from './board.tsx';
+import { PrsPage } from './prs.tsx';
 import { IdeaPage } from './idea.tsx';
 import { useLiveUpdates } from './invalidate.ts';
 import { cn } from './lib/utils.ts';
@@ -79,6 +80,12 @@ const recentRoute = createRoute({
   component: Recent,
 });
 
+const prsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/prs',
+  component: PrsPage,
+});
+
 interface ReportSearch {
   days?: number;
   tier?: string;
@@ -110,7 +117,7 @@ function Report() {
   );
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ideaRoute, ticketRoute, recentRoute, reportRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, projectRoute, ideaRoute, ticketRoute, recentRoute, prsRoute, reportRoute]);
 
 export function createAppRouter(history?: RouterHistory) {
   return createRouter({ routeTree, ...(history === undefined ? {} : { history }) });
@@ -176,6 +183,7 @@ function Layout() {
         <nav aria-label="Primary" className="flex flex-wrap items-center gap-1">
           <BoardLink />
           <NavLink to="/recent">Recent</NavLink>
+          <PrsLink />
           <NavLink to="/report">Report</NavLink>
         </nav>
         <QuotaReadout />
@@ -190,7 +198,26 @@ function Layout() {
   );
 }
 
-function NavLink({ to, children }: { to: '/' | '/recent' | '/report'; children: ReactNode }) {
+/** The PRs page, with how many Outside PRs need my review; the count comes from the server's GitHub cache. */
+function PrsLink() {
+  const { data } = useQuery(prsQuery);
+  const count = data?.counts['needs-review'] ?? 0;
+  return (
+    <NavLink to="/prs">
+      PRs
+      {count > 0 && (
+        <>
+          {' '}
+          <span title={`${count} need review`} className="rounded-full bg-muted px-1.5 text-xs">
+            {count}
+          </span>
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+function NavLink({ to, children }: { to: '/' | '/recent' | '/prs' | '/report'; children: ReactNode }) {
   return (
     <Link to={to} className={NAV_LINK} activeOptions={to === '/' ? { exact: true } : undefined}>
       {children}

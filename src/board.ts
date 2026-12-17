@@ -42,7 +42,7 @@ import { PrBatch } from './prs.js';
 import { EventStore, type StoredEvent } from './store.js';
 import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
-import { attemptInFlightIn, cleanUpFinishedWorktrees, cleanupAttempt } from './worktree-cleanup.js';
+import { attemptInFlightIn, cleanUpFinishedWorktrees, cleanUpWalkthroughWorktrees, cleanupAttempt } from './worktree-cleanup.js';
 
 /** A merged Ticket stays on the board this long after its PR merged. */
 const MERGED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -286,7 +286,7 @@ interface Placement {
   enteredAt: string | null;
 }
 
-/** The page's Refresh: collects only this Project's work, removes its finished worktrees, then reads its board. */
+/** The page's Refresh: collects only this Project's work, removes its finished worktrees (its Walkthroughs' too), then reads its board. */
 export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, cache = new GithubCache()): Board {
   // A Refresh always asks GitHub again.
   cache.expireRepo(repo);
@@ -299,6 +299,12 @@ export function refreshBoard(repo: string, env: NodeJS.ProcessEnv, cwd: string, 
   } catch (error) {
     // Orca or git couldn't be asked: the board still answers, and the next Refresh tries again.
     process.stderr.write(`cph: worktree cleanup for ${repo} failed: ${messageOf(error)}\n`);
+  }
+  try {
+    // The Project's Walkthrough worktrees whose Outside PR merged or closed go too.
+    cleanUpWalkthroughWorktrees(store, repo, env, cwd, prs);
+  } catch (error) {
+    process.stderr.write(`cph: Walkthrough worktree cleanup for ${repo} failed: ${messageOf(error)}\n`);
   }
   // The cleanup moves cph out of a worktree it removes from under it.
   return readBoard(repo, env, existsSync(cwd) ? cwd : process.cwd(), Date.now(), cache);

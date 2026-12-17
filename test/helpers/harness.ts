@@ -86,6 +86,8 @@ export interface TestEnv {
   setClosedIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
+  /** What the stub \`gh api graphql\` search for Outside PRs answers: its PR nodes, with \`me\` as the viewer. */
+  setOutsidePrs(nodes: Array<Record<string, unknown>>): void;
   /** Makes the stub `gh` fail every call but the `rateLimit` read with this message, or work again with null. */
   setGhRateLimited(message: string | null): void;
   /** What the stub `gh`'s `rateLimit` query answers; `'fails'` makes it exit non-zero. */
@@ -294,6 +296,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'worktrees.json'), JSON.stringify({ ok: true, result: { worktrees: [] } }));
   writeFileSync(join(fixtures, 'closed-issues.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'outside-prs.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify([]));
 
   execGit(['init', '-b', 'main'], worktree);
@@ -502,6 +505,9 @@ export function createTestEnv(): TestEnv {
     },
     setPrs(prs: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
+    },
+    setOutsidePrs(nodes: Array<Record<string, unknown>>): void {
+      writeFileSync(join(fixtures, 'outside-prs.json'), JSON.stringify(nodes));
     },
     setGhRateLimited(message: string | null): void {
       setFixture('rate-limited.txt', message);
@@ -906,6 +912,11 @@ if (name === 'claude') {
     const pr = Number.isNaN(number) ? prs[0] : prs.find((entry) => entry.number === number);
     if (!pr) fail('no pull requests found for branch');
     process.stdout.write(JSON.stringify(pr));
+    process.exit(0);
+  }
+  if (args[0] === 'api' && args[1] === 'graphql' && askedFor.includes('search(type: ISSUE')) {
+    const nodes = JSON.parse(read('outside-prs.json'));
+    process.stdout.write(JSON.stringify({ data: { search: { issueCount: nodes.length, nodes }, viewer: { login: 'me' } } }));
     process.exit(0);
   }
   if (args[0] === 'api' && args[1] === 'graphql') {

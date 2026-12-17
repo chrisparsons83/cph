@@ -377,7 +377,7 @@ function useNow(intervalMs: number): number {
 }
 
 /** The circular arrows of a refresh action, so the toolbar needs no word for it. */
-function RefreshIcon({ className }: { className?: string }) {
+export function RefreshIcon({ className }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
