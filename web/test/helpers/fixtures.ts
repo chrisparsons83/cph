@@ -682,6 +682,7 @@ export function board(asOf: string | null) {
   };
 }
 
+/** The stage table of #136, over the board fixture's Tickets. */
 export const STAGE_BUTTONS: Array<[number, string, { main: string; more: string[] | null } | null]> = [
   [1, 'Planning', { main: 'Grill', more: ['Triage', 'Diagnose', 'Send to wayfinder'] }],
   [4, 'Ready', { main: 'Implement', more: ['Implement on…'] }],

@@ -265,6 +265,19 @@ test('a group header links to its issue on GitHub with its kind, its session and
   await page.unmount();
 });
 
+test('the Maps and specs page is gone: no route serves it and the nav does not link it', async () => {
+  const page = await renderProject();
+  const nav = found(page.container, 'nav[aria-label="Primary"]');
+  assert.equal(nav.querySelector('a[href="/projects/acme/widgets/maps"]'), null);
+  assert.equal(nav.textContent?.includes('Maps'), false);
+  await page.unmount();
+
+  const { createMemoryHistory } = await import('@tanstack/react-router');
+  const { createAppRouter } = await import('../src/app.tsx');
+  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/'] }));
+  assert.equal(Object.keys(router.routesByPath).some((path) => path.endsWith('/maps')), false);
+});
+
 test('the Frontier leads each group, and a child with an open blocker is dimmed, says what blocks it and cannot start', async () => {
   const page = await renderProject();
   const map = found(page.container, '[data-group="5"]');

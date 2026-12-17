@@ -135,6 +135,7 @@ export function usePage(state: PageState = {}): void {
   const getQuotaReadout = state.quotaReadout ?? (() => null);
   const getGithubStatus = state.githubStatus ?? (() => DEFAULT_GITHUB_STATUS);
   const getRevision = state.revision ?? (() => 'rev-1');
+  /** Answers that tests change as they run, read when the page asks. */
   const liveStubs: Record<string, () => unknown> = {
     '/api/changes': () => ({ revision: getRevision() }),
     '/api/grading': () => getGrading(),
@@ -337,6 +338,7 @@ export function choose(element: HTMLSelectElement | HTMLInputElement | HTMLTextA
   element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 }
 
+/** Opens an Attempt row's action menu and leaves it open. */
 export async function attemptMenu(page: Page, container: HTMLElement, attempt: string): Promise<Element> {
   const row = found(container, `[data-attempt="${attempt}"]`);
   const trigger = row.querySelector<HTMLButtonElement>('button[aria-label^="Actions for "]');

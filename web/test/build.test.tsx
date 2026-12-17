@@ -7,7 +7,7 @@ import type { GithubStatus } from '../../src/gh.ts';
 import type { QuotaReadout } from '../../src/quota.ts';
 import type { VersionStatus } from '../../src/ui-update.ts';
 
-import { fetched, found, renderAt, renderProject, until, usePage, waitForText } from './helpers/page.ts';
+import { fetched, found, renderAt, until, usePage, waitForText } from './helpers/page.ts';
 
 /** What /api/version answers; left null, it isn't stubbed, as for a page with no supervisor. */
 let versionStatus: VersionStatus | null = null;
@@ -43,6 +43,7 @@ async function quotaRows(container: HTMLElement): Promise<{ readout: Element; ro
 
 const words = (element: Element | null | undefined): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+/** Renders a header whose one quota row is a fresh 7d window, three days from its reset. */
 async function renderSevenDay(level: 'onPace' | 'ahead', headroomPct: number) {
   const now = Date.now();
   const resetsAt = new Date(now + 72 * HOUR).toISOString();
@@ -57,6 +58,7 @@ async function renderSevenDay(level: 'onPace' | 'ahead', headroomPct: number) {
   return { page, rows };
 }
 
+/** How many times the page read a path whose GET starts with this. */
 function readsOf(prefix: string): number {
   return fetched.filter((path) => path.startsWith(prefix)).length;
 }
@@ -97,19 +99,6 @@ test('the page renders the project picker, the board and the in-flight list from
   assert.equal(document.querySelector<HTMLSelectElement>('select[aria-label="Project"]')?.value, 'acme/widgets');
 
   await act(async () => root.unmount());
-});
-
-test('the Maps and specs page is gone: no route serves it and the nav does not link it', async () => {
-  const page = await renderProject();
-  const nav = found(page.container, 'nav[aria-label="Primary"]');
-  assert.equal(nav.querySelector('a[href="/projects/acme/widgets/maps"]'), null);
-  assert.equal(nav.textContent?.includes('Maps'), false);
-  await page.unmount();
-
-  const { createMemoryHistory } = await import('@tanstack/react-router');
-  const { createAppRouter } = await import('../src/app.tsx');
-  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/'] }));
-  assert.equal(Object.keys(router.routesByPath).some((path) => path.endsWith('/maps')), false);
 });
 
 test('an open page shows a failed update in one line and reloads once cph ui restarts on a new build', async () => {
