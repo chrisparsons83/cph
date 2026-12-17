@@ -51,6 +51,11 @@ export function retrosText(retros: UsageLine): string {
   return `Retros: ${plural(retros.sessions, 'session')} · ${usageText(retros)}`;
 }
 
+/** The Walkthroughs line: what reviewing Outside PRs cost, kept apart from Planning and from every Ticket. */
+export function walkthroughsText(walkthroughs: UsageLine): string {
+  return `Walkthroughs: ${plural(walkthroughs.sessions, 'session')} · ${usageText(walkthroughs)}`;
+}
+
 function usageText(line: UsageLine): string {
   return `${line.tokens.toLocaleString('en-US')} tokens · ${QUOTA_LABEL} ${quotaCell(line.sevenDayPct)} · ${notional(line.notionalCostUSD)} notional`;
 }

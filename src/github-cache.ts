@@ -8,6 +8,7 @@ import {
   type Issue,
   type IssueContent,
 } from './issues.js';
+import { readOutsidePrs, type OutsidePrRead } from './outside-prs.js';
 
 /** How long `cph ui` reuses what it read from GitHub, unless `CPH_GITHUB_CACHE_MS` says otherwise. */
 export const DEFAULT_GITHUB_CACHE_MS = 300_000;
@@ -23,7 +24,12 @@ export function githubCacheMs(env: NodeJS.ProcessEnv): number {
 interface Entry {
   value: unknown;
   expiresAt: number;
+  /** When it was read. */
+  readAt: number;
 }
+
+/** The key the Outside PRs list is kept under; it spans every Project, so no repo starts it. */
+const OUTSIDE_PRS = '\0outside-prs';
 
 /**
  * What `cph ui` has read from GitHub for the board and the Ticket detail page, in memory: each Project's
@@ -55,6 +61,24 @@ export class GithubCache {
   /** The Ticket detail page's issue content; a different set of Attempt PRs is a different read. */
   issueContent(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string, prNumbers: readonly number[]): IssueContent {
     return this.read(env, `${repo}\0content\0${number}\0${sorted(prNumbers)}`, () => readIssueContent(repo, number, env, cwd, prNumbers));
+  }
+
+  /**
+   * Every Outside PR across the Projects, as one search. A read older than `staleBefore` (an ISO
+   * time: the newest Walkthrough's end) is made again, so a review just posted moves its row.
+   */
+  outsidePrs(repos: readonly string[], env: NodeJS.ProcessEnv, cwd: string, staleBefore: string | null = null): OutsidePrRead {
+    const key = `${OUTSIDE_PRS}\0${[...repos].sort().join(',')}`;
+    const entry = this.entries.get(key);
+    if (entry !== undefined && staleBefore !== null && entry.readAt < Date.parse(staleBefore)) {
+      entry.expiresAt = 0;
+    }
+    return this.read(env, key, () => readOutsidePrs(repos, env, cwd));
+  }
+
+  /** The PRs page's Refresh: the Outside PRs list is read again. */
+  expireOutsidePrs(): void {
+    this.expire(OUTSIDE_PRS);
   }
 
   /** A Refresh: everything read for the Project is read again. */
@@ -99,7 +123,8 @@ export class GithubCache {
       throw error;
     }
     if (ttl > 0 && keep(value)) {
-      this.entries.set(key, { value, expiresAt: Date.now() + ttl });
+      const now = Date.now();
+      this.entries.set(key, { value, expiresAt: now + ttl, readAt: now });
     }
     return value;
   }

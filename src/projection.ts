@@ -122,7 +122,7 @@ export interface ProjectedReview {
   cost: Cost;
 }
 
-/** A conversation recorded for its usage only: a Planning session or a Retro session. */
+/** A conversation recorded for its usage only: a Planning session, a Retro session or a Walkthrough. */
 export interface RecordedSession {
   id: string;
   repo: string | null;
@@ -158,6 +158,18 @@ export interface ProjectedRetro extends RecordedSession {
   family: 'retro';
   /** The Retro candidate it reviews. */
   attempt: string;
+}
+
+/**
+ * A Walkthrough, as `walkthrough.*` events record it: one conversation over an Outside PR. It is
+ * not a Review or a Planning session, is never graded and is never part of a Ticket or Map cost.
+ */
+export interface ProjectedWalkthrough extends RecordedSession {
+  family: 'walkthrough';
+  /** The Outside PR it reviews, in `repo`; null when its start event named none. */
+  pr: number | null;
+  /** The PR's head commit when it was launched. */
+  head: string | null;
 }
 
 export interface EffectiveBlame {
@@ -215,27 +227,41 @@ export interface Projection {
   sessions: ProjectedSession[];
   /** Retro sessions, in the order they started. */
   retros: ProjectedRetro[];
-  /** Every conversation recorded for its usage alone: Planning sessions, then Retro sessions. */
-  recordedSessions: Array<ProjectedSession | ProjectedRetro>;
-  /** Each worktree an Attempt, Review or Planning session recorded against an issue, by when first recorded. */
+  /** Walkthroughs, in the order they started. */
+  walkthroughs: ProjectedWalkthrough[];
+  /** Every conversation recorded for its usage alone: Planning sessions, then Retro sessions, then Walkthroughs. */
+  recordedSessions: AnyRecordedSession[];
+  /**
+   * Each worktree an Attempt, Review or Planning session recorded against an issue, or a
+   * Walkthrough against its Outside PR, by when first recorded.
+   */
   worktrees: ProjectedWorktree[];
   graderRuns: ProjectedGraderRun[];
 }
 
+/** Any conversation recorded for its usage alone. */
+export type AnyRecordedSession = ProjectedSession | ProjectedRetro | ProjectedWalkthrough;
+
 /** What finished a worktree for its cleanup: a Ticket's PR merging, or one of its issues closing. */
 export type CleanupTrigger = 'merged' | 'closed';
 
+/** What finished a Walkthrough's worktree: its Outside PR merging or closing, or a newer Walkthrough of that PR. */
+export type WalkthroughCleanupTrigger = CleanupTrigger | 'superseded';
+
 /**
  * A worktree an Attempt, a Review or a Planning session recorded against an issue, whatever the
- * issue's kind, with what cleanup made of it. A Retro session never makes one. A path Orca reused
- * after a removal is a new worktree: a removal older than the newest recording doesn't count.
+ * issue's kind, or a Walkthrough against its Outside PR, with what cleanup made of it. A Retro
+ * session never makes one. A path Orca reused after a removal is a new worktree: a removal older
+ * than the newest recording doesn't count.
  */
 export interface ProjectedWorktree {
   repo: string;
   /** As first recorded. */
   path: string;
-  /** Every issue recorded against it, in the order first recorded. */
+  /** Every issue recorded against it, in the order first recorded; none for a Walkthrough's. */
   issues: number[];
+  /** The Outside PR a Walkthrough recorded it against; null for an issue's worktree. */
+  pr: number | null;
   /** The Attempts that ran in it, in the order they started. */
   attempts: ProjectedAttempt[];
   /** When the newest Attempt, Review or Planning session in it started. */
@@ -262,6 +288,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
   const reviews = new Map<string, ProjectedReview>();
   const sessions = new Map<string, ProjectedSession>();
   const retros = new Map<string, ProjectedRetro>();
+  const walkthroughs = new Map<string, ProjectedWalkthrough>();
 
   const worktreeEvents: StoredEvent[] = [];
 
@@ -295,6 +322,21 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     }
     if (event.type === 'retro.ended') {
       endSession(retros.get(String(event['retro'])), event);
+      continue;
+    }
+    if (event.type === 'walkthrough.started') {
+      const id = String(event['walkthrough']);
+      const pr = typeof event['pr'] === 'number' ? event['pr'] : null;
+      const head = typeof event['head'] === 'string' ? event['head'] : null;
+      walkthroughs.set(id, { ...recordedSession(id, event), family: 'walkthrough', pr, head });
+      continue;
+    }
+    if (event.type === 'walkthrough.observed') {
+      observeSession(walkthroughs.get(String(event['walkthrough'])), event);
+      continue;
+    }
+    if (event.type === 'walkthrough.ended') {
+      endSession(walkthroughs.get(String(event['walkthrough'])), event);
       continue;
     }
     if (event.type === 'review.started') {
@@ -460,7 +502,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     attempt.gradable = !attempt.open && (endedInFailure(attempt) || (attempt.endReason === 'done' && prState(attempt) === 'merged'));
   }
 
-  for (const session of [...sessions.values(), ...retros.values()]) {
+  for (const session of [...sessions.values(), ...retros.values(), ...walkthroughs.values()]) {
     const { ended, observed } = session;
     session.settled = ended !== null && observed !== null && observed.ts >= ended.ts;
     session.cost = costOf(session.observed, rates);
@@ -523,14 +565,21 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     }
   }
 
-  const recordedSessions: Array<ProjectedSession | ProjectedRetro> = [...sessions.values(), ...retros.values()];
-  const worktrees = projectWorktrees([...attempts.values()], [...reviews.values()], [...sessions.values()], worktreeEvents);
+  const recordedSessions: AnyRecordedSession[] = [...sessions.values(), ...retros.values(), ...walkthroughs.values()];
+  const worktrees = projectWorktrees(
+    [...attempts.values()],
+    [...reviews.values()],
+    [...sessions.values()],
+    [...walkthroughs.values()],
+    worktreeEvents,
+  );
   return {
     attempts: [...attempts.values()],
     tickets: [...tickets.values()],
     reviews: [...reviews.values()],
     sessions: [...sessions.values()],
     retros: [...retros.values()],
+    walkthroughs: [...walkthroughs.values()],
     recordedSessions,
     worktrees,
     graderRuns: [...graderRuns.values()].map((run) => ({ ts: run.ts, cost: costOf(run, rates) })),
@@ -547,19 +596,24 @@ function projectWorktrees(
   attempts: readonly ProjectedAttempt[],
   reviews: readonly ProjectedReview[],
   sessions: readonly ProjectedSession[],
+  walkthroughs: readonly ProjectedWalkthrough[],
   events: readonly StoredEvent[],
 ): ProjectedWorktree[] {
   const byPath = new Map<string, ProjectedWorktree>();
-  const recordIn = (repo: string | null, issue: number | null, path: string | null, started: StoredEvent): ProjectedWorktree | null => {
-    if (repo === null || issue === null || path === null) return null;
+  const recordAt = (repo: string, path: string, started: StoredEvent): ProjectedWorktree => {
     const key = `${repo}\u0000${path}`;
     let worktree = byPath.get(key);
     if (worktree === undefined) {
-      worktree = { repo, path, issues: [], attempts: [], recordedAt: started.ts, removed: null, kept: null };
+      worktree = { repo, path, issues: [], pr: null, attempts: [], recordedAt: started.ts, removed: null, kept: null };
       byPath.set(key, worktree);
     }
-    if (!worktree.issues.includes(issue)) worktree.issues.push(issue);
     if (started.ts > worktree.recordedAt) worktree.recordedAt = started.ts;
+    return worktree;
+  };
+  const recordIn = (repo: string | null, issue: number | null, path: string | null, started: StoredEvent): ProjectedWorktree | null => {
+    if (repo === null || issue === null || path === null) return null;
+    const worktree = recordAt(repo, path, started);
+    if (!worktree.issues.includes(issue)) worktree.issues.push(issue);
     return worktree;
   };
   const byId = new Map(attempts.map((attempt) => [attempt.id, attempt]));
@@ -573,6 +627,11 @@ function projectWorktrees(
   }
   for (const session of sessions) {
     recordIn(session.repo, session.issue, session.worktree, session.started);
+  }
+  for (const walkthrough of walkthroughs) {
+    if (walkthrough.repo !== null && walkthrough.worktree !== null && walkthrough.pr !== null) {
+      recordAt(walkthrough.repo, walkthrough.worktree, walkthrough.started).pr = walkthrough.pr;
+    }
   }
   for (const event of events) {
     const worktree = byPath.get(`${String(event['repo'])}\u0000${String(event['path'])}`);
@@ -588,7 +647,7 @@ function projectWorktrees(
   return [...byPath.values()];
 }
 
-/** What a `session.started` or `retro.started` event says of the conversation it opens. */
+/** What a `session.started`, `retro.started` or `walkthrough.started` event says of the conversation it opens. */
 function recordedSession(id: string, event: StoredEvent): RecordedSession {
   const project = (event['project'] ?? {}) as { repo?: unknown };
   return {

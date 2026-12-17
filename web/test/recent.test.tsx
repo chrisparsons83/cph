@@ -52,7 +52,7 @@ test('Recent is its own page, linked from the nav beside Board and Report', asyn
   assert.equal(page.container.querySelector('[data-attempt="att_2"]'), null, 'Recent is not on the board');
 
   const nav = found(page.container, 'nav[aria-label="Primary"]');
-  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Recent', 'Report']);
+  assert.deepEqual([...nav.querySelectorAll('a')].map((link) => link.textContent), ['Board', 'Recent', 'PRs 2', 'Report']);
   const recent = [...nav.querySelectorAll<HTMLAnchorElement>('a')].find((link) => link.textContent === 'Recent');
   assert.ok(recent, 'the nav has Recent');
   await page.act(() => recent.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));

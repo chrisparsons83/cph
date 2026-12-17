@@ -9,7 +9,7 @@ import type { GithubStatus } from '../../../src/gh.ts';
 import type { QuotaReadout } from '../../../src/quota.ts';
 import type { VersionStatus } from '../../../src/ui-update.ts';
 
-import { FLASH, SONNET, STUB_API, board } from './fixtures.ts';
+import { FLASH, PRS_PAGE, SONNET, STUB_API, board } from './fixtures.ts';
 
 /** How much of a DOM node a test failure prints. */
 const PRINTED_LENGTH = 200;
@@ -200,6 +200,13 @@ export function usePage(state: PageState = {}): void {
         if (path === '/api/board/refresh') {
           const asOf = new Date(Date.now() - 5 * 60_000).toISOString();
           return new Response(JSON.stringify(board(asOf)), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (path === '/api/prs/review') {
+          const walkthrough = { repo: sent['repo'], pr: sent['pr'], route: SONNET, prompt: `/review-pr ${String(sent['pr'])}` };
+          return new Response(JSON.stringify(walkthrough), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (path === '/api/prs/refresh' || path === '/api/prs/worktree/remove') {
+          return new Response(JSON.stringify(path === '/api/prs/refresh' ? PRS_PAGE : { removed: true }), { status: 200, headers: { 'content-type': 'application/json' } });
         }
         if (path === '/api/review') {
           const review = { attempt: sent['attempt'], tier: sent['tier'] ?? 'opus-medium', route: SONNET, override: sent['tier'] != null, prompt: '/review 8' };

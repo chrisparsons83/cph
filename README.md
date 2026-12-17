@@ -42,10 +42,10 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   cph deletes the local branch and stops any process still running inside it (SIGTERM, then
   SIGKILL; never cph itself), and appends `worktree.removed`. It keeps the worktree when it holds
   uncommitted changes or commits the PR doesn't have, when an Attempt, another Attempt's Review, or
-  a Planning or Retro session is in flight in it, or when Orca can't remove it, and appends
+  a Planning session, Retro session or Walkthrough is in flight in it, or when Orca can't remove it, and appends
   `worktree.kept` with the reason. The card, in whatever stage, then shows a **Worktree kept:
   <reason>** chip (not a Needs-you flag) with **Remove anyway**, which asks once, ends each Review,
-  Planning session and Retro session still running there (`via: removed`), and then forces it out.
+  Planning session, Retro session and Walkthrough still running there (`via: removed`), and then forces it out.
   It isn't offered while an Attempt is in flight there, since only its Ticket can end that, and the
   server refuses it then too. A later Refresh tries again, so committing or cleaning up the worktree by
   hand, or ending what is in flight, also clears the chip.
@@ -177,7 +177,7 @@ and still without an end reason is highlighted, with its mark form already open.
 
 **Report** (`/report`) shows the same report model as `cph report`, read from `GET
 /api/report?days=N` (7 days by default; the window dropdown changes it): Needs you, the Tier table
-with Off-Ladder rows below a divider, the Grader, Planning and Retros lines, and a Tickets list. Each
+with Off-Ladder rows below a divider, the Grader, Planning, Retros and Walkthroughs lines, and a Tickets list. Each
 Ticket shows its score, the Tiers its Attempts went through with each Grade, its cost as one total
 and broken down into Planning, Attempts and Reviews, and the winning Attempt's Attempt-only cost;
 clicking a Tier filters the list to the Tickets that went through it. A **Map cost** table below the
@@ -391,6 +391,57 @@ Route, prompt hash and Headroom at start) and `retro.ended`, as for a Planning s
 collects it into `retro.observed`. A Retro session is not a Planning session, is never graded and is
 never part of a Ticket or Map cost.
 
+**PRs** (`/prs`, in the nav with the count of PRs that need review) lists every **Outside PR**: each
+open PR in any of Orca's Projects with a GitHub remote that I did not write. They are read with one
+GitHub search (`gh api graphql`, `is:pr is:open archived:false -author:@me repo:… repo:…`, one
+rate-limit point, at most 40 PRs; the page says when there were more), through the GitHub cache
+(`CPH_GITHUB_CACHE_MS`), so the nav's count costs nothing extra. The page's Refresh reads it again,
+and so does the first read after a Walkthrough ends, so a review just posted moves its row. Each read
+works the rows out afresh, and none of it is stored:
+
+- **Needs review**: I have no counting review, the PR's head commit differs from the one my newest
+  counting review was on, or my review is requested now. Requested PRs first, then the oldest update.
+- **Waiting on author**: my newest counting review is on the current head and nothing is requested,
+  approvals included.
+- **Drafts and bots**: draft PRs and bot authors, folded, whatever their review state.
+
+A **counting review** is one I submitted that approves, requests changes, or comments with a summary;
+a thread reply or a lone line comment (an empty-bodied `COMMENTED` review) and an unsubmitted
+`PENDING` one don't count. Each row shows the Project, number and title (linking to GitHub), the
+author, additions and deletions, the CI rollup, when it was last updated and my last counting
+verdict, with **requested**, **fork** (a cross-repository PR), **draft review** (I have a `PENDING`
+review on it) and **Reviewing** (a Walkthrough is open or waiting for its tab) chips. There is no
+per-PR detail page.
+
+**Review** (**Review again** once I have a counting review) starts a **Walkthrough**: `/review-pr
+<number>` on the fixed Planning Route, in a fresh worktree of the PR's Project linked to the PR
+(`orca-ide worktree create … --name walkthrough-N-<time> --pr N`). A same-repo PR's branch is
+fetched into the main worktree first, and the worktree is cut from it (`--base-branch
+origin/<head branch> --setup run`). A fork PR's worktree is cut from the default branch with setup
+skipped (`--setup skip`): the repo's setup hooks must never run a stranger's code with my secrets, so
+the skill makes its own throwaway checkout of the PR. A pending launch of kind `walkthrough`, keyed
+`worktree:<path>`, is written before the tab opens. While a Walkthrough of the PR is open or waiting
+for its tab, Review is disabled and the server refuses a second one; a record waiting over five
+minutes is taken to be stranded and cleared, as Retro's is.
+
+The wrapper appends `walkthrough.started` (project, PR number, the PR's head commit at launch,
+worktree, launch, Route with Harness version, prompt hash and Headroom at start) and
+`walkthrough.ended` (`via: exit` or `sighup`, with the exit code), then collects it into
+`walkthrough.observed` by the same transcript rules as a Planning or Retro session; the sweep
+collects any not yet Settled. A Walkthrough is not a Review, a Planning session or an Attempt, is
+never graded and is never part of any Ticket or Map cost.
+
+Walkthrough worktrees are cleaned up by their PR. Once a new Walkthrough's worktree exists, the PR's
+earlier Walkthrough worktrees are removed (`trigger: superseded`). A Refresh of the PRs page, or of
+that Project's board, asks GitHub for the state of every PR with a Walkthrough worktree (one batched
+read per Project) and removes those whose PR merged or closed, with their local branch. Either keeps
+a worktree that has uncommitted changes, commits on neither the PR's head nor the default branch's
+remote-tracking ref, or a Walkthrough (or anything else) still open in it, and appends
+`worktree.kept` with the reason; `worktree.removed` and `worktree.kept` name the `pr` and no issue.
+Kept Walkthrough worktrees are listed on the PRs page with the reason and **Remove anyway**, which
+asks once, ends any Walkthrough open there (`via: removed`) and forces the worktree out. A Refresh
+never ends an open Walkthrough.
+
 For Claude Code that means `--model <pinned id> --effort <level> --session-id <uuid>` plus
 Orca's arguments. For a dsh Route the wrapper writes `~/.dsh-tui/model.json` and
 `~/.dsh-tui/effort.json` with the planned Route (dsh-tui's saved choices outrank its config),
@@ -534,7 +585,7 @@ stale until the Attempts are graded again. A Grader line after the Tier table gi
 rate (over Attempts with both a Grade v1 and a current verdict), the window's grader runs, ~7d quota and notional spend, which
 never count toward a Tier row or a Ticket's cost, and the DeepSeek price table's version. A Planning line follows it: the Planning
 sessions started in the window, by kind, with their tokens, ~7d quota and notional cost, and a Retros
-line gives the same for the Retro sessions.
+line gives the same for the Retro sessions, and a Walkthroughs line for the Walkthroughs.
 
 Planning a Route that needs `dsh-tui`
 (such as S + Verifiable) works: Orca is asked for the dsh agent and never a model, and the

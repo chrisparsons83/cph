@@ -16,7 +16,7 @@ import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, PrBatch, readPrLink, type PrHint, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
-import { project, type ProjectedAttempt, type ProjectedRetro, type ProjectedReview, type ProjectedSession, type Projection } from './projection.js';
+import { project, type ProjectedAttempt, type ProjectedReview, type Projection, type AnyRecordedSession } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import {
   standsAfterHuman,
@@ -84,13 +84,20 @@ export interface ReviewObservedEvent {
 }
 
 /**
- * What the collector saw of one Planning or Retro session: an Attempt's snapshot without the
- * commits, PR and Route drift, which mean nothing for a session on the fixed Planning Route.
+ * What the collector saw of one Planning session, Retro session or Walkthrough: an Attempt's
+ * snapshot without the commits, PR and Route drift, which mean nothing for a session on the fixed
+ * Planning Route.
  */
 export type SessionObservedEvent = { type: 'session.observed'; session: string } & SessionSnapshot;
 
 /** The same snapshot of a Retro session. */
 export type RetroObservedEvent = { type: 'retro.observed'; retro: string } & SessionSnapshot;
+
+/** The same snapshot of a Walkthrough. */
+export type WalkthroughObservedEvent = { type: 'walkthrough.observed'; walkthrough: string } & SessionSnapshot;
+
+/** Any recorded session's snapshot. */
+type AnySessionObserved = SessionObservedEvent | RetroObservedEvent | WalkthroughObservedEvent;
 
 interface SessionSnapshot {
   collector: ObservedEvent['collector'];
@@ -119,14 +126,14 @@ const SWEEP: CollectOptions = { mode: 'sweep' };
 const WATCH: CollectOptions = { mode: 'watch' };
 
 export interface SweepResult {
-  /** Attempts, Reviews, Planning and Retro sessions that got a new snapshot; an unchanged one is not written again. */
+  /** Attempts, Reviews, Planning and Retro sessions and Walkthroughs that got a new snapshot; an unchanged one is not written again. */
   collected: string[];
   /** Not ended, and no activity for three days. */
   stale: Array<{ attempt: string; ticket: string; lastActivityAt: string }>;
 }
 
 /**
- * Collects every Attempt, Planning session and Retro session that isn't Settled (or every one with `all`), then
+ * Collects every Attempt, Planning session, Retro session and Walkthrough that isn't Settled (or every one with `all`), then
  * lists the open Attempts that have gone quiet. With `repo`, only that Project's are looked at.
  * Claude Code and dsh-tui both have a collector.
  */
@@ -285,14 +292,14 @@ function windowActivity(
 }
 
 /**
- * Collects one Attempt, Planning session or Retro session by id, as the wrapper does right after
+ * Collects one Attempt, Planning session, Retro session or Walkthrough by id, as the wrapper does right after
  * the end menu, or once a session's Harness exits.
  */
 export function collectOne(
   store: EventStore,
   env: NodeJS.ProcessEnv,
   id: string,
-): ObservedEvent | SessionObservedEvent | RetroObservedEvent | null {
+): ObservedEvent | AnySessionObserved | null {
   const projection = project(store.readEvents());
   const attempt = projection.attempts.find((candidate) => candidate.id === id);
   if (attempt !== undefined) {
@@ -312,9 +319,9 @@ export function collectOne(
 function collectSession(
   store: EventStore,
   projection: Projection,
-  session: ProjectedSession | ProjectedRetro,
+  session: AnyRecordedSession,
   env: NodeJS.ProcessEnv,
-): { snapshot: SessionObservedEvent | RetroObservedEvent; written: boolean } | null {
+): { snapshot: AnySessionObserved; written: boolean } | null {
   const harness = session.route?.harness;
   const worktree = session.worktree;
   if ((harness !== 'claude-code' && harness !== 'dsh-tui') || worktree === null) {
@@ -332,8 +339,10 @@ function collectSession(
   const subject =
     session.family === 'retro'
       ? { type: 'retro.observed' as const, retro: session.id }
-      : { type: 'session.observed' as const, session: session.id };
-  const snapshot: SessionObservedEvent | RetroObservedEvent = {
+      : session.family === 'walkthrough'
+        ? { type: 'walkthrough.observed' as const, walkthrough: session.id }
+        : { type: 'session.observed' as const, session: session.id };
+  const snapshot: AnySessionObserved = {
     ...subject,
     collector: { version: COLLECTOR_VERSION, sources: [HARNESS_SOURCE[harness]] },
     transcripts: copyTranscripts(store, activity.files),

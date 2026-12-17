@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
 
-import { DOLLARS_NOTE, graderText, notional, planningText, QUOTA_LABEL, quotaCell as quota, retrosText, usd } from '../../src/report-format.ts';
+import { DOLLARS_NOTE, graderText, notional, planningText, QUOTA_LABEL, quotaCell as quota, retrosText, usd, walkthroughsText } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
 import { ReviewView } from './attempt-forms.tsx';
 import { Button, buttonVariants } from './components/ui/button.tsx';
@@ -86,6 +86,7 @@ export function ReportView({
         <p>{graderText(data.grader, data.priceTable)}</p>
         <p>{planningText(data.planning)}</p>
         <p>{retrosText(data.retros)}</p>
+        <p>{walkthroughsText(data.walkthroughs)}</p>
       </div>
       <Tickets tickets={data.tickets} tier={tier} onTier={onTier} />
       <Maps maps={data.maps} />

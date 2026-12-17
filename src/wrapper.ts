@@ -23,6 +23,7 @@ import {
   isBuildRecord,
   isPlanningRecord,
   isRetroRecord,
+  isWalkthroughRecord,
   ownsTicketWorktree,
   pendingAttemptKey,
   pendingLaunchKey,
@@ -34,6 +35,7 @@ import {
   type PendingRetro,
   type PendingReview,
   type PendingSession,
+  type PendingWalkthrough,
   type PlanningKind,
 } from './pending.js';
 import { project } from './projection.js';
@@ -139,6 +141,12 @@ type SessionStartedEvent = { type: 'session.started'; session: string; kind: Pla
 /** A Retro session starting, over one Retro candidate. It is recorded as a Planning session is. */
 type RetroStartedEvent = { type: 'retro.started'; retro: string; attempt: string } & SessionStart;
 
+/**
+ * A Walkthrough starting, over one Outside PR, with the PR's head commit as it was launched. It is
+ * recorded as a Planning session is, for its usage alone, and is never graded.
+ */
+type WalkthroughStartedEvent = { type: 'walkthrough.started'; walkthrough: string; pr: number; head: string } & SessionStart;
+
 /** What every session recorded for its usage alone says as it starts. */
 interface SessionStart {
   project: { repo: string };
@@ -151,14 +159,15 @@ interface SessionStart {
 }
 
 /**
- * A Planning or Retro session ends when its Harness exits or its tab closes; there is no end menu.
- * A grill or diagnosis still open when an Attempt starts in its worktree is also ended by it,
- * `via: attempt`. Remove anyway on its worktree ends any of them, `via: removed`. The projection
+ * A Planning session, Retro session or Walkthrough ends when its Harness exits or its tab closes;
+ * there is no end menu. A grill or diagnosis still open when an Attempt starts in its worktree is
+ * also ended by it, `via: attempt`. Remove anyway on its worktree ends any of them, `via: removed`. The projection
  * keeps the first end.
  */
 export type SessionEndedEvent = (
   | { type: 'session.ended'; session: string; via: MenulessEnd | 'attempt' | 'removed' }
   | { type: 'retro.ended'; retro: string; via: MenulessEnd | 'removed' }
+  | { type: 'walkthrough.ended'; walkthrough: string; via: MenulessEnd | 'removed' }
 ) & { exitCode: number | null };
 
 /** The binary Orca asks for when it launches each agent. */
@@ -224,6 +233,9 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   }
   if (atPath !== null && isRetroRecord(atPath)) {
     return runRetroLaunch({ ...launchContext, planned: atPath });
+  }
+  if (atPath !== null && isWalkthroughRecord(atPath)) {
+    return runWalkthroughLaunch({ ...launchContext, planned: atPath });
   }
 
   if (worktree.linkedIssue === null) {
@@ -483,15 +495,25 @@ function runRetroLaunch(context: LaunchContext & { planned: PendingRetro }): Pro
   });
 }
 
+/** Records a Walkthrough's start, naming its Outside PR and the head it was launched on, and its end. */
+function runWalkthroughLaunch(context: LaunchContext & { planned: PendingWalkthrough }): Promise<number> {
+  const id = `wlk_${randomUUID()}`;
+  const { pr, head } = context.planned;
+  return runRecordedSession(context, id, {
+    started: (start): WalkthroughStartedEvent => ({ type: 'walkthrough.started', walkthrough: id, pr, head, ...start }),
+    ended: (via, exitCode) => ({ type: 'walkthrough.ended', walkthrough: id, via, exitCode }),
+  });
+}
+
 /**
  * Runs a session recorded for its usage alone: appends its start, runs the planned Route, appends
  * its end when the Harness exits or the tab closes, then collects it. There is no end menu.
  */
 async function runRecordedSession(
-  context: LaunchContext & { planned: PendingSession | PendingRetro },
+  context: LaunchContext & { planned: PendingSession | PendingRetro | PendingWalkthrough },
   id: string,
   events: {
-    started: (start: SessionStart) => SessionStartedEvent | RetroStartedEvent;
+    started: (start: SessionStart) => SessionStartedEvent | RetroStartedEvent | WalkthroughStartedEvent;
     ended: (via: MenulessEnd, exitCode: number | null) => SessionEndedEvent;
   },
 ): Promise<number> {
@@ -502,7 +524,7 @@ async function runRecordedSession(
   store.append(
     events.started({
       project: planned.project,
-      issue: planned.issue,
+      issue: 'issue' in planned ? planned.issue : null,
       worktree: resolve(cwd),
       launch: prepared.launch,
       route: withVersion(planned.route, harness, prepared.harnessVersion),
@@ -523,7 +545,7 @@ async function runRecordedSession(
 }
 
 /**
- * Runs a Harness that has no end menu (a Review, a Planning session or a Retro session), recording its end once:
+ * Runs a Harness that has no end menu (a Review, a Planning session, a Retro session or a Walkthrough), recording its end once:
  * on exit, or on SIGHUP when the tab closes. `afterEnd` then runs either way, once the Harness is
  * gone or told to go.
  */

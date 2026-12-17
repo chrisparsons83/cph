@@ -42,8 +42,8 @@ export function useInvalidateAfterAction() {
 
 /**
  * Keeps the page caught up by itself: when the store's revision moves (new snapshots, or work
- * that started or stopped being Finished), the board, the Ticket and every read of Attempts (In
- * flight, Recent, the report) are read again.
+ * that started or stopped being Finished), the board, the Ticket, the PRs page and every read of
+ * Attempts (In flight, Recent, the report) are read again.
  */
 export function useLiveUpdates() {
   const queryClient = useQueryClient();
@@ -58,6 +58,8 @@ export function useLiveUpdates() {
       attempts();
       void queryClient.invalidateQueries({ queryKey: ['board'] });
       void queryClient.invalidateQueries({ queryKey: ['ticket'] });
+      // A Walkthrough that ended may have posted a review; the server reads GitHub again for it.
+      void queryClient.invalidateQueries({ queryKey: ['prs'] });
     }
     seen.current = revision;
   }, [revision]);

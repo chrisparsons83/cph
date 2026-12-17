@@ -137,12 +137,19 @@ function launchInIssueWorktree(
 /**
  * A fresh worktree with no issue and no agent, named `<prefix>-<timestamp>`, for a session keyed by
  * its path. Answers with that path; `command` is what to start by hand if Orca doesn't say it.
+ * `extra` is more `orca worktree create` flags: a Walkthrough's PR link, base and setup policy.
  */
-export function createUnlinkedWorktree(project: Project, prefix: string, command: string, options: PlanningOptions): string {
+export function createUnlinkedWorktree(
+  project: Project,
+  prefix: string,
+  command: string,
+  options: PlanningOptions,
+  extra: readonly string[] = [],
+): string {
   requireFirstCommit(project.repo, project.path, options.env, NotPlannable);
   const created = runCommand(
     orcaCommand(options.env),
-    [...worktreeCreateArgs(project, `${prefix}-${timestamp(new Date())}`), '--json'],
+    [...worktreeCreateArgs(project, `${prefix}-${timestamp(new Date())}`), ...extra, '--json'],
     { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
   );
   const root = record(parseJsonOutput(created.stdout, 'orca worktree create'));
@@ -158,7 +165,7 @@ function worktreeCreateArgs(project: Project, name: string): string[] {
   return ['worktree', 'create', '--repo', `id:${project.id}`, '--activate', '--no-parent', '--name', name];
 }
 
-/** `YYYYMMDD-HHMMSS` in UTC, which keeps the names of one issue's Retro worktrees apart. */
+/** `YYYYMMDD-HHMMSS` in UTC, which keeps the names of one issue's Retro worktrees, or one PR's Walkthrough worktrees, apart. */
 function timestamp(now: Date): string {
   return now.toISOString().slice(0, 19).replaceAll('-', '').replaceAll(':', '').replace('T', '-');
 }

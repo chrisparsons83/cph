@@ -30,6 +30,7 @@ test('the Report view shows Needs you, the Tier table with Off-Ladder below a di
     'Grader: agreed on 3 of 4 (75%)',
     'Planning: 2 sessions (1 grill, 1 triage)',
     'Retros: 1 session · 3,000 tokens · ~7d quota 0.5% · ~$0.75 notional',
+    'Walkthroughs: 2 sessions · 4,000 tokens · ~7d quota 1.0% · ~$1.50 notional',
   ]) {
     assert.ok(text.includes(expected), `the Report shows "${expected}"; page text: ${text}`);
   }

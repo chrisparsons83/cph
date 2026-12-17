@@ -55,6 +55,7 @@ export function report(days: number) {
     grader: { compared: 4, agreed: 3, agreementRate: 0.75, runs: 4, notionalCostUSD: 0.4, sevenDayPct: 1.5 },
     planning: { sessions: 2, byKind: { grill: 1, triage: 1, wayfinder: 0, diagnose: 0 }, tokens: 12000, notionalCostUSD: 1.25, sevenDayPct: null },
     retros: { sessions: 1, tokens: 3000, notionalCostUSD: 0.75, sevenDayPct: 0.5 },
+    walkthroughs: { sessions: 2, tokens: 4000, notionalCostUSD: 1.5, sevenDayPct: 1 },
     tiers: [
       row('flash-high', 'deepseek-flash', { attempts: 1, escalated: 1, failed: 1, deepseekUSD: 1.2 }),
       row('sonnet-high', 'claude-sonnet-5-5', {
@@ -289,6 +290,47 @@ export const DETAIL_1 = detail(1, 'Odd crash', 'planning', { labels: ['needs-tri
 /** A Wayfinder ticket the board lists under its map, so it has no card of its own. */
 export const DETAIL_14 = detail(14, 'Pick a storage format', 'planning', { labels: ['wayfinder'], onBoard: true, map: 5 });
 
+/** One Outside PR as /api/prs answers. */
+export function outsidePr(number: number, group: string, patch: Record<string, unknown> = {}) {
+  return {
+    repo: 'acme/widgets',
+    number,
+    title: `Their change ${number}`,
+    url: `https://github.com/acme/widgets/pull/${number}`,
+    author: 'teammate',
+    bot: false,
+    draft: false,
+    additions: 12,
+    deletions: 3,
+    ci: 'SUCCESS',
+    updatedAt: '2026-11-21T10:00:00.000Z',
+    headRef: `feature-${number}`,
+    head: 'f'.repeat(40),
+    fork: false,
+    requested: false,
+    draftReview: false,
+    verdict: null,
+    reviewed: false,
+    group,
+    reviewing: false,
+    ...patch,
+  };
+}
+
+/** What /api/prs answers: two to review (one requested, one a fork I'm already reviewing), one waiting, one bot. */
+export const PRS_PAGE = {
+  prs: [
+    outsidePr(71, 'needs-review', { requested: true, draftReview: true }),
+    outsidePr(72, 'needs-review', { fork: true, reviewing: true, reviewed: true, verdict: 'CHANGES_REQUESTED' }),
+    outsidePr(73, 'waiting', { reviewed: true, verdict: 'APPROVED' }),
+    outsidePr(74, 'drafts-and-bots', { bot: true, author: 'dependabot' }),
+  ],
+  counts: { 'needs-review': 2, waiting: 1, 'drafts-and-bots': 1 },
+  total: 4,
+  readAt: '2026-11-21T10:00:00.000Z',
+  kept: [{ repo: 'acme/widgets', pr: 70, path: '/worktrees/walkthrough-70', reason: 'uncommitted changes' }],
+};
+
 export const STUB_API: Record<string, unknown> = {
   '/api/pick?repo=acme%2Fwidgets&issue=6': stubPick(null, null, { name: 'sonnet-high', route: SONNET }),
   '/api/pick?repo=acme%2Fwidgets&issue=6&size=s': stubPick('S', null, { name: 'sonnet-high', route: SONNET }),
@@ -457,6 +499,7 @@ export const STUB_API: Record<string, unknown> = {
     pick: { name: 'opus-medium', route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' } },
     ladder: LADDER,
   },
+  '/api/prs': PRS_PAGE,
   '/api/board?repo=acme%2Fwidgets': board(null),
   '/api/board?repo=acme%2Fgadgets': { repo: 'acme/gadgets', asOf: null, tickets: [], containers: [], keptWorktrees: [] },
   '/api/ticket?repo=acme%2Fwidgets&issue=50': DETAIL_50,
