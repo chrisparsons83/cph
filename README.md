@@ -682,8 +682,8 @@ to `main`.
 
 Both test suites run through `scripts/capped 3G -- <cmd…>`, which puts the run in a 3G scope inside
 `cph.slice` (or warns and runs it directly without systemd), with a 15-second per-test timeout. The
-web tests register happy-dom through `web/test/dom.ts`, which keeps a failing assert on a DOM node
-short: unpatched, Node prints and diffs the whole document, which can grow by gigabytes.
+page tests register happy-dom through `web/test/helpers/page.ts`, which keeps a failing assert on a
+DOM node short: unpatched, Node prints and diffs the whole document, which can grow by gigabytes.
 
 The front end (`web/`, Vite + React with TanStack Router and Query) builds into `dist/web`,
 which `cph ui` serves. For front-end work, `pnpm dev` runs `cph ui --dev` from source: Vite serves
@@ -703,6 +703,8 @@ on the `dsh-tui` stub. Collection tests write real-shaped session logs: plain JS
 Code and multi-frame zstd for dsh.
 
 The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
-store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end gets only
-a smoke test (it builds, and renders against a stub API in happy-dom) and a palette test, which
-reads `web/src/styles.css` and checks both themes' colour tokens for contrast and palette hue.
+store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end has one test
+file per page under `web/test/`, plus `app.test.tsx` for the header and app-wide behaviour, sharing
+fixtures and page helpers in `web/test/helpers/` (the tests build the page and render it against a
+stub API in happy-dom). A palette test reads `web/src/styles.css` and checks both themes' colour
+tokens for contrast and palette hue.

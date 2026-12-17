@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 import { after, before, test } from 'node:test';
 
-import { registerDom, unregisterDom } from './dom.ts';
+import { registerDom, unregisterDom } from './helpers/page.ts';
 
 before(() => {
   registerDom();
