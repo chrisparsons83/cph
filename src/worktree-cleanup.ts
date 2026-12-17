@@ -314,8 +314,10 @@ function removeWalkthroughUnlessKept(
   let removed: string;
   try {
     prs.ensure(candidate.repo, candidate.prs);
-    const head = prs.get(candidate.repo, candidate.pr!)?.head ?? walkthroughHead(store, candidate);
-    const reason = walkthroughKeepReason(candidate, head, env);
+    // The PR's commits are its head now and each head a Walkthrough here was launched on: after a
+    // force-push the worktree still sits on the old head, which is the PR's work, not the human's.
+    const heads = [prs.get(candidate.repo, candidate.pr!)?.head ?? null, ...launchedHeads(store, candidate)];
+    const reason = walkthroughKeepReason(candidate, heads, env);
     if (reason !== null) {
       return reason;
     }
@@ -327,12 +329,11 @@ function removeWalkthroughUnlessKept(
   return null;
 }
 
-/** The head the newest Walkthrough in the worktree was launched on, when GitHub gave none. */
-function walkthroughHead(store: EventStore, candidate: Candidate): string | null {
-  const here = project(store.readEvents()).walkthroughs.filter(
-    (walkthrough) => walkthrough.worktree !== null && samePath(walkthrough.worktree, candidate.path),
-  );
-  return here.at(-1)?.head ?? null;
+/** The PR heads the Walkthroughs in the worktree were launched on. */
+function launchedHeads(store: EventStore, candidate: Candidate): Array<string | null> {
+  return project(store.readEvents())
+    .walkthroughs.filter((walkthrough) => walkthrough.worktree !== null && samePath(walkthrough.worktree, candidate.path))
+    .map((walkthrough) => walkthrough.head);
 }
 
 /**
@@ -688,7 +689,7 @@ function keepReason(candidate: Candidate, env: NodeJS.ProcessEnv, prs: PrBatch):
 }
 
 /** Why removing a Walkthrough's worktree could lose work, or null when it can't. */
-function walkthroughKeepReason(candidate: Candidate, head: string | null, env: NodeJS.ProcessEnv): string | null {
+function walkthroughKeepReason(candidate: Candidate, heads: ReadonlyArray<string | null>, env: NodeJS.ProcessEnv): string | null {
   const { path, row } = candidate;
   const status = runCommand('git', ['status', '--porcelain'], { cwd: path, env });
   if (status.stdout.trim() !== '') {
@@ -700,7 +701,7 @@ function walkthroughKeepReason(candidate: Candidate, head: string | null, env: N
   }
   const tips = [
     tryRunCommand('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'], { cwd: path, env })?.stdout.trim(),
-    head,
+    ...heads,
   ].filter((tip): tip is string => typeof tip === 'string' && tip !== '');
   for (const ref of refs) {
     const contained = tips.some(

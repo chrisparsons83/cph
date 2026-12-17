@@ -310,15 +310,20 @@ test("a Walkthrough's usage is on the Walkthroughs line, never in Grades, Ticket
 });
 
 /** A Walkthrough worktree of `number`, recorded by a Walkthrough that started (and ended unless `open`) there. */
-function walkthroughWorktree(fixture: Fixture, number: number, name: string, options: { open?: boolean; minutesAgo?: number } = {}): string {
+function walkthroughWorktree(
+  fixture: Fixture,
+  number: number,
+  name: string,
+  options: { open?: boolean; minutesAgo?: number; head?: string } = {},
+): string {
   const { env } = fixture;
   const path = join(env.root, name);
-  git(env.worktree, 'worktree', 'add', '-q', '-b', `wt-${name}`, path, 'origin/main');
+  git(env.worktree, 'worktree', 'add', '-q', '-b', `wt-${name}`, path, options.head ?? 'origin/main');
   const id = `wlk_${name}`;
   append(env, 'walkthrough.started', ago(options.minutesAgo ?? 60), {
     walkthrough: id,
     pr: number,
-    head: 'f'.repeat(40),
+    head: options.head ?? 'f'.repeat(40),
     project: { repo: 'acme/widgets' },
     issue: null,
     worktree: path,
@@ -432,4 +437,20 @@ test('Remove anyway ends the open Walkthrough there and forces the worktree out'
   const event = env.events().find((candidate) => candidate['type'] === 'worktree.removed');
   assert.deepEqual([event?.['pr'], event?.['forced'], event?.['branchDeleted']], [15, true, true]);
   assert.deepEqual((await page(server)).kept, []);
+});
+
+test("a Walkthrough worktree left on the PR's old head after a force-push is still removed, as the PR's work", async (t) => {
+  const fixture = setup(t);
+  const { env } = fixture;
+  // Launched on feature-7's head, which is on neither the default branch nor the PR's head now.
+  const forcePushed = walkthroughWorktree(fixture, 7, 'force-pushed', { head: fixture.featureHead });
+  listWorktrees(fixture, [forcePushed]);
+  env.setPrs([{ number: 7, url: 'https://github.com/acme/widgets/pull/7', state: 'MERGED', headRefOid: 'e'.repeat(40), commits: [] }]);
+  const server = await ui(t, env);
+
+  const refreshed = await server.postJson('api/prs/refresh', {});
+
+  assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+  assert.deepEqual(removedPaths(env), [forcePushed]);
+  assert.deepEqual((refreshed.body as Page).kept, []);
 });
