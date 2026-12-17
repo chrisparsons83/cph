@@ -3,12 +3,10 @@ import { test } from 'node:test';
 
 import { DETAIL_61, STAGE_BUTTONS, STUB_API, board, detail } from './helpers/fixtures.ts';
 import { attemptButton, button, buttons, choose, chooseAction, chooseAttemptAction, control, fetched, found, labelled, offered, pickStage, posted, press, renderProject, renderTicket, reread, until, usePage, waitForText } from './helpers/page.ts';
+import type { GradingState } from './helpers/page.ts';
 
 /** What /api/grading answers; POST /api/grade starts a run and a test ends it. */
-let grading: { running: { attempt: string | null; attempts: number } | null; failed: { attempt: string | null; message: string } | null } = {
-  running: null,
-  failed: null,
-};
+let grading: GradingState = { running: null, failed: null };
 
 usePage({ grading: { get: () => grading, set: (value) => { grading = value; } } });
 

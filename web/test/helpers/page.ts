@@ -100,7 +100,7 @@ patch(assert as unknown as Record<string, unknown>, false);
 patch(assert.strict as unknown as Record<string, unknown>, true);
 syncBuiltinESMExports();
 
-interface GradingState {
+export interface GradingState {
   running: { attempt: string | null; attempts: number } | null;
   failed: { attempt: string | null; message: string } | null;
 }
@@ -115,7 +115,7 @@ export interface PageState {
   revision?: () => string;
 }
 
-const DEFAULT_GITHUB_STATUS: GithubStatus = { calls: 12, remaining: 3400, limit: 5000, resetAt: null, blockedUntil: null };
+export const DEFAULT_GITHUB_STATUS: GithubStatus = { calls: 12, remaining: 3400, limit: 5000, resetAt: null, blockedUntil: null };
 let defaultGrading: GradingState = { running: null, failed: null };
 
 /** Bodies the page POSTed, in order. */

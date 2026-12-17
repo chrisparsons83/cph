@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { attemptButton, attemptMenu, buttons, chips, choose, chooseAction, chooseAttemptAction, control, fetched, found, menuItem, menuItems, pickStage, posted, press, renderAt, renderProject, reread, resize, until, usePage, waitForText } from './helpers/page.ts';
+import type { GradingState } from './helpers/page.ts';
 
 /** What /api/grading answers; POST /api/grade starts a run and a test ends it. */
-let grading: { running: { attempt: string | null; attempts: number } | null; failed: { attempt: string | null; message: string } | null } = {
-  running: null,
-  failed: null,
-};
+let grading: GradingState = { running: null, failed: null };
 
 usePage({ grading: { get: () => grading, set: (value) => { grading = value; } } });
 

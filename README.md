@@ -704,6 +704,7 @@ Code and multi-frame zstd for dsh.
 
 The page's JSON API is tested over HTTP against a running `cph ui`, with the same temporary
 store and stubs (plus a stub `orca-ide repo list` and `gh issue list`). The front end has one test
-file per page under `web/test/`, sharing fixtures and page helpers in `web/test/helpers/` (the tests
-build the page and render it against a stub API in happy-dom). A palette test reads
-`web/src/styles.css` and checks both themes' colour tokens for contrast and palette hue.
+file per page under `web/test/`, plus `app.test.tsx` for the header and app-wide behaviour, sharing
+fixtures and page helpers in `web/test/helpers/` (the tests build the page and render it against a
+stub API in happy-dom). A palette test reads `web/src/styles.css` and checks both themes' colour
+tokens for contrast and palette hue.
