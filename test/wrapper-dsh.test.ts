@@ -116,7 +116,7 @@ test('a Claude Tier starts Claude Code even when Orca went through the dsh wrapp
   assert.ok(launch);
   assert.deepEqual(launch.argv, [
     '--model',
-    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
     '--effort',
     'high',
     '--session-id',
@@ -129,7 +129,7 @@ test('a Claude Tier starts Claude Code even when Orca went through the dsh wrapp
   assert.deepEqual(event.route, {
     harness: 'claude-code',
     harnessVersion: '2.1.328',
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
     effort: 'high',
   });
   assert.deepEqual(env.logs('dsh-tui'), [], 'a planned Claude Tier never starts dsh-tui');
@@ -152,7 +152,7 @@ test('a Claude Tier still gets its prompt when a dsh invocation carries --prefil
   assert.ok(launch);
   assert.deepEqual(launch.argv, [
     '--model',
-    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
     '--effort',
     'high',
     '--session-id',

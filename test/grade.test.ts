@@ -101,7 +101,7 @@ test('cph grade writes one Grader verdict per gradable Attempt and one grader.ru
   for (const call of calls) {
     const flag = (name: string): string | undefined => call.argv[call.argv.indexOf(name) + 1];
     assert.ok(call.argv.includes('-p'));
-    assert.equal(flag('--model'), 'claude-sonnet-5-5');
+    assert.equal(flag('--model'), 'claude-sonnet-5-6');
     assert.equal(flag('--effort'), 'medium');
     assert.equal(flag('--output-format'), 'json');
     const schema = JSON.parse(flag('--json-schema') ?? '{}') as { properties: Record<string, unknown> };
@@ -129,7 +129,7 @@ test('cph grade writes one Grader verdict per gradable Attempt and one grader.ru
     assert.match(String(verdict['transcriptSha256']), /^[0-9a-f]{64}$/);
   }
 
-  assert.deepEqual(run[0]?.['route'], { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' });
+  assert.deepEqual(run[0]?.['route'], { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'medium' });
   assert.equal(run[0]?.['promptVersion'], 1);
   assert.deepEqual(run[0]?.['attempts'], ['att_esc', 'att_aband']);
   assert.ok(Math.abs(Number(run[0]?.['notionalCostUSD']) - 0.05) < 1e-9);

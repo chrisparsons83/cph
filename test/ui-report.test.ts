@@ -78,7 +78,7 @@ test('the report API returns the report model over the last 7 days, or the days 
   const report = week.body as ReportBody;
 
   assert.equal(report.window.days, 7);
-  assert.equal(report.ladderVersion, 1);
+  assert.equal(report.ladderVersion, 2);
   assert.deepEqual(report.needsYou.map((item) => [item.reason, item.attempt]), [
     ['unmarked', 'att_tab'],
     ['review', 'att_old'],

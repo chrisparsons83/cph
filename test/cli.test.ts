@@ -25,12 +25,12 @@ interface ConfigFile {
 const EXPECTED_TIERS: LadderTier[] = [
   { name: 'flash-high', harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' },
   { name: 'haiku-high', harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' },
-  { name: 'sonnet-high', harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
-  { name: 'opus-medium', harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
-  { name: 'opus-high', harness: 'claude-code', model: 'claude-opus-5-5', effort: 'high' },
+  { name: 'sonnet-high', harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
+  { name: 'opus-medium', harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' },
+  { name: 'opus-high', harness: 'claude-code', model: 'claude-opus-5-6', effort: 'high' },
 ];
 
-test('cph config holds Ladder v1 and the Size x Verifiable table under one version', async (t) => {
+test('cph config holds Ladder v2 and the Size x Verifiable table under one version', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
 
@@ -38,7 +38,7 @@ test('cph config holds Ladder v1 and the Size x Verifiable table under one versi
   assert.equal(result.code, 0, result.output);
 
   const config = JSON.parse(result.output) as ConfigFile;
-  assert.equal(config.version, 1);
+  assert.equal(config.version, 2);
   assert.deepEqual(config.ladder, EXPECTED_TIERS);
   assert.deepEqual(config.rules, {
     'S:yes': 'flash-high',
@@ -49,10 +49,10 @@ test('cph config holds Ladder v1 and the Size x Verifiable table under one versi
     'L:no': 'opus-medium',
     unscored: 'sonnet-high',
   });
-  assert.equal(config.grader.model, 'claude-sonnet-5-5');
+  assert.equal(config.grader.model, 'claude-sonnet-5-6');
   assert.deepEqual(config.planning, {
     harness: 'claude-code',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'medium',
   });
   assert.ok(!Object.values(config.rules).includes('opus-high'));

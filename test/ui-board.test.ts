@@ -5,7 +5,7 @@ import { createTestEnv, type TestEnv, type UiServer } from './helpers/harness.js
 
 const DAY = 24 * 60 * 60 * 1000;
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
-const SONNET_PICK = { name: 'sonnet-high', route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' } };
+const SONNET_PICK = { name: 'sonnet-high', route: { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' } };
 const OPUS = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-opus-5-5', effort: 'medium' };
 
 let seq = 0;

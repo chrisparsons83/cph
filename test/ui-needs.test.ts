@@ -252,7 +252,7 @@ test('Skip is refused for an Attempt that is no Retro candidate, or no longer on
   assert.equal(env.events().filter((event) => event['type'] === 'retro.skipped').length, 1);
 });
 
-const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
+const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' };
 
 function addProject(env: TestEnv): void {
   env.setRepos([

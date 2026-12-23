@@ -44,7 +44,7 @@ test('cph start routes from labels and asks Orca for a Claude worktree with the 
   assert.equal(launch['prompt'], '/implement 42');
   assert.deepEqual(launch['route'], CLAUDE_HAIKU);
   assert.equal(launch['tier'], 'haiku-high');
-  assert.equal(launch['ladderVersion'], 1);
+  assert.equal(launch['ladderVersion'], 2);
   assert.deepEqual(launch['router'], {
     size: 'M',
     verifiable: true,
@@ -98,7 +98,7 @@ test('cph start then the wrapper launches the planned Route, logs its kind and d
   assert.deepEqual(started['ticket'], { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' });
   assert.deepEqual(started['route'], { ...CLAUDE_HAIKU, harnessVersion: '2.1.328' });
   assert.equal(started['tier'], 'haiku-high');
-  assert.equal(started['ladderVersion'], 1);
+  assert.equal(started['ladderVersion'], 2);
   assert.deepEqual(started['router'], {
     size: 'M',
     verifiable: true,
@@ -144,7 +144,7 @@ test('--size and --verifiable beat the labels and are recorded with source flag'
   const launch = pending(env);
   assert.deepEqual(launch['route'], {
     harness: 'claude-code',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'medium',
   });
   assert.equal(launch['tier'], 'opus-medium');
@@ -154,7 +154,7 @@ test('--size and --verifiable beat the labels and are recorded with source flag'
     source: 'flag',
     pick: {
       tier: 'opus-medium',
-      route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
+      route: { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' },
     },
   });
 });
@@ -192,7 +192,7 @@ test('--tier logs the override, keeps the Router pick, and the wrapper launches 
   assert.equal(launch['note'], 'the customer is watching');
   assert.deepEqual(launch['route'], {
     harness: 'claude-code',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'high',
   });
   assert.equal((launch['router'] as { pick: { tier: string } }).pick.tier, 'haiku-high');
@@ -210,7 +210,7 @@ test('--tier logs the override, keeps the Router pick, and the wrapper launches 
   assert.equal(started['overrideNote'], 'the customer is watching');
   assert.deepEqual(started['route'], {
     harness: 'claude-code',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     effort: 'high',
     harnessVersion: '2.1.328',
   });
@@ -278,19 +278,19 @@ test('the rule table picks every starting Tier and never Opus-high', async (t) =
       name: 'M, verifiable no',
       labels: ['size:m', 'verifiable:no'],
       tier: 'sonnet-high',
-      route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+      route: { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
     },
     {
       name: 'L, verifiable yes',
       labels: ['size:l', 'verifiable:yes'],
       tier: 'sonnet-high',
-      route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+      route: { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
     },
     {
       name: 'L, verifiable no',
       labels: ['size:l', 'verifiable:no'],
       tier: 'opus-medium',
-      route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
+      route: { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' },
     },
   ];
 
@@ -331,7 +331,7 @@ test('an unscored Ticket starts on the default Tier and is tagged unscored', asy
     source: 'default',
     pick: {
       tier: 'sonnet-high',
-      route: { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' },
+      route: { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' },
     },
   });
 });
