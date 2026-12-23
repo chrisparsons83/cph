@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
-const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
+const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' };
 const FLASH = { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' };
 
 function withWidgetsProject(env: TestEnv): void {

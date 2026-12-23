@@ -117,7 +117,7 @@ test('cph report --json gives the window, Ladder version, Needs you and Tier row
   const report = JSON.parse(result.output) as ReportModel;
 
   assert.equal(report.window.days, 7);
-  assert.equal(report.ladderVersion, 1);
+  assert.equal(report.ladderVersion, 2);
   const unmarked = report.needsYou.filter((item) => item.reason === 'unmarked');
   assert.deepEqual(unmarked.map((item) => [item.attempt, item.ticket, item.command]), [
     ['att_tab', 'acme/widgets#4', 'cph mark att_tab --reason <done|escalated|abandoned>'],
@@ -213,7 +213,7 @@ test('cph report prints Needs you, then the Tier table with Off-Ladder rows belo
   const text = result.output;
 
   assert.match(text, /last 7 days/);
-  assert.match(text, /Ladder v1/);
+  assert.match(text, /Ladder v2/);
   assert.match(text, /cph mark att_tab --reason <done\|escalated\|abandoned>/);
 
   const table = text.indexOf('\nTier ');

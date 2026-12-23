@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
-const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
+const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' };
 
 function orcaCalls(env: TestEnv, command: string, sub: string): StubCall[] {
   return env.logs('orca-ide').filter((call) => call.argv[0] === command && call.argv[1] === sub);
@@ -110,7 +110,7 @@ test('the wrapper records a Planning session, runs the Planning Route and ends i
   assert.equal(env.events().filter((event) => event['type'] === 'attempt.started').length, 0, 'a Planning session is not an Attempt');
 
   const argv = claudeLaunches(env)[0]?.argv ?? [];
-  assert.equal(argv[argv.indexOf('--model') + 1], 'claude-opus-5-5');
+  assert.equal(argv[argv.indexOf('--model') + 1], 'claude-opus-5-6');
   assert.equal(argv[argv.indexOf('--effort') + 1], 'medium');
   assert.equal(argv[argv.indexOf('--prefill') + 1], '/triage 7');
 

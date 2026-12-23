@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, type StubCall, type TestEnv, type UiServer } from './helpers/harness.js';
 
-const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
+const PLANNING = { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' };
 const MINUTE = 60 * 1000;
 
 let seq = 0;

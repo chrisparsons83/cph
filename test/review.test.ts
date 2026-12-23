@@ -3,8 +3,8 @@ import { test } from 'node:test';
 
 import { createTestEnv, type StubCall, type TestEnv } from './helpers/harness.js';
 
-const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-5', effort: 'high' };
-const OPUS_MEDIUM = { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' };
+const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' };
+const OPUS_MEDIUM = { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'medium' };
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
 
 let clock = Date.now() - 60 * 60 * 1000;
@@ -307,7 +307,7 @@ test('the wrapper records a Review linked to its Attempt, runs its Route and end
   const launches = claudeLaunches(env).slice(before);
   assert.equal(launches.length, 1);
   const argv = launches[0]!.argv;
-  assert.equal(argv[argv.indexOf('--model') + 1], 'claude-opus-5-5');
+  assert.equal(argv[argv.indexOf('--model') + 1], 'claude-opus-5-6');
   assert.equal(argv[argv.indexOf('--effort') + 1], 'medium');
   assert.equal(argv[argv.indexOf('--prefill') + 1], '/review 42');
 

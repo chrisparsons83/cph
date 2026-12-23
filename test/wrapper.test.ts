@@ -98,7 +98,7 @@ test('a TTY launch with a pending-launch record starts Claude on the planned Rou
     effort: 'high',
   });
   assert.equal(event.tier, 'haiku-high');
-  assert.equal(event.ladderVersion, 1);
+  assert.equal(event.ladderVersion, 2);
   assert.deepEqual(event.router, {
     size: 'M',
     verifiable: true,
@@ -340,7 +340,7 @@ test('the wrapper runs the planned Route instead of routing the labels again', a
   assert.ok(launch);
   assert.deepEqual(launch.argv.slice(0, 4), [
     '--model',
-    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
     '--effort',
     'high',
   ]);
