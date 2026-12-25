@@ -11,3 +11,4 @@
 - Once a Review starts, the Attempt's transcript window and commits stop. Later Follow-up turns and Hand commits count against the Review.
 - An Attempt can have at most one Review, and only while it is done but not yet Settled.
 - A Review also applies the judgement calls it is confident in, in a second commit, and the Review result records how many it applied beside how many it raised.
+- The Review result counts Defects apart from the other fixes, because wrong work is evidence about the Attempt's Route and a broken rule is usually evidence of a missing check. Reviews from before this was recorded have no Defect count, which is unknown and not zero.

@@ -323,6 +323,9 @@ interface ReviewReport extends Omit<ReportModel, 'needsYou'> {
     avgFixed: number | null;
     avgJudgementCalls: number | null;
     avgApplied: number | null;
+    defectsKnown: number;
+    avgDefects: number | null;
+    defectShare: number | null;
   }>;
   reviewGrades: Array<{
     name: string;
@@ -352,13 +355,38 @@ test('cph report groups Review results by the Attempt\'s Tier and Review Grades 
 
   const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReviewReport;
   assert.deepEqual(report.reviewResults, [
-    { name: 'sonnet-high', reviewed: 3, withResult: 2, avgFixed: 2, avgJudgementCalls: 2.5, avgApplied: 1 },
-    { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null, avgApplied: null },
+    { name: 'sonnet-high', reviewed: 3, withResult: 2, avgFixed: 2, avgJudgementCalls: 2.5, avgApplied: 1, defectsKnown: 0, avgDefects: null, defectShare: null },
+    { name: 'opus-medium', reviewed: 1, withResult: 0, avgFixed: null, avgJudgementCalls: null, avgApplied: null, defectsKnown: 0, avgDefects: null, defectShare: null },
   ]);
   assert.deepEqual(report.reviewGrades, [
     { name: 'flash-high', reviews: 1, clean: 1, assisted: 0, failed: 0, ungraded: 0, overrides: 1, sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 },
     { name: 'opus-high', reviews: 3, clean: 1, assisted: 1, failed: 0, ungraded: 1, overrides: 0, sevenDayPct: null, sevenDayMeasured: 0, deepseekUSD: 0, notionalCostUSD: 0, unpricedTokens: 0 },
   ]);
+});
+
+test('cph report averages Defects, and shares Attempts with one, over only the Reviews with a known count', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const opusHigh = { tier: 'opus-high', route: OPUS };
+  const said = (defects: string) => `${defects}Judgement calls applied: 0\nReview result: fixed 3, judgement calls 0`;
+  reviewed(env, { attempt: 'att_a', issue: 1, review: opusHigh, said: said('Defects fixed: 3\n') });
+  reviewed(env, { attempt: 'att_b', issue: 2, review: opusHigh, said: said('Defects fixed: 0\n') });
+  reviewed(env, { attempt: 'att_c', issue: 3, review: opusHigh, said: said('') });
+  reviewed(env, { attempt: 'att_d', issue: 4, route: OPUS, tier: 'opus-medium', review: opusHigh, said: said('') });
+
+  const report = JSON.parse((await env.runCli(['report', '--json'])).output) as ReviewReport;
+  assert.deepEqual(
+    report.reviewResults.map((row) => [row.name, row.withResult, row.defectsKnown, row.avgDefects, row.defectShare]),
+    [
+      ['sonnet-high', 3, 2, 1.5, 0.5],
+      ['opus-medium', 1, 0, null, null],
+    ],
+  );
+
+  const text = (await env.runCli(['report'])).output;
+  assert.match(text, /Tier +Reviewed +w\/ result +avg fixed +avg judgement +avg applied +avg Defects +with a Defect\n/);
+  assert.match(text, /^sonnet-high +3 +3 +3\.0 +0\.0 +0\.0 +1\.5 +50% of 2$/m);
+  assert.match(text, /^opus-medium +1 +1 +3\.0 +0\.0 +0\.0 +– +–$/m);
 });
 
 test('cph report gives Review Grades the same cost columns as the Attempt Tier table', async (t) => {

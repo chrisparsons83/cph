@@ -141,7 +141,7 @@ export const REVIEW_50 = {
   endedAt: '2026-11-22T10:12:00.000Z',
   elapsedMs: 12 * 60_000,
   grade: 'assisted',
-  result: { fixed: 2, judgementCalls: 3, applied: 1 },
+  result: { fixed: 2, judgementCalls: 3, applied: 1, defects: 1 },
   finished: false,
 };
 

@@ -332,6 +332,10 @@ function UngradedLine({ attempt }: { attempt: string }) {
   return <GradeLine grading={grading} attempt={attempt} text={<span className="muted">No Grader verdict yet</span>} />;
 }
 
+function defectsText(defects: number | null): string {
+  return `${defects ?? '–'} Defect${defects === 1 ? '' : 's'}`;
+}
+
 /** The Review's own record, beside the Attempt's Grade and never blended into it. */
 function ReviewLine({ review }: { review: TicketReview }) {
   const { result } = review;
@@ -354,7 +358,7 @@ function ReviewLine({ review }: { review: TicketReview }) {
       {result !== null && (
         <span>
           {' '}
-          · fixed {result.fixed} · {result.judgementCalls} judgement call{result.judgementCalls === 1 ? '' : 's'}
+          · fixed {result.fixed} ({defectsText(result.defects)}) · {result.judgementCalls} judgement call{result.judgementCalls === 1 ? '' : 's'}
           {result.applied !== null && ` · applied ${result.applied}`}
         </span>
       )}

@@ -138,6 +138,11 @@ export interface ReviewResultRow {
   avgJudgementCalls: number | null;
   /** Averaged only over the results that recorded `applied`. */
   avgApplied: number | null;
+  /** Of the results, those with a known Defect count; the two figures below are over these. */
+  defectsKnown: number;
+  avgDefects: number | null;
+  /** The share of those, from 0 to 1, with at least one Defect. */
+  defectShare: number | null;
 }
 
 /** Review Grades for the Reviews that ran on one Tier, with what those Reviews cost. */
@@ -482,14 +487,20 @@ function reviewResultRows(attempts: readonly ProjectedAttempt[], config: Config)
     if (attempt.review.reviewResult !== null) group.results.push(attempt.review.reviewResult);
     groups.set(name, group);
   }
-  return inLadderOrder(groups, config).map(([name, group]) => ({
-    name,
-    reviewed: group.reviewed,
-    withResult: group.results.length,
-    avgFixed: average(group.results.map((result) => result.fixed)),
-    avgJudgementCalls: average(group.results.map((result) => result.judgementCalls)),
-    avgApplied: average(group.results.flatMap((result) => (result.applied === null ? [] : [result.applied]))),
-  }));
+  return inLadderOrder(groups, config).map(([name, group]) => {
+    const defects = group.results.flatMap((result) => (result.defects === null ? [] : [result.defects]));
+    return {
+      name,
+      reviewed: group.reviewed,
+      withResult: group.results.length,
+      avgFixed: average(group.results.map((result) => result.fixed)),
+      avgJudgementCalls: average(group.results.map((result) => result.judgementCalls)),
+      avgApplied: average(group.results.flatMap((result) => (result.applied === null ? [] : [result.applied]))),
+      defectsKnown: defects.length,
+      avgDefects: average(defects),
+      defectShare: average(defects.map((count) => (count > 0 ? 1 : 0))),
+    };
+  });
 }
 
 /** Reviews started in the window, grouped by the Review's Tier, in Ladder order. */
@@ -699,7 +710,7 @@ export function renderReport(report: ReportModel): string {
       '',
       "Review results by the Attempt's Tier",
       ...table(
-        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement', 'avg applied'],
+        ['Tier', 'Reviewed', 'w/ result', 'avg fixed', 'avg judgement', 'avg applied', 'avg Defects', 'with a Defect'],
         report.reviewResults.map((row) => [
           row.name,
           String(row.reviewed),
@@ -707,6 +718,8 @@ export function renderReport(report: ReportModel): string {
           oneDecimal(row.avgFixed),
           oneDecimal(row.avgJudgementCalls),
           oneDecimal(row.avgApplied),
+          row.avgDefects === null ? '–' : oneDecimal(row.avgDefects),
+          row.defectShare === null ? '–' : `${Math.round(row.defectShare * 100)}% of ${row.defectsKnown}`,
         ]),
       ),
     );

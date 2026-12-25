@@ -69,7 +69,7 @@ function reviewObserved(
   env: TestEnv,
   review: string,
   ts: string,
-  result: { fixed: number; judgementCalls: number; applied: number | null },
+  result: { fixed: number; judgementCalls: number; applied: number | null; defects?: number },
   patch: Record<string, unknown> = {},
 ): void {
   append(env, 'review.observed', ts, {
@@ -120,7 +120,7 @@ interface AttemptBody {
     elapsedMs: number;
     grade: string | null;
     cost: { sevenDayPct: number | null; deepseekUSD: number; notionalCostUSD: number };
-    result: { fixed: number; judgementCalls: number; applied: number | null } | null;
+    result: { fixed: number; judgementCalls: number; applied: number | null; defects: number | null } | null;
   } | null;
 }
 
@@ -241,7 +241,7 @@ test('the detail endpoint gives one Ticket its whole Attempt and Review history,
   assert.deepEqual(second.reviewRun?.route, { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' });
   assert.equal(second.reviewRun?.open, false);
   assert.equal(second.reviewRun?.grade, 'clean');
-  assert.deepEqual(second.reviewRun?.result, { fixed: 2, judgementCalls: 1, applied: 1 });
+  assert.deepEqual(second.reviewRun?.result, { fixed: 2, judgementCalls: 1, applied: 1, defects: null });
   assert.ok((second.reviewRun?.elapsedMs ?? 0) >= 0.09 * DAY, `the Review ran ${String(second.reviewRun?.elapsedMs)}ms`);
   assert.equal(ticket.review?.attempt, 'att_7b');
   assert.equal(ticket.review?.available, false);

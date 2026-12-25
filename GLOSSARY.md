@@ -84,7 +84,7 @@ A commit already on the branch when an Attempt starts in a reused worktree, such
 _Avoid_: Base commit, carried commit
 
 **Review**:
-One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session. Launching a Review on an Attempt that is In flight ends that Attempt as done. Once that Attempt's PR merges, or its issue closes, a Refresh ends the Review too, and removing its worktree with Remove anyway ends it as well.
+One run of a Route, in a fresh conversation, over the branch of one Attempt that ended as done. It fixes Defects and the findings that break a documented rule, applies the judgement calls it is confident in, commits both to the branch, and reports the rest to the human. A Review is not an Attempt and not a Planning session. Launching a Review on an Attempt that is In flight ends that Attempt as done. Once that Attempt's PR merges, or its issue closes, a Refresh ends the Review too, and removing its worktree with Remove anyway ends it as well.
 _Avoid_: Code review step, review attempt
 
 **Prototype branch**:
@@ -192,8 +192,12 @@ The verdict on one Attempt or one Review, judged by how much of the human it too
 _Avoid_: Success, score, result
 
 **Review result**:
-What a Review found in one Attempt's work: how many findings that break a documented rule it fixed, how many judgement calls it raised (applied and left together), and how many of those it applied. It sits beside the Attempt's Grade and is never blended into it.
+What a Review found in one Attempt's work: how many findings it fixed, how many of those were Defects, how many judgement calls it raised (applied and left together), and how many of those it applied. It sits beside the Attempt's Grade and is never blended into it.
 _Avoid_: Review grade, review score
+
+**Defect**:
+A finding a Review fixed because the Attempt's work was wrong or incomplete: a missed or misbuilt requirement, a bug, or a CI failure the change caused. Breaking a documented rule alone is not a Defect; a finding that is both is one Defect.
+_Avoid_: Bug (when meaning the finding), error, violation
 
 **Follow-up turn**:
 A message the human sends to an Attempt after the first one that asks for real work, not just a routine command.

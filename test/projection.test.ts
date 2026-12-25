@@ -418,6 +418,31 @@ test('a Review is graded by the Attempt rule from its own snapshot, apart from t
   assert.equal(attempts.find((attempt) => attempt.id === 'att_1')?.review?.grade, 'clean');
 });
 
+test('a stored Review result with no Defect count projects to an unknown one, not zero', () => {
+  const observed = (review: string, attempt: string, reviewResult: Record<string, unknown>) => [
+    started(attempt, '2026-11-20T09:00:00Z'),
+    ended(attempt, '2026-11-20T10:00:00Z'),
+    reviewStarted(review, attempt, '2026-11-20T10:05:00Z'),
+    reviewObserved(review, '2026-11-20T10:30:00Z', { reviewResult }),
+  ];
+  const { reviews } = project([
+    ...observed('rev_old', 'att_1', { fixed: 2, judgementCalls: 1, applied: 1 }),
+    ...observed('rev_none', 'att_2', { fixed: 2, judgementCalls: 1, applied: 1, defects: null }),
+    ...observed('rev_zero', 'att_3', { fixed: 2, judgementCalls: 1, applied: 1, defects: 0 }),
+    ...observed('rev_one', 'att_4', { fixed: 2, judgementCalls: 1, applied: 1, defects: 1 }),
+  ]);
+
+  assert.deepEqual(
+    reviews.map((review) => [review.id, review.reviewResult?.defects]),
+    [
+      ['rev_old', null],
+      ['rev_none', null],
+      ['rev_zero', 0],
+      ['rev_one', 1],
+    ],
+  );
+});
+
 function verdict(attempt: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
   return event('grader.verdict', ts, {
     attempt,
