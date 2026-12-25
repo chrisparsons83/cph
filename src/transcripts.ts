@@ -96,13 +96,15 @@ export interface HarnessActivity {
 }
 
 /**
- * What a Review found: the findings it fixed, the judgement calls it raised (applied and left
- * together), and how many of those it applied. `applied` is null when the Review did not say.
+ * What a Review found: the findings it fixed, how many of those were Defects, the judgement calls
+ * it raised (applied and left together), and how many of those it applied. `applied` is null when
+ * the Review did not say; `defects` is null when it did not say, or said more than it fixed.
  */
 export interface ReviewResult {
   fixed: number;
   judgementCalls: number;
   applied: number | null;
+  defects: number | null;
 }
 
 export function emptyActivity(): HarnessActivity {
@@ -243,11 +245,13 @@ export function standsAfterHuman(resultAt: string | null, lastHumanAt: string | 
 
 const REVIEW_RESULT_LINE = /^\s*Review result: fixed (\d+), judgement calls (\d+)\s*$/;
 const JUDGEMENT_CALLS_APPLIED_LINE = /^\s*Judgement calls applied: (\d+)\s*$/;
+const DEFECTS_FIXED_LINE = /^\s*Defects fixed: (\d+)\s*$/;
 
 /**
  * The Review result from the last line of this one text that reads `Review result: fixed N, judgement calls M`
  * (across texts, `ReviewResultTracker` keeps the earliest). Its `applied` comes from a
- * `Judgement calls applied: K` line directly before it, else null.
+ * `Judgement calls applied: K` line directly before it, and its `defects` from a
+ * `Defects fixed: D` line directly before that one; each is null without its line.
  */
 export function parseReviewResult(text: string): ReviewResult | null {
   let result: ReviewResult | null = null;
@@ -255,15 +259,23 @@ export function parseReviewResult(text: string): ReviewResult | null {
   for (let index = 0; index < lines.length; index++) {
     const match = REVIEW_RESULT_LINE.exec(lines[index] ?? '');
     if (match !== null) {
-      const appliedMatch = index > 0 ? JUDGEMENT_CALLS_APPLIED_LINE.exec(lines[index - 1] ?? '') : null;
+      const fixed = Number(match[1]);
+      const applied = countOn(lines[index - 1], JUDGEMENT_CALLS_APPLIED_LINE);
+      const defects = applied === null ? null : countOn(lines[index - 2], DEFECTS_FIXED_LINE);
       result = {
-        fixed: Number(match[1]),
+        fixed,
         judgementCalls: Number(match[2]),
-        applied: appliedMatch === null ? null : Number(appliedMatch[1]),
+        applied,
+        defects: defects !== null && defects <= fixed ? defects : null,
       };
     }
   }
   return result;
+}
+
+function countOn(line: string | undefined, pattern: RegExp): number | null {
+  const match = pattern.exec(line ?? '');
+  return match === null ? null : Number(match[1]);
 }
 
 /**

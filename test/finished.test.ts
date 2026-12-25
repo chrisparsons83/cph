@@ -13,7 +13,7 @@ const OPUS = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude
 const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
 
 const DONE_LINE = 'Committed the widget.\n\nImplement result: committed';
-const REVIEW_LINES = 'Fixed one rule break.\n\nJudgement calls applied: 0\nReview result: fixed 1, judgement calls 0';
+const REVIEW_LINES = 'Fixed one rule break.\n\nDefects fixed: 0\nJudgement calls applied: 0\nReview result: fixed 1, judgement calls 0';
 
 let seq = 0;
 function append(env: TestEnv, type: string, ts: string, body: Record<string, unknown>): void {

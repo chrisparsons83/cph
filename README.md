@@ -505,10 +505,13 @@ Attempt, Review or session in that worktree, but only from the Claude session th
 session is not counted), into `session.observed` snapshots: turns, tokens,
 notional cost and quota, with no commits, PR or Route drift. A session is Settled, and no longer
 collected, once it has ended and been collected since.
-A Review's snapshot also holds its **Review result**: the Review's last top-level assistant line
-that reads exactly `Review result: fixed <N>, judgement calls <M>` (the last one wins, subagents
-and text outside the Review's window don't count). With no such line the snapshot's
-`reviewResult` is `null`; nothing is guessed.
+A Review's snapshot also holds its **Review result**, from the line that reads exactly
+`Review result: fixed <N>, judgement calls <M>` in the Review's earliest top-level assistant message
+that has one (within that message the last such line wins; subagents and text outside the Review's
+window don't count). A `Judgement calls applied: <K>` line directly before it gives how many of the
+`<M>` were applied, and a `Defects fixed: <D>` line directly before that one how many of the `<N>`
+were Defects. Each is `null` without its line, and so are the Defects when `<D>` is more than `<N>`.
+With no `Review result:` line the snapshot's `reviewResult` is `null`; nothing is guessed.
 For a Claude Attempt the snapshot also holds its `quota`, worked out from `quota.jsonl`: for the 5h
 and 7d windows, `startPct` (the newest sample before the Attempt started whose window hadn't yet
 reset, else the first inside its window), `endPct` (the last sample up to a minute after its last activity), the window's
@@ -530,7 +533,9 @@ Review yet, then a Tier table in Ladder order for the last 7
 days, with Grade v1 (failed when escalated or abandoned; assisted after a Hand commit or more
 than 2 Follow-up turns; clean otherwise) and Off-Ladder Routes below a divider. Once Reviews
 exist, two more tables follow: Review results by the Attempt's Tier (Attempts with a Review, how
-many gave a Review result, and the average findings fixed and judgement calls over those), and
+many gave a Review result, and the average findings fixed, judgement calls and judgement calls
+applied over those, then the average Defects and the share with at least one, both over only the
+Reviews with a known Defect count, which the share names, and `–` when there are none), and
 Review Grades by the Review's Tier (clean, assisted, failed, ungraded and Overrides, then the same
 ~7d quota, DeepSeek $ and ~notional $ columns as the Attempt Tier table). Like the Tier table, the
 first counts Attempts started in the window; the second counts Reviews started in it. `--json`

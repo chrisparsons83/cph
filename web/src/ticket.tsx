@@ -25,6 +25,7 @@ import { cn } from './lib/utils.ts';
 import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
+import { plural } from '../../src/text.ts';
 import { FinishedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
@@ -332,6 +333,10 @@ function UngradedLine({ attempt }: { attempt: string }) {
   return <GradeLine grading={grading} attempt={attempt} text={<span className="muted">No Grader verdict yet</span>} />;
 }
 
+function defectsText(defects: number | null): string {
+  return defects === null ? '– Defects' : plural(defects, 'Defect');
+}
+
 /** The Review's own record, beside the Attempt's Grade and never blended into it. */
 function ReviewLine({ review }: { review: TicketReview }) {
   const { result } = review;
@@ -354,7 +359,7 @@ function ReviewLine({ review }: { review: TicketReview }) {
       {result !== null && (
         <span>
           {' '}
-          · fixed {result.fixed} · {result.judgementCalls} judgement call{result.judgementCalls === 1 ? '' : 's'}
+          · fixed {result.fixed} ({defectsText(result.defects)}) · {result.judgementCalls} judgement call{result.judgementCalls === 1 ? '' : 's'}
           {result.applied !== null && ` · applied ${result.applied}`}
         </span>
       )}

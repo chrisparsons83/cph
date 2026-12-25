@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { DshSessionFixture } from './helpers/dsh-session.js';
@@ -271,7 +271,7 @@ test('cph collect reads the judgement calls applied from the line just before th
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 4, applied: 2 });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 4, applied: 2, defects: null });
 });
 
 test('cph collect records applied as null when no applied line sits just before the summary line', async (t) => {
@@ -288,7 +288,47 @@ test('cph collect records applied as null when no applied line sits just before 
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 2, applied: null });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 3, judgementCalls: 2, applied: null, defects: null });
+});
+
+async function collectedReviewResult(t: TestContext, ...said: string[]): Promise<unknown> {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+
+  const session = new SessionFixture(env.claudeConfig, env.worktree, 'review-session').human(at(41), '/review 42');
+  said.forEach((text, index) => session.said(at(45 + index), text));
+  session.write();
+
+  await env.runCli(['collect']);
+  return reviewResultOf(env, 'rev_1');
+}
+
+test('cph collect reads the Defects fixed from the line just before the applied line', async (t) => {
+  const result = await collectedReviewResult(
+    t,
+    'All done.\nDefects fixed: 2\nJudgement calls applied: 1\nReview result: fixed 3, judgement calls 4',
+  );
+  assert.deepEqual(result, { fixed: 3, judgementCalls: 4, applied: 1, defects: 2 });
+});
+
+test('cph collect records Defects as null when it would exceed the fixed count, keeping the rest', async (t) => {
+  const result = await collectedReviewResult(
+    t,
+    'Defects fixed: 4\nJudgement calls applied: 1\nReview result: fixed 3, judgement calls 4',
+  );
+  assert.deepEqual(result, { fixed: 3, judgementCalls: 4, applied: 1, defects: null });
+});
+
+test('cph collect takes Defects from the same message as the earliest Review result', async (t) => {
+  const result = await collectedReviewResult(
+    t,
+    'Judgement calls applied: 0\nReview result: fixed 3, judgement calls 0',
+    'Defects fixed: 1\nJudgement calls applied: 0\nReview result: fixed 3, judgement calls 0',
+  );
+  assert.deepEqual(result, { fixed: 3, judgementCalls: 0, applied: 0, defects: null });
 });
 
 test('cph collect keeps the earliest Review result when the Review writes the line again', async (t) => {
@@ -305,7 +345,7 @@ test('cph collect keeps the earliest Review result when the Review writes the li
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 1, judgementCalls: 5, applied: null });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 1, judgementCalls: 5, applied: null, defects: null });
 });
 
 test('cph collect records no Review result when the transcript has no summary line', async (t) => {
@@ -340,7 +380,7 @@ test('cph collect ignores summary lines outside the Review window and in subagen
   session.write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 2, judgementCalls: 0, applied: null });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 2, judgementCalls: 0, applied: null, defects: null });
 });
 
 test('cph collect reads the Review result from a dsh-tui Review too', async (t) => {
@@ -369,5 +409,5 @@ test('cph collect reads the Review result from a dsh-tui Review too', async (t) 
     .write();
 
   await env.runCli(['collect']);
-  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 0, judgementCalls: 3, applied: null });
+  assert.deepEqual(reviewResultOf(env, 'rev_1'), { fixed: 0, judgementCalls: 3, applied: null, defects: null });
 });

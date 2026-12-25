@@ -863,12 +863,13 @@ function reviewResultOf(observed: StoredEvent | null): ReviewResult | null {
   if (typeof result !== 'object' || result === null) {
     return null;
   }
-  const { fixed, judgementCalls, applied } = result as { fixed?: unknown; judgementCalls?: unknown; applied?: unknown };
+  const { fixed, judgementCalls, applied, defects } = result as Partial<Record<keyof ReviewResult, unknown>>;
   return Number.isInteger(fixed) && Number.isInteger(judgementCalls)
     ? {
         fixed: fixed as number,
         judgementCalls: judgementCalls as number,
         applied: Number.isInteger(applied) ? (applied as number) : null,
+        defects: Number.isInteger(defects) ? (defects as number) : null,
       }
     : null;
 }

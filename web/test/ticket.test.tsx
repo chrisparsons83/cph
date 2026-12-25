@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { DETAIL_61, STAGE_BUTTONS, STUB_API, board, detail } from './helpers/fixtures.ts';
+import { DETAIL_61, REVIEW_50, STAGE_BUTTONS, STUB_API, board, detail } from './helpers/fixtures.ts';
 import { attemptButton, button, buttons, choose, chooseAction, chooseAttemptAction, control, fetched, found, labelled, offered, pickStage, posted, press, renderProject, renderTicket, reread, until, usePage, waitForText } from './helpers/page.ts';
 import type { GradingState } from './helpers/page.ts';
 
@@ -99,6 +99,33 @@ test('the Ticket detail shows the same lines under each Attempt, and a Grade but
   await page.unmount();
 });
 
+test("the Ticket detail shows a Review's Defects beside the fixed count, known, zero or unknown", async () => {
+  const path = '/api/ticket?repo=acme%2Fwidgets&issue=50';
+  const stubbed = STUB_API[path];
+  const answer = stubbed as { attempts: Array<{ id: string; reviewRun: Record<string, unknown> | null }> };
+  try {
+    for (const [defects, expected] of [
+      [1, 'fixed 2 (1 Defect) ·'],
+      [2, 'fixed 2 (2 Defects) ·'],
+      [0, 'fixed 2 (0 Defects) ·'],
+      [null, 'fixed 2 (– Defects) ·'],
+    ] as const) {
+      STUB_API[path] = {
+        ...answer,
+        attempts: answer.attempts.map((attempt) =>
+          attempt.id === 'att_50a' ? { ...attempt, reviewRun: { ...attempt.reviewRun, result: { ...REVIEW_50.result, defects } } } : attempt,
+        ),
+      };
+      const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+      const review = found(page.container, '[data-attempt="att_50a"] [data-review="rev_50a"]');
+      assert.ok(review.textContent?.includes(expected), `${String(defects)} Defects shows "${expected}": ${review.textContent ?? ''}`);
+      await page.unmount();
+    }
+  } finally {
+    STUB_API[path] = stubbed;
+  }
+});
+
 test('a board card, and a Wayfinder ticket under a map, links to its Ticket detail page', async () => {
   const page = await renderProject();
   const link = found(page.container, 'a[href="/projects/acme/widgets/tickets/40"]');
@@ -145,7 +172,7 @@ test('the Ticket detail shows its stage, score, blockers, labels and the whole A
     'took 20m',
     'Review on opus-medium',
     'assisted, took 12m',
-    'fixed 2 · 3 judgement calls · applied 1',
+    'fixed 2 (1 Defect) · 3 judgement calls · applied 1',
   ]) {
     assert.ok(first.textContent?.includes(expected), `the first Attempt shows "${expected}": ${first.textContent ?? ''}`);
   }
