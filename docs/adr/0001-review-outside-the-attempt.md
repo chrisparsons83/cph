@@ -1,6 +1,6 @@
 # Review runs outside the Attempt
 
-`/implement` used to end by running `/code-review` on its own commit. The review stopped after reporting, so the human had to ask for the fixes, and that message counted as a Follow-up turn. That added noise to Grades on every Tier, whatever the Route. We made review a separate **Review**: a fresh conversation over a done Attempt's branch, on a Route the Router picks from its own rule table. It fixes and commits the findings that break a documented rule, then pushes and opens the PR. Its findings are recorded as the Attempt's Review result, kept next to the Grade and never blended into it. The Review gets its own Grade.
+`/implement` used to end by running `/code-review` on its own commit. The review stopped after reporting, so the human had to ask for the fixes, and that message counted as a Follow-up turn. That added noise to Grades on every Tier, whatever the Route. We made review a separate **Review**: a fresh conversation over a done Attempt's branch, on a Route the Router picks from its own rule table. It fixes and commits Defects and the findings that break a documented rule, then pushes and opens the PR. Its findings are recorded as the Attempt's Review result, kept next to the Grade and never blended into it. The Review gets its own Grade.
 
 ## Considered Options
 

@@ -25,6 +25,7 @@ import { cn } from './lib/utils.ts';
 import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
+import { plural } from '../../src/text.ts';
 import { FinishedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
@@ -333,7 +334,7 @@ function UngradedLine({ attempt }: { attempt: string }) {
 }
 
 function defectsText(defects: number | null): string {
-  return `${defects ?? '–'} Defect${defects === 1 ? '' : 's'}`;
+  return defects === null ? '– Defects' : plural(defects, 'Defect');
 }
 
 /** The Review's own record, beside the Attempt's Grade and never blended into it. */
