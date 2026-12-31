@@ -261,11 +261,13 @@ export function pendingResumeKey(worktree: string): string {
 }
 
 /**
- * Whether a Resume is waiting for its tab in this worktree, so nothing else may launch there: the
- * wrapper reads it first. A stranded one is dropped, so it never blocks anything for good.
+ * Whether anything is waiting for its tab in this worktree (a canonical path), so nothing else may
+ * launch there: a tab that found two records would consume one and leave the other stranded. A
+ * record already stranded is dropped, so it never blocks anything for good.
  */
-export function resumeIsWaiting(store: EventStore, worktree: string): boolean {
-  return waitingOrDropped(store, pendingResumeKey(worktree)) !== null;
+export function launchIsWaiting(store: EventStore, worktree: string): boolean {
+  const keys = [pendingResumeKey, pendingReviewKey, pendingAttemptKey, pendingWorktreeKey].map((keyOf) => keyOf(worktree));
+  return keys.some((key) => waitingOrDropped(store, key) !== null);
 }
 
 /** The record under `key` while it waits for its tab; a stranded one is deleted and reads as none. */

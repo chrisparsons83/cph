@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 
 import { canonical } from './attempt.js';
-import { attemptFinished, conversationsOf, laterStartsOnPath, pinnedSessionId, resumedConversations, reviewFinished } from './collector.js';
+import { attemptFinished, laterStartsOnPath, reviewFinished } from './collector.js';
 import { routeChoice, type Route } from './config.js';
+import { newestConversation, promptOf } from './conversations.js';
 import { CphError } from './errors.js';
 import { runCommand } from './exec.js';
 import { record as fieldsOf } from './json.js';
@@ -10,10 +11,8 @@ import { agentLaunchArgs } from './launch.js';
 import { orcaCommand } from './orca.js';
 import {
   deletePendingLaunch,
-  pendingAttemptKey,
+  launchIsWaiting,
   pendingResumeKey,
-  pendingReviewKey,
-  pendingWorktreeKey,
   waitingOrDropped,
   writePendingLaunch,
   type PendingResume,
@@ -27,9 +26,10 @@ import {
   type ProjectedReview,
   type Projection,
   type AnyRecordedSession,
+  type ProjectedRecord,
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
-import { RESUME_MESSAGE, withSuccessors, type SavedConversation } from './transcripts.js';
+import { RESUME_MESSAGE } from './transcripts.js';
 
 /** A Resume asked for on work that doesn't exist or can't be resumed now. */
 export class NotResumable extends CphError {}
@@ -56,12 +56,18 @@ export type ResumedEvent = {
   process: ProcessDetails | null;
 } & Partial<Record<RecordFamily, string>>;
 
-type ProjectedRecord = (ProjectedAttempt & { family?: undefined }) | (ProjectedReview & { family?: undefined }) | AnyRecordedSession;
-
 function findRecord(projection: Projection, { family, id }: RecordRef): ProjectedRecord | null {
-  const records: readonly ProjectedRecord[] =
-    family === 'attempt' ? projection.attempts : family === 'review' ? projection.reviews : projection.recordedSessions;
-  return records.find((candidate) => candidate.id === id) ?? null;
+  if (family === 'attempt') return findAttempt(projection, id);
+  if (family === 'review') return findReview(projection, id);
+  return projection.recordedSessions.find((candidate) => candidate.id === id) ?? null;
+}
+
+function findAttempt(projection: Projection, id: string): ProjectedAttempt | null {
+  return projection.attempts.find((candidate) => candidate.id === id) ?? null;
+}
+
+function findReview(projection: Projection, id: string): ProjectedReview | null {
+  return projection.reviews.find((candidate) => candidate.id === id) ?? null;
 }
 
 function worktreeOf(record: { started: StoredEvent }): string | null {
@@ -102,56 +108,10 @@ export function planResume(store: EventStore, projection: Projection, ref: Recor
 
 /** Whether the work is Finished, by the page's rule, even once it has ended. A session never is. */
 function isFinished(projection: Projection, { family, id }: RecordRef, env: NodeJS.ProcessEnv): boolean {
-  const attempt = family === 'attempt' ? projection.attempts.find((candidate) => candidate.id === id) : undefined;
-  if (attempt !== undefined) return attemptFinished(projection, attempt, env);
-  const review = family === 'review' ? projection.reviews.find((candidate) => candidate.id === id) : undefined;
-  return review !== undefined && reviewFinished(projection, review, env);
-}
-
-/** The conversation the record was last in: after a `/clear` it is not the one pinned at launch. */
-function newestConversation(
-  store: EventStore,
-  projection: Projection,
-  record: ProjectedRecord,
-  env: NodeJS.ProcessEnv,
-): string | null {
-  const newest = ownConversations(store, record, conversationsOf(projection, record, env)).reduce<SavedConversation | null>(
-    (found, candidate) => (found === null || candidate.lastActivityAt > found.lastActivityAt ? candidate : found),
-    null,
-  );
-  return newest?.id ?? null;
-}
-
-/** Triage runs in the main worktree, among conversations started there by hand. Everything else has its own. */
-function sharesItsWorktree(record: ProjectedRecord): boolean {
-  return record.family === 'session' && record.kind === 'triage';
-}
-
-/**
- * The conversations that are the record's own. A neighbour's can be active in its window: an
- * Attempt's tab may stay open while its Review runs. Claude's are the one pinned at launch, any the
- * record was resumed on, and any a `/clear` in one of those led to. dsh pins none and names no
- * successor, so there they are the ones opened since the record started, or, in the shared main
- * worktree, the one that opens with the record's prompt.
- */
-function ownConversations(store: EventStore, record: ProjectedRecord, saved: readonly SavedConversation[]): SavedConversation[] {
-  const pinned = pinnedSessionId(record.started);
-  const own = withSuccessors([...(pinned === null ? [] : [pinned]), ...resumedConversations(record.resumes)], saved);
-  if (pinned !== null) return saved.filter(({ id }) => own.has(id));
-  if (!sharesItsWorktree(record)) {
-    return saved.filter(({ id, startedAt }) => own.has(id) || startedAt >= record.started.ts);
-  }
-  const prompt = promptOf(store, record.started);
-  return saved.filter(({ id, opening }) => own.has(id) || (prompt !== null && opening?.trim() === prompt.trim()));
-}
-
-function promptOf(store: EventStore, started: StoredEvent): string | null {
-  const sha256 = fieldsOf(started['prompt'])['sha256'];
-  try {
-    return typeof sha256 === 'string' ? store.readBlob(sha256) : null;
-  } catch {
-    return null;
-  }
+  const attempt = family === 'attempt' ? findAttempt(projection, id) : null;
+  if (attempt !== null) return attemptFinished(projection, attempt, env);
+  const review = family === 'review' ? findReview(projection, id) : null;
+  return review !== null && reviewFinished(projection, review, env);
 }
 
 /** Logs a Resume, which puts its record back in flight. Nothing already in the log is touched. */
@@ -268,12 +228,12 @@ export function checkResume(
   const { family, id } = request;
   const refused = (reason: string): NotResumable => new NotResumable(`cannot resume ${id}: ${reason}`);
 
-  const review = family === 'review' ? projection.reviews.find((candidate) => candidate.id === id) : undefined;
-  const attempt = projection.attempts.find((candidate) => candidate.id === (review?.attempt ?? id));
-  if (attempt === undefined || (family === 'review' && review === undefined)) {
+  const review = family === 'review' ? findReview(projection, id) : null;
+  const attempt = findAttempt(projection, review?.attempt ?? id);
+  if (attempt === null || (family === 'review' && review === null)) {
     throw new NotResumable(`no ${family === 'review' ? 'Review' : 'Attempt'} ${id}`);
   }
-  const { reason } = (review === undefined ? states.ofAttempt(attempt) : states.ofReview(review, attempt)).resume;
+  const { reason } = (review === null ? states.ofAttempt(attempt) : states.ofReview(review, attempt)).resume;
   if (reason !== null) throw refused(reason);
   const plan = planResume(store, projection, request, env);
   if (plan === null) throw refused('no conversation of it was saved, so there is nothing to resume');
@@ -293,10 +253,8 @@ export function planAndLaunchResume(request: ResumeRequest, options: { env: Node
   if (waitingOrDropped(store, key) !== null) {
     throw new NotResumable(`cannot resume ${request.id}: a Resume is already waiting for its tab in ${plan.worktree}`);
   }
-  for (const other of [pendingReviewKey(worktree), pendingAttemptKey(worktree), pendingWorktreeKey(worktree)]) {
-    if (waitingOrDropped(store, other) !== null) {
-      throw new NotResumable(`cannot resume ${request.id}: a launch is already waiting for its tab in ${plan.worktree}`);
-    }
+  if (launchIsWaiting(store, worktree)) {
+    throw new NotResumable(`cannot resume ${request.id}: a launch is already waiting for its tab in ${plan.worktree}`);
   }
   const launch = writePendingLaunch<PendingResume>(store, {
     key,

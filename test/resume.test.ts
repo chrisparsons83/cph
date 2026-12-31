@@ -7,26 +7,13 @@ import { test } from 'node:test';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { DshSessionFixture } from './helpers/dsh-session.js';
 import { CLI_PATH, createTestEnv, stubRuns, type StubRun, type TestEnv } from './helpers/harness.js';
+import { append, at, MESSAGE } from './helpers/resume.js';
 
-/** The one message cph sends on a Resume, spelled out: old transcripts hold these exact words. */
-const MESSAGE = 'cph: your Harness stopped and this conversation was reopened. Continue where you left off.';
 
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
 const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
 const DONE_LINE = 'Committed the widget.\n\nImplement result: committed';
 const TICKET = { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' };
-
-/** Minutes after a start an hour ago. */
-const T0 = Date.now() - 60 * 60 * 1000;
-function at(minutes: number): string {
-  return new Date(T0 + minutes * 60 * 1000).toISOString();
-}
-
-let seq = 0;
-function append(env: TestEnv, type: string, ts: string, body: Record<string, unknown>): void {
-  seq += 1;
-  env.appendEvent({ v: 1, id: `evt_res_${seq}`, ts, type, ...body });
-}
 
 function git(env: TestEnv, args: string[]): string {
   return execFileSync('git', args, { cwd: env.worktree, encoding: 'utf8' }).trim();

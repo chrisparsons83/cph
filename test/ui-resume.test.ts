@@ -6,23 +6,12 @@ import { test, type TestContext } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { createTestEnv, stubRuns, type TestEnv, type UiServer } from './helpers/harness.js';
+import { append, at, MESSAGE } from './helpers/resume.js';
 
-const MESSAGE = 'cph: your Harness stopped and this conversation was reopened. Continue where you left off.';
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
 const DONE_LINE = 'Committed the widget.\n\nImplement result: committed';
 const REVIEW_LINES = 'Defects fixed: 0\nJudgement calls applied: 0\nReview result: fixed 1, judgement calls 0';
 const TICKET = { repo: 'acme/widgets', issue: 42, key: 'acme/widgets#42' };
-
-const T0 = Date.now() - 60 * 60 * 1000;
-function at(minutes: number): string {
-  return new Date(T0 + minutes * 60 * 1000).toISOString();
-}
-
-let seq = 0;
-function append(env: TestEnv, type: string, ts: string, body: Record<string, unknown>): void {
-  seq += 1;
-  env.appendEvent({ v: 1, id: `evt_ures_${seq}`, ts, type, ...body });
-}
 
 function started(env: TestEnv, sessionId: string): Record<string, unknown> {
   return {

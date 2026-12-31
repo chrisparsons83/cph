@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
 import { launch, type BoardTicket, type PageResumeRequest, type PageLaunchResult, type PagePlanningRequest } from './api.ts';
-import { AttemptPanel, endActions, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
+import { AttemptPanel, endActions, resumeAction, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { SplitButton, type MainAction, type MenuAction } from './components/ui/split-button.tsx';
 import { routeName } from './display.ts';
 import { useInvalidateAfterAction } from './invalidate.ts';
@@ -46,23 +46,6 @@ export function blockedReason(blockers: BoardTicket['blockers']): string | undef
   return blockers.open.length === 0 ? 'blocked' : `blocked by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}`;
 }
 
-/** Resume for the card's Attempt, or null while it can't be resumed. */
-function resumeAttempt({ attempt }: TicketWithStage, resume: Openers['resume']): StageResume | null {
-  return attempt?.resume.available === true
-    ? { label: 'Resume', onSelect: () => resume({ family: 'attempt', id: attempt.id }) }
-    : null;
-}
-
-/** Resume for the Ticket's Review, or null while it can't be resumed. */
-function resumeReview({ review }: TicketWithStage, resume: Openers['resume']): StageResume | null {
-  const id = review?.id ?? null;
-  return id !== null && review?.resume?.available === true
-    ? { label: 'Resume', onSelect: () => resume({ family: 'review', id }) }
-    : null;
-}
-
-type StageResume = Pick<MenuAction, 'label' | 'onSelect'>;
-
 /** What each Ticket stage's button offers, or null when the stage has nothing to do. */
 function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageButton | null {
   const { issue, attempt } = ticket;
@@ -93,12 +76,12 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
       if (attempt === null) return null;
       const rest = [...endActions(attempt, open.attempt, open.done), mark];
       const review = reviewAction(attempt.review, open.attempt);
-      const resume = resumeAttempt(ticket, open.resume);
+      const resume = resumeAction('attempt', attempt, open.resume);
       return resume === null ? { main: review, more: rest } : { main: resume, more: [review, ...rest] };
     }
     case 'in-review': {
       if (attempt === null) return null;
-      const resume = resumeAttempt(ticket, open.resume) ?? resumeReview(ticket, open.resume);
+      const resume = resumeAction('attempt', attempt, open.resume) ?? resumeAction('review', ticket.review, open.resume);
       // An Attempt with no end reason must be marked before it can be reviewed.
       if (resume !== null) return { main: resume, more: attempt.endReason === null ? [mark] : [] };
       if (ticket.review?.open === true) return null;
@@ -106,7 +89,7 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
     }
     case 'pr-open': {
       const url = ticket.prLink?.url ?? null;
-      const resume = resumeReview(ticket, open.resume);
+      const resume = resumeAction('review', ticket.review, open.resume);
       return {
         main:
           url === null

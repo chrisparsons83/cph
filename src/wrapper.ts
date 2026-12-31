@@ -87,7 +87,7 @@ interface StartedEvent {
     /** Where a Claude Attempt's transcripts land; null when Claude Code didn't run. */
     claudeConfigDir: string | null;
   };
-  /** The wrapper it runs under, so the page can tell a live Attempt from an Interrupted one. */
+  /** The wrapper it runs under, so the page can tell an Interrupted Attempt from one whose Harness is still there. */
   process: ProcessDetails | null;
   route: Route;
   tier: string | null;
@@ -119,7 +119,7 @@ interface ReviewStartedEvent {
   head: string | null;
   prompt: { sha256: string };
   launch: StartedEvent['launch'];
-  /** The wrapper it runs under, so the page can tell a live Review from an Interrupted one. */
+  /** The wrapper it runs under, so the page can tell an Interrupted Review from one whose Harness is still there. */
   process: ProcessDetails | null;
   route: Route;
   tier: string;
@@ -821,14 +821,18 @@ async function runAttempt(
 
   process.on('SIGHUP', hangUp);
   try {
-    let run = first;
-    let code: number;
+    // Null while there is nothing to run and the menu is only asked again.
+    let run: HarnessRun | null = first;
+    let code = 0;
     for (;;) {
-      process.on('SIGINT', ignoreInterrupt);
-      code = await resumingAfterCrashes(context, record, run)((child) => {
-        harness = child;
-      });
-      process.off('SIGINT', ignoreInterrupt);
+      if (run !== null) {
+        process.on('SIGINT', ignoreInterrupt);
+        code = await resumingAfterCrashes(context, record, run)((child) => {
+          harness = child;
+        });
+        process.off('SIGINT', ignoreInterrupt);
+        run = null;
+      }
 
       if (findEnd(store.readEvents(), attempt) !== null) break;
       const menu = await askEndMenu({
@@ -843,9 +847,6 @@ async function runAttempt(
         const plan = resumableHere(store, record, env);
         if (plan === null) {
           process.stderr.write(`cph: ${attempt} can no longer be resumed\n`);
-          // Nothing to run: ask again, or stop if it has ended.
-          const last = code;
-          run = () => Promise.resolve(last);
           continue;
         }
         run = resumedRun(context, plan);

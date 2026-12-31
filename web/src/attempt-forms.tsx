@@ -74,6 +74,17 @@ export function reviewAction({ available, reason }: AttemptRow['review'], open: 
   return { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined };
 }
 
+/** Resume for an Attempt or a Review, or null while it can't be resumed. */
+export function resumeAction(
+  family: PageResumeRequest['family'],
+  work: { id: string | null; resume: AttemptRow['resume'] | null } | null,
+  resume: (request: PageResumeRequest) => void,
+  label = 'Resume',
+): Pick<MenuAction, 'label' | 'onSelect'> | null {
+  const id = work?.id ?? null;
+  return id !== null && work?.resume?.available === true ? { label, onSelect: () => resume({ family, id }) } : null;
+}
+
 /** Done, Escalate (disabled with the refusal when it can't) and Abandon: how an in-flight Attempt ends. */
 export function endActions(
   { id, escalation }: Pick<AttemptRow, 'id' | 'escalation'>,

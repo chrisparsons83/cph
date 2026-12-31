@@ -9,9 +9,7 @@ import {
   writePendingLaunch,
   pendingAttemptKey,
   pendingLaunchKey,
-  pendingReviewKey,
-  readPendingLaunch,
-  resumeIsWaiting,
+  launchIsWaiting,
   deletePendingLaunch,
   ownsTicketWorktree,
   type BuildKind,
@@ -111,12 +109,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
   }
   // A second tab in the same worktree would find no record of its own and run unrouted.
-  if (
-    worktreeKey !== null &&
-    (resumeIsWaiting(store, worktreeKey) ||
-      readPendingLaunch(store, pendingAttemptKey(worktreeKey)) !== null ||
-      readPendingLaunch(store, pendingReviewKey(worktreeKey)) !== null)
-  ) {
+  if (worktreeKey !== null && launchIsWaiting(store, worktreeKey)) {
     throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab in ${worktree}`);
   }
 

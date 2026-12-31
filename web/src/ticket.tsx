@@ -11,7 +11,7 @@ import {
   type TicketPlanningSession,
   type TicketReview,
 } from './api.ts';
-import { AttemptPanel, endActions, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
+import { AttemptPanel, endActions, resumeAction, reviewAction, useAttemptPanel } from './attempt-forms.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import type { MenuAction } from './components/ui/split-button.tsx';
@@ -264,14 +264,10 @@ function CostCells({ cost }: { cost: Cost }) {
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
   const { panel, open, close, done, resume, actionError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { reason } = attempt.review;
-  const { reviewRun } = attempt;
-  const actions: MenuAction[] = [];
-  if (attempt.resume.available) {
-    actions.push({ label: 'Resume', onSelect: () => resume({ family: 'attempt', id: attempt.id }) });
-  }
-  if (reviewRun?.resume.available === true) {
-    actions.push({ label: 'Resume Review', onSelect: () => resume({ family: 'review', id: reviewRun.id }) });
-  }
+  const actions: MenuAction[] = [
+    resumeAction('attempt', attempt, resume),
+    resumeAction('review', attempt.reviewRun, resume, 'Resume Review'),
+  ].filter((action) => action !== null);
   if (attempt.inFlight) actions.push(...endActions(attempt, open, done));
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
   actions.push(reviewAction(attempt.review, open));

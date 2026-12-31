@@ -1,4 +1,4 @@
-import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
+import { endAfter, type AnnotatedEvent, type Blame, type EndReason } from './attempt.js';
 import type { ObservedCommits } from './commits.js';
 import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
@@ -268,6 +268,9 @@ export interface Projection {
 /** Any conversation recorded for its usage alone. */
 export type AnyRecordedSession = ProjectedSession | ProjectedRetro | ProjectedWalkthrough;
 
+/** Any record a Harness runs for. Only the sessions recorded for their usage say their family. */
+export type ProjectedRecord = (ProjectedAttempt & { family?: undefined }) | (ProjectedReview & { family?: undefined }) | AnyRecordedSession;
+
 /** What finished a worktree for its cleanup: a Ticket's PR merging, or one of its issues closing. */
 export type CleanupTrigger = 'merged' | 'closed';
 
@@ -415,7 +418,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     if (event.type === 'review.ended') {
       const review = reviews.get(String(event['review']));
       if (review !== undefined) {
-        review.ended ??= event;
+        review.ended = endAfter(review.ended, event);
         review.open = false;
       }
       continue;
@@ -494,7 +497,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     }
     switch (event.type) {
       case 'attempt.ended':
-        attempt.ended ??= event;
+        attempt.ended = endAfter(attempt.ended, event);
         break;
       case 'attempt.resumed':
         reopen(attempt, event);
@@ -744,7 +747,7 @@ function observeSession(session: RecordedSession | undefined, event: StoredEvent
 
 function endSession(session: RecordedSession | undefined, event: StoredEvent): void {
   if (session !== undefined) {
-    session.ended ??= event;
+    session.ended = endAfter(session.ended, event);
     session.open = false;
   }
 }
@@ -752,7 +755,7 @@ function endSession(session: RecordedSession | undefined, event: StoredEvent): v
 /** A Resume puts its record back in flight, so the next end is the one that counts. */
 function reopen(record: { ended: StoredEvent | null; open: boolean; resumes: StoredEvent[] } | undefined, event: StoredEvent): void {
   if (record !== undefined) {
-    record.ended = null;
+    record.ended = endAfter(record.ended, event);
     record.open = true;
     record.resumes.push(event);
   }

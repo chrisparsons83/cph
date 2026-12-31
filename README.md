@@ -30,9 +30,9 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   the board was read, with **Review**, and **Done**, **Escalate**, **Abandon** and **Mark** behind
   the chevron (once it is Interrupted, **Resume** comes first and Review joins the rest);
 - **In review**, with **Review** for a done Attempt, or **Mark** for an unmarked one (Review waits
-  for it), and **Resume** first where the Attempt or its Review can be Resumed. While a Review is running there is no button, and the card shows the Review's Tier and
+  for it), and **Resume** first where the Attempt or its Review can be Resumed. While a Review is in flight and not Interrupted there is no button, and the card shows the Review's Tier and
   how long it had run. A done Attempt whose PR GitHub can't report has a **PR unknown** chip;
-- **PR open**, with **Open PR**, and **Mark** (and **Resume**, for a Review that isn't running) behind the chevron; and
+- **PR open**, with **Open PR**, and **Mark** (and **Resume**, for a Review that has ended or is Interrupted) behind the chevron; and
 - **Merged**, for seven days after the PR merged, linking to it and showing when it merged, with
   **Score** if the Ticket is Unscored and no button otherwise. **Score** asks for Size and
   Verifiable, pre-filled with whichever the issue has, and writes the `size:*` / `verifiable:*`
@@ -481,7 +481,7 @@ commits from before and after land on the one record.
 For an Attempt or a Review whose tab is gone, the page has a **Resume** button (`POST /api/resume`), on the
 card and on the Ticket detail page. It is offered when an in-flight one is **Interrupted** (its Harness is
 gone, such as after a restart), when a closed tab ended the Attempt with no reason, or when the
-Review isn't running; not once the PR merged or closed, later work started in the worktree, the
+Review has ended; not once the PR merged or closed, later work started in the worktree, the
 worktree is gone, or the Attempt is marked. It writes a pending launch of kind `resume`, keyed `resume:<path>`,
 and opens a tab in the existing worktree, where the wrapper checks everything again. It is refused, with the
 reason, while a Resume or launch is waiting for its tab there (a record over five minutes old is stranded
