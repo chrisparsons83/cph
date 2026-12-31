@@ -63,6 +63,10 @@ function orcaRepo(id: string, displayName: string, remote: Record<string, unknow
   return { id, displayName, path: `/projects/${displayName}`, kind: 'git', gitRemoteIdentity: remote };
 }
 
+function githubRemote(repo: string): Record<string, unknown> {
+  return { canonicalKey: `github.com/${repo}`, remoteName: 'origin', remoteUrl: `git@github.com:${repo}.git` };
+}
+
 test('cph ui listens on localhost only and opens the browser at the page', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -250,21 +254,9 @@ test('the projects API sorts Projects by name ignoring case', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   env.setRepos([
-    orcaRepo('r1', 'ff-league-tracking', {
-      canonicalKey: 'github.com/acme/ff-league-tracking',
-      remoteName: 'origin',
-      remoteUrl: 'git@github.com:acme/ff-league-tracking.git',
-    }),
-    orcaRepo('r2', 'cph', {
-      canonicalKey: 'github.com/acme/cph',
-      remoteName: 'origin',
-      remoteUrl: 'git@github.com:acme/cph.git',
-    }),
-    orcaRepo('r3', 'FantasyOTH', {
-      canonicalKey: 'github.com/acme/FantasyOTH',
-      remoteName: 'origin',
-      remoteUrl: 'git@github.com:acme/FantasyOTH.git',
-    }),
+    orcaRepo('r1', 'ff-league-tracking', githubRemote('acme/ff-league-tracking')),
+    orcaRepo('r2', 'cph', githubRemote('acme/cph')),
+    orcaRepo('r3', 'FantasyOTH', githubRemote('acme/FantasyOTH')),
   ]);
 
   const ui = await env.startUi();
@@ -284,16 +276,8 @@ test('the projects API orders Projects with the same name by repo', async (t) =>
   const env = createTestEnv();
   t.after(() => env.cleanup());
   env.setRepos([
-    orcaRepo('r1', 'widgets', {
-      canonicalKey: 'github.com/zeta/widgets',
-      remoteName: 'origin',
-      remoteUrl: 'git@github.com:zeta/widgets.git',
-    }),
-    orcaRepo('r2', 'widgets', {
-      canonicalKey: 'github.com/acme/widgets',
-      remoteName: 'origin',
-      remoteUrl: 'git@github.com:acme/widgets.git',
-    }),
+    orcaRepo('r1', 'widgets', githubRemote('zeta/widgets')),
+    orcaRepo('r2', 'widgets', githubRemote('acme/widgets')),
   ]);
 
   const ui = await env.startUi();
