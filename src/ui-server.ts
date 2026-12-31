@@ -81,7 +81,12 @@ export function createUiServer(options: UiServerOptions): Server {
   const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
-    '/api/projects': () => ({ projects: listProjects(env, here()) }),
+    '/api/projects': () => ({
+      projects: listProjects(env, here()).sort(
+        (left, right) =>
+          left.name.toLowerCase().localeCompare(right.name.toLowerCase()) || left.repo.localeCompare(right.repo),
+      ),
+    }),
     '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env), env) }),
     '/api/changes': () => ({ revision: readRevision(new EventStore({ env }), env) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
