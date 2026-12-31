@@ -6,12 +6,12 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ALLOCATE_FOREVER, systemdScopesWork } from './helpers/memory.js';
+import { ALLOCATE_RUNAWAY, systemdScopesWork } from './helpers/memory.js';
 
 const CAPPED = fileURLToPath(new URL('../scripts/capped', import.meta.url));
 
 test('a command run through scripts/capped is killed at its memory cap', { skip: !systemdScopesWork() && 'no systemd --user here' }, () => {
-  const result = spawnSync(CAPPED, ['200M', '--', process.execPath, '-e', ALLOCATE_FOREVER], {
+  const result = spawnSync(CAPPED, ['200M', '--', process.execPath, '-e', ALLOCATE_RUNAWAY], {
     encoding: 'utf8',
     timeout: 30_000,
   });

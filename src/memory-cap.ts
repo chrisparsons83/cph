@@ -6,14 +6,19 @@ import { captureCommand, spawnInherited, type InheritedOptions } from './exec.js
 const SLICE = 'cph.slice';
 const DEFAULT_HARNESS_MAX = '6G';
 const DEFAULT_SLICE_MAX = '12G';
+/** Shared by the launch and the probe, so the probe tests exactly what the launch passes. */
+const OOM_POLICY = ['-p', 'OOMPolicy=continue'];
 
 /**
  * Starts a Harness launch in its own transient systemd scope, capped at `CPH_AGENT_MEMORY_MAX`
  * (default 6G, `off` to disable) inside the shared `cph.slice`, so a runaway process the Harness
- * starts (a test run, a build) is OOM-killed on its own instead of taking the machine down (#114).
+ * starts (a test run, a build) is OOM-killed on its own instead of taking the machine down (#114),
+ * and `OOMPolicy=continue` keeps the Harness alive to see the failed command (#150).
  *
  * Where systemd --user is unavailable it warns once and launches directly. It probes first and
- * never retries a failed real launch, which could start the Harness twice.
+ * never retries a failed real launch, which could start the Harness twice. The probe also checks
+ * whether systemd accepts `OOMPolicy` on a scope; where it does not, the launch stays capped
+ * without that property.
  */
 export function spawnCapped(command: string, args: readonly string[], options: InheritedOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
@@ -23,7 +28,8 @@ export function spawnCapped(command: string, args: readonly string[], options: I
   }
 
   const busEnv = withUserBus(env);
-  if (!probeSystemd(busEnv, options.cwd)) {
+  const probe = probeSystemd(busEnv, options.cwd);
+  if (!probe.available) {
     process.stderr.write(`cph: systemd-run --user is unavailable; launching ${basename(command)} without a memory cap\n`);
     return spawnInherited(command, args, options);
   }
@@ -39,6 +45,7 @@ export function spawnCapped(command: string, args: readonly string[], options: I
     `MemoryMax=${harnessMax}`,
     '-p',
     'MemorySwapMax=1G',
+    ...(probe.oomPolicy ? OOM_POLICY : []),
     '--',
     command,
     ...args,
@@ -67,12 +74,30 @@ function withUserBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Whether a capped launch can start here; the tests that need a working scope skip when it cannot. */
 export function systemdScopesWork(): boolean {
-  return probeSystemd(withUserBus(process.env), undefined);
+  return probeSystemd(withUserBus(process.env), undefined).available;
 }
 
-function probeSystemd(env: NodeJS.ProcessEnv, cwd: string | undefined): boolean {
+interface SystemdProbe {
+  available: boolean;
+  oomPolicy: boolean;
+}
+
+function probeSystemd(env: NodeJS.ProcessEnv, cwd: string | undefined): SystemdProbe {
+  if (!probeScope(env, cwd, [])) {
+    return { available: false, oomPolicy: false };
+  }
+  return { available: true, oomPolicy: probeScope(env, cwd, OOM_POLICY) };
+}
+
+function probeScope(env: NodeJS.ProcessEnv, cwd: string | undefined, properties: readonly string[]): boolean {
   try {
-    return captureCommand('systemd-run', ['--user', '--scope', '--quiet', '--', 'true'], { env, cwd, timeoutMs: 5_000 }).status === 0;
+    return (
+      captureCommand('systemd-run', ['--user', '--scope', '--quiet', ...properties, '--', 'true'], {
+        env,
+        cwd,
+        timeoutMs: 5_000,
+      }).status === 0
+    );
   } catch {
     return false;
   }
