@@ -5,13 +5,16 @@ import { parseJsonLines, type TranscriptFile } from './transcripts.js';
 
 /**
  * Which of an Attempt's commits are Harness commits and which are Hand commits. A commit counts as
- * the Harness's when its SHA, or its message, appears in the output of a `git commit` call in
- * the transcript. Matching only by message after a rebase is a guess, so it is flagged.
+ * the Harness's when its SHA appears in the output of a `git commit` call in the transcript, or it
+ * is dated while one of the Harness's commit-making git calls ran. Matching only by its subject, in
+ * such a call's output or command, is a guess, so it is flagged.
  */
 
 export interface Commit {
   sha: string;
   message: string;
+  /** The committer date, ISO 8601; null when the source gave none. */
+  committedAt: string | null;
 }
 
 /** A commit that was on the branch before the Attempt started, so is never counted as its own. */
@@ -28,42 +31,71 @@ export interface ObservedCommits {
   uncertain: boolean;
 }
 
-/** A `git commit` call in a shell command, including one inside `cd x && …`. */
-const GIT_COMMIT = /\bgit\s+commit\b/;
+/**
+ * A git subcommand run anywhere in a shell command, such as after `cd x && …`, with any of git's
+ * own options before it (`git -C <path> commit`).
+ */
+function gitRunning(subcommands: string): RegExp {
+  // A backslash before a line break carries the command on to the next line.
+  const space = String.raw`(?:\s|\\\r?\n)+`;
+  // One shell word, which may be quoted only in part, as in `user.name='A B'`.
+  const value = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\])+`;
+  const option = `(?:(?:-C|-c|--git-dir|--work-tree)${space}${value}|--?[\\w-]+(?:=${value})?)`;
+  return new RegExp(`\\bgit(?:${space}${option})*${space}(?:${subcommands})(?![\\w-])`);
+}
 
-/** The text each `git commit` call in the Attempt's transcripts printed. */
-export function readGitCommitOutputs(files: readonly TranscriptFile[]): string[] {
-  const outputs: string[] = [];
-  const callIndex = new Map<string, number>();
+const GIT_COMMIT = gitRunning('commit');
+/** The subcommands that can make a commit. */
+const GIT_COMMIT_MAKING = gitRunning('commit|merge|pull|rebase|cherry-pick|revert|am');
 
-  const begin = (callId: string | null, command: unknown): void => {
-    if (typeof command !== 'string' || !GIT_COMMIT.test(command) || callId === null || callIndex.has(callId)) {
+/** One of the Harness's shell calls that ran a commit-making git command. */
+export interface GitCall {
+  command: string;
+  /** It ran `git commit`, so what it printed, and its command, say which commits it made. */
+  isCommit: boolean;
+  /** What the call printed; `''` for a quiet one or one with no result. */
+  output: string;
+  /**
+   * While the call ran, in epoch ms: a commit dated inside it was made by it. The start is
+   * rounded down to the second, as git dates commits to the second. Null with no result.
+   */
+  window: { from: number; to: number } | null;
+}
+
+/** The commit-making git calls in the Attempt's or Review's transcripts. */
+export function readGitCalls(files: readonly TranscriptFile[]): GitCall[] {
+  const calls = new Map<string, { command: string; output: string; from: number; to: number }>();
+
+  const begin = (callId: string | null, command: unknown, at: number): void => {
+    if (typeof command !== 'string' || !GIT_COMMIT_MAKING.test(command) || callId === null || calls.has(callId)) {
       return;
     }
-    callIndex.set(callId, outputs.length);
-    outputs.push('');
+    calls.set(callId, { command, output: '', from: at, to: Number.NaN });
   };
 
-  const result = (callId: string | null, text: string): void => {
-    const index = callId === null ? undefined : callIndex.get(callId);
-    if (index === undefined || text === '') return;
-    outputs[index] = outputs[index] === '' ? text : `${outputs[index]}\n${text}`;
+  const result = (callId: string | null, text: string, at: number): void => {
+    const call = callId === null ? undefined : calls.get(callId);
+    if (call === undefined) return;
+    if (Number.isNaN(call.to)) call.to = at;
+    if (text !== '') call.output = call.output === '' ? text : `${call.output}\n${text}`;
   };
 
   for (const file of files) {
     for (const row of parseJsonLines(file.content)) {
+      // Claude Code stamps a row with an ISO `timestamp`, dsh with an epoch-ms `time`.
+      const at = typeof row['time'] === 'number' ? row['time'] : Date.parse(String(row['timestamp']));
       if (row['type'] === 'assistant') {
         for (const block of toolUseBlocks(row)) {
-          begin(block.id, block.input['command']);
+          begin(block.id, block.input['command'], at);
         }
       } else if (row['type'] === 'user') {
         for (const block of toolResultBlocks(row)) {
-          result(block.toolUseId, block.text);
+          result(block.toolUseId, block.text, at);
         }
       } else if (row['type'] === 'tool/call') {
         const data = record(row['data']);
         const args = parseArguments(data['arguments']);
-        begin(stringOrNull(data['callId']), args?.['command'] ?? data['command']);
+        begin(stringOrNull(data['callId']), args?.['command'] ?? data['command'], at);
       } else if (row['type'] === 'tool/result') {
         const data = record(row['data']);
         const message = record(data['message']);
@@ -71,20 +103,28 @@ export function readGitCommitOutputs(files: readonly TranscriptFile[]): string[]
           stringOrNull(data['toolCallId']) ??
           stringOrNull(message['toolCallId']) ??
           stringOrNull(record(message['source'])['callId']);
-        result(callId, contentText(message['content']));
+        result(callId, contentText(message['content']), at);
       }
     }
   }
-  return outputs;
+  return [...calls.values()].map(({ command, output, from, to }) => ({
+    command,
+    isCommit: GIT_COMMIT.test(command),
+    output,
+    window: Number.isNaN(from) || Number.isNaN(to) ? null : { from: Math.floor(from / 1000) * 1000, to },
+  }));
 }
 
-/** Local commits between the Attempt's base and its branch, newest first as `git log` gives them. */
+/**
+ * Local commits between the Attempt's base and its branch, newest first as `git log` gives them;
+ * null when git can't list them, such as once the worktree is gone.
+ */
 export function localCommits(options: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   baseSha: string;
   branch: string;
-}): Commit[] {
+}): Commit[] | null {
   return logCommits([`${options.baseSha}..${options.branch}`], options);
 }
 
@@ -106,46 +146,57 @@ export function readHandoff(options: {
       `cannot work out what ${options.cwd} already holds: no base ref (${options.baseRefs.join(', ') || 'none given'}) resolves`,
     );
   }
-  return logCommits(['HEAD', '--not', ...known], options).map((commit) => ({
+  return (logCommits(['HEAD', '--not', ...known], options) ?? []).map((commit) => ({
     sha: commit.sha,
     subject: subjectOf(commit.message) ?? '',
   }));
 }
 
-function logCommits(revisions: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }): Commit[] {
+function logCommits(revisions: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }): Commit[] | null {
   const field = '\x1f';
   const end = '\x1e';
-  const result = tryRunCommand('git', ['log', `--format=%H${field}%B${end}`, ...revisions], {
+  const result = tryRunCommand('git', ['log', `--format=%H${field}%cI${field}%B${end}`, ...revisions], {
     cwd: options.cwd,
     env: options.env,
   });
   if (result === null) {
-    return [];
+    return null;
   }
 
   const commits: Commit[] = [];
   for (const chunk of result.stdout.split(end)) {
     const text = chunk.trim();
     if (text === '') continue;
-    const split = text.indexOf(field);
-    if (split === -1) continue;
-    const sha = text.slice(0, split).trim();
-    if (sha !== '') {
-      commits.push({ sha, message: text.slice(split + field.length).trim() });
+    const [sha = '', committedAt = '', ...message] = text.split(field);
+    if (sha.trim() !== '') {
+      commits.push({ sha: sha.trim(), message: message.join(field).trim(), committedAt: committedAt || null });
     }
   }
   return commits;
 }
 
+/** The branch's commits, from the PR's list or the worktree's `git log`. */
+export interface ListedCommits {
+  commits: readonly Commit[];
+  /** A PR's list is in branch order, so it can be split by position. */
+  oldestFirst: boolean;
+}
+
 /**
- * Splits a commit list at a Review's start: `before` holds the commits reachable from `head`
- * (the Attempt's), `after` the rest (the Review's). A commit the worktree doesn't have can't
- * be placed, so it goes to `after` and `unknown` says the split is a guess.
+ * Splits a commit list at a Review's start: `before` holds the commits up to `head` (the
+ * Attempt's), `after` the rest (the Review's). A list that is `oldestFirst`, as a PR's is, and
+ * holds `head` is split there by position. Otherwise git in the worktree says which commits `head`
+ * reaches; one the worktree doesn't have can't be placed, so it goes to `after` and `unknown` says
+ * the split is a guess.
  */
 export function splitAtHead(
-  commits: readonly Commit[],
+  { commits, oldestFirst }: ListedCommits,
   options: { cwd: string; env: NodeJS.ProcessEnv; head: string },
 ): { before: Commit[]; after: Commit[]; unknown: boolean } {
+  const at = oldestFirst ? commits.findIndex((commit) => commit.sha === options.head) : -1;
+  if (at !== -1) {
+    return { before: commits.slice(0, at + 1), after: commits.slice(at + 1), unknown: false };
+  }
   const before: Commit[] = [];
   const after: Commit[] = [];
   let unknown = false;
@@ -170,25 +221,28 @@ export function splitAtHead(
  */
 export function classifyCommits(
   commits: readonly Commit[],
-  outputs: readonly string[],
+  calls: readonly GitCall[],
   handoff: readonly HandoffCommit[] = [],
 ): ObservedCommits {
   const harness: string[] = [];
   const hand: string[] = [];
   let uncertain = false;
+  // Only a `git commit` call's output counts: a pull or merge prints commits others made.
+  const commitCalls = calls.filter((call) => call.isCommit);
 
   for (const commit of commits) {
     const sha = commit.sha.trim();
     if (sha === '' || handoff.some((given) => given.sha === sha)) continue;
 
-    if (outputs.some((output) => namesSha(output, sha))) {
+    if (commitCalls.some((call) => namesSha(call.output, sha)) || calls.some((call) => ranAt(call, commit.committedAt))) {
       harness.push(sha);
       continue;
     }
 
-    // A rewritten SHA (after a rebase or amend) still leaves the message in the old output.
+    // A rewritten SHA (after a rebase or amend) still leaves the message in the old output, and a
+    // commit made after its call's window, or by a quiet call, in the command that wrote it.
     const subject = subjectOf(commit.message);
-    if (subject !== null && outputs.some((output) => output.includes(subject))) {
+    if (subject !== null && commitCalls.some((call) => call.output.includes(subject) || call.command.includes(subject))) {
       harness.push(sha);
       uncertain = true;
       continue;
@@ -203,6 +257,43 @@ export function classifyCommits(
   }
 
   return { harness, hand, uncertain };
+}
+
+/** Whether a commit with this committer date was made while the call ran. */
+function ranAt(call: GitCall, committedAt: string | null): boolean {
+  const at = committedAt === null ? Number.NaN : Date.parse(committedAt);
+  return call.window !== null && at >= call.window.from && at <= call.window.to;
+}
+
+/**
+ * A certain split recorded earlier, for commits that can no longer be listed or placed: each is
+ * classified again when `known` still has its date and message, else kept as recorded. One that
+ * could now only be guessed at is kept as recorded too, so the split stays certain.
+ */
+export function reclassifyCommits(
+  recorded: ObservedCommits,
+  known: readonly Commit[],
+  calls: readonly GitCall[],
+  handoff: readonly HandoffCommit[] = [],
+): ObservedCommits {
+  const result: ObservedCommits = { harness: [], hand: [], uncertain: false };
+  for (const side of ['harness', 'hand'] as const) {
+    for (const sha of recorded[side]) {
+      const commit = known.find((candidate) => candidate.sha === sha);
+      if (commit === undefined) {
+        result[side].push(sha);
+        continue;
+      }
+      const again = classifyCommits([commit], calls, handoff);
+      if (again.uncertain) {
+        result[side].push(sha);
+        continue;
+      }
+      result.harness.push(...again.harness);
+      result.hand.push(...again.hand);
+    }
+  }
+  return result;
 }
 
 /**

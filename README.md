@@ -485,8 +485,12 @@ on the same path. The sessions are copied into `blobs/`, and an `attempt.observe
 holds turn counts, hourly tokens per model, notional cost and Route drift. A dsh session is
 stored as its decompressed JSONL rather than the zstd file, so its tool calls and results stay
 readable. The snapshot also splits the Attempt branch's commits into Harness commits and
-Hand commits (a commit is a Harness commit when its SHA or message appears in a `git commit` call's
-output; a message-only match, such as after a rebase, marks the split uncertain), and records
+Hand commits. A commit is a Harness commit when its SHA is in the output of one of the Harness's
+`git commit` calls, or its committer date falls while one of its commit-making git calls (`commit`,
+`merge`, `pull`, `rebase`, `cherry-pick`, `revert` or `am`) was running, so a quiet commit and a
+merge the Harness ran both count. Failing those, one whose subject is in a `git commit` call's output
+or command, such as after a rewrite or a call moved to the background, is a Harness commit too, but
+marks the split uncertain. Any other commit is a Hand commit. The snapshot also records
 the linked PR's URL, number, state, `mergedAt` and merge SHA. The PR comes from Claude's
 `pr-link` record, or from `gh pr list --head <branch> --state all` otherwise, and its state is
 refreshed on every sweep, so a done Attempt whose PR is merged or closed becomes Settled.
@@ -494,8 +498,19 @@ Once an Attempt has a Review, everything on the branch from the Review's start b
 Review: the Attempt's window and commit range end at `review.started` (its recorded `head`), and a
 `review.observed` snapshot covers the Review's own window, from its start until the next Attempt
 or Review in that worktree. Its commits are split into Harness and Hand commits against its own
-transcripts. A commit the worktree doesn't have, or a Review start with no recorded `head`, marks
-the split uncertain. A Review's Grade
+transcripts. Where the Review's `head` (or a later Attempt's `base.sha`) is in the PR's commit list,
+the list is split there by position, which needs no worktree; otherwise git in the worktree says which
+side each commit is on.
+
+For an Attempt and a Review alike, when the commits can't be placed on their side of that boundary,
+or none can be listed (no PR and no worktree, or GitHub didn't answer), the commits of the last
+snapshot whose split was certain are used again, so that split is not replaced by a worse one. Each
+is classified afresh where its date and message are still to hand, unless that could only be a guess. An
+empty split that collector version 6 or older recorded doesn't displace an earlier one with commits.
+With no certain snapshot, a commit the worktree doesn't have marks the split uncertain, as does a
+Review start with no recorded `head`.
+
+A Review's Grade
 follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it assisted; no
 transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
 the Attempt's Grade.

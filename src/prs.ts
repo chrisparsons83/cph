@@ -225,7 +225,7 @@ function key(repo: string, number: number): string {
 function prsQuery(numbers: readonly number[]): string {
   const selections = numbers.map(
     (number) =>
-      `pr${number}: pullRequest(number: ${number}) { number url state mergedAt mergeCommit { oid } headRefOid commits(first: 100) { nodes { commit { oid messageHeadline messageBody } } } }`,
+      `pr${number}: pullRequest(number: ${number}) { number url state mergedAt mergeCommit { oid } headRefOid commits(first: 100) { nodes { commit { oid committedDate messageHeadline messageBody } } } }`,
   );
   return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${selections.join(' ')} } }`;
 }
@@ -332,7 +332,7 @@ function commitsOf(value: unknown): Commit[] | null {
     const sha = stringOrNull(entry['oid']);
     if (sha === null) continue;
     const message = joinMessage(stringOrNull(entry['messageHeadline']), stringOrNull(entry['messageBody']));
-    commits.push({ sha, message });
+    commits.push({ sha, message, committedAt: stringOrNull(entry['committedDate']) });
   }
   return commits;
 }
