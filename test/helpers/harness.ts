@@ -848,6 +848,18 @@ if (name === 'claude') {
     // A runaway Harness: allocate Buffers until something kills it.
     ${ALLOCATE_FOREVER}
   }
+  if (process.env.STUB_CLAUDE_RUNAWAY_CHILD) {
+    // A Harness that starts a runaway test process: the child dies over the cap and the Harness carries on.
+    const child = childProcess.spawn(process.execPath, ['-e', ${JSON.stringify(ALLOCATE_FOREVER)}], { stdio: 'ignore' });
+    child.on('exit', (code, signal) => {
+      if (signal !== 'SIGKILL') {
+        process.stderr.write('claude stub: runaway child exited ' + String(signal ?? code) + '\\n');
+        process.exit(1);
+      }
+      process.exit(0);
+    });
+    return;
+  }
   if (process.env.STUB_CLAUDE_UNTIL_FILE) {
     // Stay running until the test creates the file, like a Harness the human later quits.
     process.stdout.write('claude stub running\\n');
