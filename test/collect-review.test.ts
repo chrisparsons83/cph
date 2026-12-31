@@ -263,7 +263,7 @@ test('cph collect flags a split it cannot place when no earlier one was certain'
 });
 
 /** Sets the stub PR #7 to list these commits, oldest first as GitHub does. */
-function setPrCommits(env: TestEnv, commits: ReadonlyArray<[oid: string, subject: string]>): void {
+function setPrCommits(env: TestEnv, commits: ReadonlyArray<[oid: string, subject: string, date?: string]>): void {
   env.setPrs([
     {
       number: 7,
@@ -271,11 +271,11 @@ function setPrCommits(env: TestEnv, commits: ReadonlyArray<[oid: string, subject
       state: 'OPEN',
       mergedAt: null,
       mergeCommit: null,
-      commits: commits.map(([oid, messageHeadline]) => ({
+      commits: commits.map(([oid, messageHeadline, committedDate = '2026-11-20T09:00:00Z']) => ({
         oid,
         messageHeadline,
         messageBody: '',
-        committedDate: '2026-11-20T09:00:00Z',
+        committedDate,
       })),
     },
   ]);
@@ -386,6 +386,24 @@ test('cph collect does not turn a kept split uncertain by classifying it again',
   assert.deepEqual(commitsOf(env, 'rev_1'), commits);
 });
 
+test('cph collect keeps a certain split over the empty one an earlier collector recorded when it could list nothing', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const { attemptSha, reviewSha } = await reviewedAttempt(env);
+  await env.runCli(['collect']);
+  const commits = { harness: [], hand: [], uncertain: false };
+  const later = '2099-01-01T00:00:00.000Z';
+  const collector = { version: 6, sources: ['claude-code'] };
+  append(env, 'attempt.observed', later, { attempt: 'att_1', collector, transcripts: [], commits, pr: null });
+  append(env, 'review.observed', later, { review: 'rev_1', collector, transcripts: [], commits });
+  env.setPrs([]);
+
+  await collectWithoutWorktree(env);
+
+  assert.deepEqual(commitsOf(env, 'att_1'), { harness: [attemptSha], hand: [], uncertain: false });
+  assert.deepEqual(commitsOf(env, 'rev_1'), { harness: [reviewSha], hand: [], uncertain: false });
+});
+
 test('cph collect grades a Review clean when its Harness committed quietly, dated by the PR’s commit list', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -402,18 +420,9 @@ test('cph collect grades a Review clean when its Harness committed quietly, date
     .write();
   // The PR lists a commit the worktree never fetched, so only its list can say when it was made.
   const reviewSha = 'a'.repeat(40);
-  env.setPrs([
-    {
-      number: 7,
-      url: 'https://github.com/acme/widgets/pull/7',
-      state: 'OPEN',
-      mergedAt: null,
-      mergeCommit: null,
-      commits: [
-        { oid: head, messageHeadline: 'add the widget', messageBody: '', committedDate: at(20) },
-        { oid: reviewSha, messageHeadline: 'Apply review judgement calls', messageBody: '', committedDate: at(45) },
-      ],
-    },
+  setPrCommits(env, [
+    [head, 'add the widget', at(20)],
+    [reviewSha, 'Apply review judgement calls', at(45)],
   ]);
 
   await env.runCli(['collect']);

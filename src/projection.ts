@@ -1,4 +1,5 @@
 import type { AnnotatedEvent, Blame, EndReason } from './attempt.js';
+import type { ObservedCommits } from './commits.js';
 import type { Route } from './config.js';
 import { addCost, costOf, emptyCost, resolvedModelOf, type Cost } from './cost.js';
 import { ATTEMPT_KINDS, isPlanningKind, type AttemptKind, type BuildKind, type PlanningKind } from './pending.js';
@@ -12,6 +13,18 @@ export type Grade = 'clean' | 'assisted' | 'failed';
 
 /** More Follow-up turns than this makes a done Attempt assisted. */
 export const MAX_CLEAN_FOLLOW_UPS = 2;
+
+/**
+ * Collectors older than this version recorded an empty split, marked certain, when they could not
+ * list the commits at all, so one of theirs says nothing against an earlier split that held some.
+ */
+const FIRST_COLLECTOR_TO_TELL_UNLISTED_FROM_NONE = 7;
+
+/** The commit split of a snapshot that was certain of it, and when that snapshot was written. */
+export interface CertainSplit {
+  ts: string;
+  commits: ObservedCommits;
+}
 
 /**
  * Pure: turns the append-only event list into Attempts, Tickets, Planning sessions and grader runs. Every
@@ -55,8 +68,8 @@ export interface ProjectedAttempt {
   commitsUncertain: boolean;
   /** The newest `attempt.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
-  /** The newest snapshot whose commit split was certain, for when the commits can't be placed again. */
-  certainSplit: StoredEvent | null;
+  /** The newest certain commit split, for when the commits can't be placed again. */
+  certainSplit: CertainSplit | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
   /** Every well-formed Grader verdict, whatever prompt version wrote it. */
   verdicts: GraderVerdict[];
@@ -111,8 +124,8 @@ export interface ProjectedReview {
   override: boolean;
   /** The newest `review.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
-  /** The newest snapshot whose commit split was certain, for when the commits can't be placed again. */
-  certainSplit: StoredEvent | null;
+  /** The newest certain commit split, for when the commits can't be placed again. */
+  certainSplit: CertainSplit | null;
   /** The commit split was matched only by message, so the Review can't be graded from it. */
   commitsUncertain: boolean;
   /**
@@ -675,13 +688,21 @@ function recordedSession(id: string, event: StoredEvent): RecordedSession {
   };
 }
 
-/** Keeps the newest snapshot whose commit split was certain, which may not be the newest snapshot. */
-function keepCertainSplit(of: { certainSplit: StoredEvent | null }, event: StoredEvent): void {
-  const commits = event['commits'] as { harness?: unknown; hand?: unknown } | undefined;
-  if (!Array.isArray(commits?.harness) || !Array.isArray(commits.hand) || commitSplitUncertain(event)) return;
-  if (of.certainSplit === null || event.ts >= of.certainSplit.ts) {
-    of.certainSplit = event;
-  }
+/** Keeps the newest certain commit split, which may not be the newest snapshot's. */
+function keepCertainSplit(of: { certainSplit: CertainSplit | null }, event: StoredEvent): void {
+  const recorded = event['commits'] as { harness?: unknown; hand?: unknown } | undefined;
+  if (!Array.isArray(recorded?.harness) || !Array.isArray(recorded.hand) || commitSplitUncertain(event)) return;
+  const kept = of.certainSplit;
+  if (kept !== null && event.ts < kept.ts) return;
+  const commits: ObservedCommits = { harness: recorded.harness, hand: recorded.hand, uncertain: false };
+  const version = (event['collector'] as { version?: unknown } | undefined)?.version;
+  const mayBeUnlisted = typeof version === 'number' && version < FIRST_COLLECTOR_TO_TELL_UNLISTED_FROM_NONE;
+  if (mayBeUnlisted && !holdsCommits(commits) && kept !== null && holdsCommits(kept.commits)) return;
+  of.certainSplit = { ts: event.ts, commits };
+}
+
+function holdsCommits(commits: ObservedCommits): boolean {
+  return commits.harness.length > 0 || commits.hand.length > 0;
 }
 
 function observeSession(session: RecordedSession | undefined, event: StoredEvent): void {

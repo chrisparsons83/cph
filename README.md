@@ -500,11 +500,17 @@ Review: the Attempt's window and commit range end at `review.started` (its recor
 or Review in that worktree. Its commits are split into Harness and Hand commits against its own
 transcripts. Where the Review's `head` (or a later Attempt's `base.sha`) is in the PR's commit list,
 the list is split there by position, which needs no worktree; otherwise git in the worktree says which
-side each commit is on. When neither can place the commits, or none can be listed (no PR and no
-worktree, or GitHub didn't answer), the commits of the last snapshot whose split was certain are used
-again, classified afresh where their date and message are still to hand. With no such snapshot, a
-commit the worktree doesn't have marks the split uncertain, as does a Review start with no recorded
-`head`. A Review's Grade
+side each commit is on.
+
+For an Attempt and a Review alike, when the commits can't be placed on their side of that boundary,
+or none can be listed (no PR and no worktree, or GitHub didn't answer), the commits of the last
+snapshot whose split was certain are used again, so that split is not replaced by a worse one. Each
+is classified afresh where its date and message are still to hand, unless that could only be a guess. An
+empty split that collector version 6 or older recorded doesn't displace an earlier one with commits.
+With no certain snapshot, a commit the worktree doesn't have marks the split uncertain, as does a
+Review start with no recorded `head`.
+
+A Review's Grade
 follows the Attempt rule (Hand commits, or more than 2 Follow-up turns, make it assisted; no
 transcript or an uncertain split means no Grade) and is worked out at projection time, apart from
 the Attempt's Grade.

@@ -175,6 +175,13 @@ function logCommits(revisions: readonly string[], options: { cwd: string; env: N
   return commits;
 }
 
+/** The branch's commits, from the PR's list or the worktree's `git log`. */
+export interface ListedCommits {
+  commits: readonly Commit[];
+  /** A PR's list is in branch order, so it can be split by position. */
+  oldestFirst: boolean;
+}
+
 /**
  * Splits a commit list at a Review's start: `before` holds the commits up to `head` (the
  * Attempt's), `after` the rest (the Review's). A list that is `oldestFirst`, as a PR's is, and
@@ -183,10 +190,10 @@ function logCommits(revisions: readonly string[], options: { cwd: string; env: N
  * the split is a guess.
  */
 export function splitAtHead(
-  commits: readonly Commit[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; head: string; oldestFirst: boolean },
+  { commits, oldestFirst }: ListedCommits,
+  options: { cwd: string; env: NodeJS.ProcessEnv; head: string },
 ): { before: Commit[]; after: Commit[]; unknown: boolean } {
-  const at = options.oldestFirst ? commits.findIndex((commit) => commit.sha === options.head) : -1;
+  const at = oldestFirst ? commits.findIndex((commit) => commit.sha === options.head) : -1;
   if (at !== -1) {
     return { before: commits.slice(0, at + 1), after: commits.slice(at + 1), unknown: false };
   }

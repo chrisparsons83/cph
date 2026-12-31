@@ -9,6 +9,7 @@ import {
   splitAtHead,
   type Commit,
   type HandoffCommit,
+  type ListedCommits,
   type ObservedCommits,
 } from './commits.js';
 import type { Harness } from './config.js';
@@ -17,7 +18,7 @@ import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, PrBatch, readPrLink, type PrHint, type PrLookup, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
-import { project, type ProjectedAttempt, type ProjectedReview, type Projection, type AnyRecordedSession } from './projection.js';
+import { project, type CertainSplit, type ProjectedAttempt, type ProjectedReview, type Projection, type AnyRecordedSession } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
 import {
   standsAfterHuman,
@@ -404,18 +405,18 @@ function collectAttempt(
     batch: collect.prs,
   });
   const listed = listCommits(lookup, () => localCommitsFor(attempt, path, env));
-  const all = listed?.commits ?? [];
+  const all = listed ?? NONE_LISTED;
   const takeover = commitsEndOf(projection, attempt);
   let own: OwnCommits;
   if (takeover === null) {
-    own = { commits: all, unplaced: false };
+    own = { commits: all.commits, unplaced: false };
   } else if (path !== null && takeover.head !== null) {
     // The Attempt's commits stop where its Review, or a later Attempt in its worktree, started.
-    const split = splitAtHead(all, { cwd: path, env, head: takeover.head, oldestFirst: listed?.oldestFirst === true });
+    const split = splitAtHead(all, { cwd: path, env, head: takeover.head });
     own = { commits: split.before, unplaced: split.unknown };
   } else {
     // Without that start there is no telling which commits are the Attempt's.
-    own = { commits: all, unplaced: true };
+    own = { commits: all.commits, unplaced: true };
   }
   const commits = observeCommits(listed, own, attempt.certainSplit, files, handoffOf(attempt.started));
 
@@ -506,12 +507,13 @@ function collectReview(
             batch: collect.prs,
           });
     const listed = listCommits(lookup, () => localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' }));
-    const at = { cwd: worktree, env, oldestFirst: listed?.oldestFirst === true };
+    const all = listed ?? NONE_LISTED;
+    const at = { cwd: worktree, env };
     // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
     const nextHead = baseShaOf(nextReusedAttempt(projection, review.started));
-    const beforeNext = nextHead === null ? null : splitAtHead(listed?.commits ?? [], { ...at, head: nextHead });
+    const beforeNext = nextHead === null ? null : splitAtHead(all, { ...at, head: nextHead });
     // Only what came after the Review started is the Review's, however the list was found.
-    const split = splitAtHead(beforeNext?.before ?? listed?.commits ?? [], { ...at, head });
+    const split = splitAtHead(beforeNext === null ? all : { ...all, commits: beforeNext.before }, { ...at, head });
     const own = { commits: split.after, unplaced: split.unknown || beforeNext?.unknown === true };
     commits = observeCommits(listed, own, review.certainSplit, activity.files);
   }
@@ -540,12 +542,7 @@ function collectReview(
   return { snapshot, written: !unchanged, files: activity.files };
 }
 
-/** The branch's commits, from the PR's list or the worktree's `git log`. */
-interface ListedCommits {
-  commits: Commit[];
-  /** A PR's list is in branch order, so it can be split by position. */
-  oldestFirst: boolean;
-}
+const NONE_LISTED: ListedCommits = { commits: [], oldestFirst: false };
 
 /** Null when neither the PR nor the worktree can list them. */
 function listCommits(lookup: PrLookup | null, local: () => Commit[] | null): ListedCommits | null {
@@ -571,13 +568,13 @@ interface OwnCommits {
 function observeCommits(
   listed: ListedCommits | null,
   own: OwnCommits,
-  certainSplit: StoredEvent | null,
+  certainSplit: CertainSplit | null,
   files: readonly TranscriptFile[],
   handoff: readonly HandoffCommit[] = [],
 ): ObservedCommits {
   const calls = readGitCalls(files);
   if (certainSplit !== null && (listed === null || own.unplaced)) {
-    return reclassifyCommits(certainSplit['commits'] as ObservedCommits, listed?.commits ?? [], calls, handoff);
+    return reclassifyCommits(certainSplit.commits, listed?.commits ?? [], calls, handoff);
   }
   const classified = classifyCommits(own.commits, calls, handoff);
   return { ...classified, uncertain: classified.uncertain || own.unplaced };

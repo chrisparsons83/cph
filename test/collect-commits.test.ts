@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { DshSessionFixture } from './helpers/dsh-session.js';
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
+import { project } from '../src/projection.js';
+import type { StoredEvent } from '../src/store.js';
 
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
 const FLASH = { harness: 'dsh-tui', harnessVersion: '0.20.1', model: 'deepseek-flash', effort: 'high' };
@@ -327,6 +329,8 @@ function endedAttempt(env: TestEnv, patch: Record<string, unknown> = {}): string
   return base;
 }
 
+const gradeOf = (env: TestEnv): unknown => project(env.events() as StoredEvent[]).attempts[0]?.grade;
+
 test('cph collect takes a quiet commit dated while the Harness ran git commit -q as its own', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -342,6 +346,7 @@ test('cph collect takes a quiet commit dated while the Harness ran git commit -q
 
   await env.runCli(['collect']);
   assert.deepEqual(observed(env)['commits'], { harness: [sha], hand: [], uncertain: false });
+  assert.equal(gradeOf(env), 'clean');
 });
 
 /** A branch off `main` that has gained a commit since, and that commit. */
@@ -478,4 +483,5 @@ test('cph collect takes a dsh-tui Attempt’s quiet commit as its own', async (t
 
   await env.runCli(['collect']);
   assert.deepEqual(observed(env)['commits'], { harness: [sha], hand: [], uncertain: false });
+  assert.equal(gradeOf(env), 'clean');
 });
