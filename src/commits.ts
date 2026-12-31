@@ -36,9 +36,12 @@ export interface ObservedCommits {
  * own options before it (`git -C <path> commit`).
  */
 function gitRunning(subcommands: string): RegExp {
-  const value = `(?:"[^"]*"|'[^']*'|[^\\s"']+)`;
-  const option = `(?:(?:-C|-c|--git-dir|--work-tree)\\s+${value}|--?[\\w-]+(?:=${value})?)`;
-  return new RegExp(`\\bgit(?:\\s+${option})*\\s+(?:${subcommands})(?![\\w-])`);
+  // A backslash before a line break carries the command on to the next line.
+  const space = String.raw`(?:\s|\\\r?\n)+`;
+  // One shell word, which may be quoted only in part, as in `user.name='A B'`.
+  const value = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\])+`;
+  const option = `(?:(?:-C|-c|--git-dir|--work-tree)${space}${value}|--?[\\w-]+(?:=${value})?)`;
+  return new RegExp(`\\bgit(?:${space}${option})*${space}(?:${subcommands})(?![\\w-])`);
 }
 
 const GIT_COMMIT = gitRunning('commit');
@@ -256,8 +259,9 @@ function ranAt(call: GitCall, committedAt: string | null): boolean {
 }
 
 /**
- * A split recorded earlier, for commits that can no longer be listed or placed: each is classified
- * again when `known` still has its date and message, else kept as recorded.
+ * A certain split recorded earlier, for commits that can no longer be listed or placed: each is
+ * classified again when `known` still has its date and message, else kept as recorded. One that
+ * could now only be guessed at is kept as recorded too, so the split stays certain.
  */
 export function reclassifyCommits(
   recorded: ObservedCommits,
@@ -274,9 +278,12 @@ export function reclassifyCommits(
         continue;
       }
       const again = classifyCommits([commit], calls, handoff);
+      if (again.uncertain) {
+        result[side].push(sha);
+        continue;
+      }
       result.harness.push(...again.harness);
       result.hand.push(...again.hand);
-      result.uncertain ||= again.uncertain;
     }
   }
   return result;

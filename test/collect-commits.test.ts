@@ -438,6 +438,32 @@ test('cph collect leaves a commit the Harness did not make as a Hand commit, tho
   assert.deepEqual(observed(env)['commits'], { harness: [], hand: [sha], uncertain: false });
 });
 
+test('cph collect finds the commit call behind quoting and line breaks in git’s own options', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  endedAttempt(env);
+
+  const quoted = commit(env, 'one.txt', 'one\n', 'add one', '2026-11-20T10:07:00Z');
+  const joined = commit(env, 'two.txt', 'two\n', 'add two', '2026-11-20T10:09:00Z');
+  const continued = commit(env, 'three.txt', 'three\n', 'add three', '2026-11-20T10:11:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', {
+      command: "git add -A && git -c user.name='A B' -c user.email=\"a@b.c\" commit -qF /tmp/message",
+    })
+    .toolResult(at(2), 'toolu_1', '')
+    .toolCall(at(4), 'toolu_2', 'Bash', { command: 'git -C "$D"/sub -c user.name=A\\ B commit -qF /tmp/message' })
+    .toolResult(at(4), 'toolu_2', '')
+    .toolCall(at(6), 'toolu_3', 'Bash', { command: 'git \\\n  commit -qF /tmp/message' })
+    .toolResult(at(6), 'toolu_3', '')
+    .write();
+
+  await env.runCli(['collect']);
+  const commits = observed(env)['commits'] as { harness: string[]; hand: string[] };
+  assert.deepEqual(commits.hand, []);
+  assert.deepEqual(commits.harness.sort(), [quoted, joined, continued].sort());
+});
+
 test('cph collect takes a dsh-tui Attempt’s quiet commit as its own', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());

@@ -364,6 +364,28 @@ test('cph collect classifies a kept split again where it still has the commit’
   assert.deepEqual(commitsOf(env, 'rev_1'), { harness: [reviewSha], hand: [goneSha], uncertain: false });
 });
 
+test('cph collect does not turn a kept split uncertain by classifying it again', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), '/review 42')
+    .toolCall(at(45), 'toolu_1', 'Bash', { command: 'git commit -qm "fix a rule break"' })
+    .toolResult(at(46), 'toolu_1', '')
+    .write();
+  // Dated outside the call, so only the subject in its command matches: a guess.
+  const reviewSha = 'a'.repeat(40);
+  setPrCommits(env, [[reviewSha, 'fix a rule break']]);
+  const commits = { harness: [], hand: [reviewSha], uncertain: false };
+  append(env, 'review.observed', at(100), { review: 'rev_1', transcripts: [], commits });
+
+  await collectWithoutWorktree(env);
+
+  assert.deepEqual(commitsOf(env, 'rev_1'), commits);
+});
+
 test('cph collect grades a Review clean when its Harness committed quietly, dated by the PR’s commit list', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
