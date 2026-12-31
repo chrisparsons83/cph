@@ -151,6 +151,7 @@ export function claudeConversations(window: Omit<ActivityWindow, 'route' | 'sess
     return [
       {
         id: claudeSessionId(path),
+        startedAt: records.map((record) => record['timestamp']).find((at) => typeof at === 'string') ?? (messages[0]?.['timestamp'] as string),
         lastActivityAt: messages.map((record) => record['timestamp'] as string).reduce((last, at) => (at > last ? at : last)),
         opening: opening === undefined ? null : messageText(opening),
         after: records.flatMap(derivedFrom),

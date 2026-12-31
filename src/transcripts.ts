@@ -82,12 +82,26 @@ export interface ActivityWindow {
 export interface SavedConversation {
   /** The session ID the Harness resumes it by. */
   id: string;
+  /** When it was opened, which may be before the window it was looked for in. */
+  startedAt: string;
   /** Its newest message inside the window it was looked for in. */
   lastActivityAt: string;
   /** The first message the human sent in it, or null when there is none. */
   opening: string | null;
   /** The conversations it was carried on from, such as the one a `/clear` left; empty when not known. */
   after: string[];
+}
+
+/** These conversations, and every one carried on from them, however many times they were cleared. */
+export function withSuccessors(ids: readonly string[], saved: readonly SavedConversation[]): Set<string> {
+  const found = new Set(ids);
+  for (let known = -1; known !== found.size; ) {
+    known = found.size;
+    for (const { id, after } of saved) {
+      if (after.some((earlier) => found.has(earlier))) found.add(id);
+    }
+  }
+  return found;
 }
 
 export interface HarnessActivity {

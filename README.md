@@ -464,9 +464,10 @@ When a Harness exits non-zero, the wrapper **Resumes** it in the same tab with n
 record's own conversation on the same Route, under the same memory cap (`claude … --resume <session
 id>`, or `dsh-tui . --resume=<session id>` after writing the saved choices again), and sends one fixed
 message saying the Harness stopped and to continue. This goes for Attempts, Reviews, Planning
-sessions, Retro sessions and Walkthroughs, and no end is recorded. The conversation is the newest one
-saved in the record's window in its worktree, so a `/clear` is followed; a Triage, which shares the main worktree,
-only resumes conversations known to be its own. It gives up after 3 automatic Resumes in one tab, or when
+sessions, Retro sessions and Walkthroughs, and no end is recorded. The conversation is the newest of the
+record's own, never a neighbour's, such as that of an Attempt whose tab is still open while its Review runs. For Claude Code
+that is the one pinned at launch or any a `/clear` led to from it; for dsh-tui, which links none, it is any opened in the
+worktree since the record started, or for a Triage, which shares the main worktree, the one opened with its prompt. It gives up after 3 automatic Resumes in one tab, or when
 the Harness dies again within a minute of the last (`CPH_RESUME_MIN_MS`, default 60000), and the end
 menu or recorded end follows as usual. It never resumes by itself after exit code 0 or a closed tab, when the work is
 Finished, was already ended elsewhere (Remove anyway included), has lost its worktree, or saved no conversation.
@@ -552,8 +553,8 @@ transcript or an uncertain split means no Grade) and is worked out at projection
 the Attempt's Grade.
 Planning sessions are collected by the same transcript rules, from their start until the next
 Attempt, Review or session in that worktree, but only from the Claude session the wrapper pinned
-or a Resume reopened (Triage shares the main worktree with sessions started there by hand; after a
-`/clear` the new session is not counted unless it was Resumed), into `session.observed` snapshots: turns, tokens,
+(Triage shares the main worktree with sessions started there by hand; after a `/clear` the new
+session is not counted, unless the record was Resumed, when every session cleared from its own is), into `session.observed` snapshots: turns, tokens,
 notional cost and quota, with no commits, PR or Route drift. A session is Settled, and no longer
 collected, once it has ended and been collected since.
 A Review's snapshot also holds its **Review result**, from the line that reads exactly

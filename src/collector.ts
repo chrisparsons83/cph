@@ -23,6 +23,7 @@ import { EventStore, type StoredEvent } from './store.js';
 import {
   standsAfterHuman,
   type ActivityWindow,
+  withSuccessors,
   type HarnessActivity,
   type ReviewResult,
   type RouteDrift,
@@ -336,9 +337,10 @@ export function collectOne(
 /**
  * Writes a whole `session.observed` (or `retro.observed`) snapshot by the Attempt transcript rules
  * (from its start until the next Attempt, Review or session in that worktree), narrowed to the Claude session the
- * wrapper pinned and any a Resume reopened: Triage shares the main worktree with sessions started
- * there by hand. A session started over with `/clear` gets a new ID, so what follows it is not
- * counted unless it was resumed. Nothing is written when the snapshot matches the newest one.
+ * wrapper pinned: Triage shares the main worktree with sessions started there by hand. A session
+ * started over with `/clear` gets a new ID, so what follows it is not counted unless the record was
+ * resumed, when every conversation carried on from its own is. Nothing is written when the snapshot
+ * matches the newest one.
  */
 function collectSession(
   store: EventStore,
@@ -357,7 +359,7 @@ function collectSession(
     from: new Date(session.started.ts),
     until,
     route: session.route,
-    sessionIds: ownSessionIds(session),
+    sessionIds: ownSessionIds(projection, session, env),
   }, env);
 
   const subject =
@@ -658,10 +660,15 @@ export function pinnedSessionId(started: StoredEvent): string | null {
   return typeof launch.sessionId === 'string' && launch.sessionId !== '' ? launch.sessionId : null;
 }
 
-/** The pinned Claude session and every one a Resume reopened; null for dsh, whose first session ID isn't known. */
-function ownSessionIds(session: AnyRecordedSession): string[] | null {
+/**
+ * The pinned Claude session and, once a Resume has reopened the record, every conversation carried
+ * on from it or from one reopened; null for dsh, whose first session ID isn't known.
+ */
+function ownSessionIds(projection: Projection, session: AnyRecordedSession, env: NodeJS.ProcessEnv): string[] | null {
   const pinned = pinnedSessionId(session.started);
-  return pinned === null ? null : [pinned, ...resumedConversations(session.resumes)];
+  if (pinned === null) return null;
+  if (session.resumes.length === 0) return [pinned];
+  return [...withSuccessors([pinned, ...resumedConversations(session.resumes)], conversationsOf(projection, session, env))];
 }
 
 /** The conversation each of a record's Resumes reopened. */

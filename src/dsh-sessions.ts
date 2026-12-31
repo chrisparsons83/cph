@@ -142,6 +142,7 @@ export function dshConversations(window: Omit<ActivityWindow, 'route' | 'session
     return [
       {
         id: header.id,
+        startedAt: new Date(header.createdAt ?? Math.min(...records.filter((record) => record.type === 'user/message').map((record) => record.time), ...times)).toISOString(),
         lastActivityAt: new Date(Math.max(...times)).toISOString(),
         opening: opening === undefined ? null : blockText(opening.data?.['content']),
         // dsh doesn't say which session a new one took over from.

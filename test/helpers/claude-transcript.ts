@@ -60,6 +60,12 @@ export class TranscriptBuilder {
     return record;
   }
 
+  /** Claude Code's note, in a conversation a `/clear` opened, of the one it left. */
+  clearedFrom(sessionId: string): this {
+    this.records.push({ type: 'derived-from', v: 1, sessionId: this.sessionId, sessions: [{ type: 'claude_code_session', id: sessionId, via: 'clear' }] });
+    return this;
+  }
+
   /** A message the human typed (or a slash command they ran) in the prompt box. */
   human(at: string, content: string): this {
     this.records.push({

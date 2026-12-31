@@ -29,7 +29,7 @@ import {
   type AnyRecordedSession,
 } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
-import { RESUME_MESSAGE, type SavedConversation } from './transcripts.js';
+import { RESUME_MESSAGE, withSuccessors, type SavedConversation } from './transcripts.js';
 
 /** A Resume asked for on work that doesn't exist or can't be resumed now. */
 export class NotResumable extends CphError {}
@@ -115,9 +115,7 @@ function newestConversation(
   record: ProjectedRecord,
   env: NodeJS.ProcessEnv,
 ): string | null {
-  const saved = conversationsOf(projection, record, env);
-  const own = sharesItsWorktree(record) ? ownConversations(store, record, saved) : saved;
-  const newest = own.reduce<SavedConversation | null>(
+  const newest = ownConversations(store, record, conversationsOf(projection, record, env)).reduce<SavedConversation | null>(
     (found, candidate) => (found === null || candidate.lastActivityAt > found.lastActivityAt ? candidate : found),
     null,
   );
@@ -130,26 +128,21 @@ function sharesItsWorktree(record: ProjectedRecord): boolean {
 }
 
 /**
- * The conversations known to be the record's own: the one pinned at launch, any it was resumed on,
- * and any a `/clear` in one of those led to. dsh pins none and names no successor, so there it is
- * the one that opens with the record's prompt.
+ * The conversations that are the record's own. A neighbour's can be active in its window: an
+ * Attempt's tab may stay open while its Review runs. Claude's are the one pinned at launch, any the
+ * record was resumed on, and any a `/clear` in one of those led to. dsh pins none and names no
+ * successor, so there they are the ones opened since the record started, or, in the shared main
+ * worktree, the one that opens with the record's prompt.
  */
 function ownConversations(store: EventStore, record: ProjectedRecord, saved: readonly SavedConversation[]): SavedConversation[] {
   const pinned = pinnedSessionId(record.started);
-  const own = new Set([...(pinned === null ? [] : [pinned]), ...resumedConversations(record.resumes)]);
-  if (pinned === null) {
-    const prompt = promptOf(store, record.started);
-    for (const { id, opening } of saved) {
-      if (prompt !== null && opening?.trim() === prompt.trim()) own.add(id);
-    }
+  const own = withSuccessors([...(pinned === null ? [] : [pinned]), ...resumedConversations(record.resumes)], saved);
+  if (pinned !== null) return saved.filter(({ id }) => own.has(id));
+  if (!sharesItsWorktree(record)) {
+    return saved.filter(({ id, startedAt }) => own.has(id) || startedAt >= record.started.ts);
   }
-  for (let known = -1; known !== own.size; ) {
-    known = own.size;
-    for (const { id, after } of saved) {
-      if (after.some((earlier) => own.has(earlier))) own.add(id);
-    }
-  }
-  return saved.filter(({ id }) => own.has(id));
+  const prompt = promptOf(store, record.started);
+  return saved.filter(({ id, opening }) => own.has(id) || (prompt !== null && opening?.trim() === prompt.trim()));
 }
 
 function promptOf(store: EventStore, started: StoredEvent): string | null {

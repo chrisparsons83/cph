@@ -128,6 +128,35 @@ test("a resumed session's snapshot takes in the conversation it was resumed on, 
   assert.equal(tokens.reduce((sum, bucket) => sum + bucket.output, 0), 2 * 10 + 2 * 200);
 });
 
+test("a resumed session's snapshot counts every conversation it was cleared to, before and after the Resume", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  append(env, 'session.started', at(0), {
+    session: 'ses_1',
+    kind: 'triage',
+    project: { repo: 'acme/widgets' },
+    issue: 42,
+    worktree: env.worktree,
+    launch: launchOf(env, 'pinned'),
+    route: SONNET,
+  });
+  append(env, 'session.resumed', at(20), { session: 'ses_1', conversation: 'third', trigger: 'automatic' });
+  for (const [id, after, minute, output] of [
+    ['pinned', null, 5, 1],
+    ['second', 'pinned', 10, 20],
+    ['third', 'second', 15, 300],
+    ['fourth', 'third', 25, 4000],
+    ['by-hand', null, 25, 50000],
+  ] as const) {
+    const session = new SessionFixture(env.claudeConfig, env.worktree, id);
+    if (after !== null) session.clearedFrom(after);
+    session.human(at(minute), 'hello').assistant(at(minute + 1), 'claude-sonnet-5-5', 'high', { output }).write();
+  }
+  assert.equal((await env.runCli(['collect'])).code, 0);
+  const tokens = newest(env, 'session.observed')['tokens'] as Array<{ output: number }>;
+  assert.equal(tokens.reduce((sum, bucket) => sum + bucket.output, 0), 4321);
+});
+
 /** The launches of a stub Harness, its version checks left out. */
 function launches(env: TestEnv, name: 'claude' | 'dsh-tui'): string[][] {
   return env.logs(name).map((call) => call.argv).filter((argv) => !argv.includes('--version'));
@@ -331,6 +360,28 @@ test("a crashed Triage never resumes a neighbour's conversation in the main work
   await env.runWrapper({ env: stubRuns({ exit: 1 }, {}) });
   const [first, second] = launches(env, 'claude');
   assert.equal(second?.[second.indexOf('--resume') + 1], first?.[first.indexOf('--session-id') + 1]);
+});
+
+test("a crashed Review never resumes its Attempt's conversation, still in use in the Attempt's tab, on either Harness", async (t) => {
+  const later = new Date(Date.now() + 60_000).toISOString();
+  const router = { size: 'M', verifiable: true, source: 'label', pick: { tier: 'opus-medium', route: SONNET } };
+  const review = { kind: 'review', attempt: 'att_1', project: { repo: 'acme/widgets' }, issue: 42, tier: 'opus-medium', ladderVersion: 1, router, tags: [], override: false };
+  for (const harness of ['claude', 'dsh'] as const) {
+    const env = createTestEnv();
+    t.after(() => env.cleanup());
+    const dsh = harness === 'dsh';
+    startAttempt(env, at(0), dsh ? { route: FLASH, launch: launchOf(env, null) } : {});
+    if (dsh) {
+      new DshSessionFixture(env.dshHome, env.worktree).human(at(1), '/implement 42').human(later, 'one more thing').write();
+    } else {
+      new SessionFixture(env.claudeConfig, env.worktree, 'pinned').skill(at(1), 'implement', '42').human(later, 'one more thing').write();
+    }
+    writePending(env, { ...review, key: `review:${env.worktree}`, ...(dsh ? { route: { harness: 'dsh-tui', model: 'deepseek-flash', effort: 'high' } } : {}) });
+    await env.runWrapper({ wrapper: harness, env: stubRuns({ exit: 1 }, {}) });
+    const [first, second] = launches(env, dsh ? 'dsh-tui' : 'claude');
+    if (dsh) assert.equal(second?.[1], '--resume=dsh-first');
+    else assert.equal(second?.[second.indexOf('--resume') + 1], first?.[first.indexOf('--session-id') + 1]);
+  }
 });
 
 test('closing the tab of a resumed Attempt records its end with no reason', async (t) => {
