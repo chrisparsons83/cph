@@ -51,15 +51,16 @@ function observed(env: TestEnv, attempt = 'att_1'): Record<string, unknown> {
   return latest;
 }
 
-function git(env: TestEnv, args: string[]): string {
-  return execFileSync('git', args, { cwd: env.worktree, encoding: 'utf8' }).trim();
+function git(env: TestEnv, args: string[], committerDate?: string): string {
+  const dated = committerDate === undefined ? {} : { env: { ...process.env, GIT_COMMITTER_DATE: committerDate } };
+  return execFileSync('git', args, { cwd: env.worktree, encoding: 'utf8', ...dated }).trim();
 }
 
-/** Writes a file and commits it in the worktree, as the Harness or the human would. */
-function commit(env: TestEnv, file: string, content: string, message: string): string {
+/** Writes a file and commits it in the worktree, as the Harness or the human would, dated `date` when given. */
+function commit(env: TestEnv, file: string, content: string, message: string, date?: string): string {
   writeFileSync(join(env.worktree, file), content);
   git(env, ['add', file]);
-  git(env, ['commit', '-m', message]);
+  git(env, ['commit', '-m', message], date);
   return git(env, ['rev-parse', 'HEAD']);
 }
 
@@ -316,4 +317,139 @@ test('cph collect finds the PR through gh pr list and refreshes its state on eac
     env.events().filter((event) => event['type'] === 'attempt.observed' && event['attempt'] === 'att_1').length,
     2,
   );
+});
+
+/** An Attempt on its own branch, ended, ready for commits and a transcript. */
+function endedAttempt(env: TestEnv, patch: Record<string, unknown> = {}): string {
+  const base = git(env, ['rev-parse', 'HEAD']);
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: base }, ...patch });
+  end(env, 'att_1', at(30));
+  return base;
+}
+
+test('cph collect takes a quiet commit dated while the Harness ran git commit -q as its own', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  endedAttempt(env);
+
+  // git dates a commit to the whole second, so it reads as earlier than the call that made it.
+  const sha = commit(env, 'harness.txt', 'harness\n', 'add the widget', '2026-11-20T10:07:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall('2026-11-20T10:07:00.400Z', 'toolu_1', 'Bash', { command: 'git commit -qF /tmp/message' })
+    .toolResult('2026-11-20T10:07:01.200Z', 'toolu_1', '')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [sha], hand: [], uncertain: false });
+});
+
+/** A branch off `main` that has gained a commit since, and that commit. */
+function movedMain(env: TestEnv, date: string): string {
+  git(env, ['checkout', '-b', 'other-work']);
+  const sha = commit(env, 'main.txt', 'main\n', 'someone else’s work on main', date);
+  git(env, ['checkout', '-']);
+  return sha;
+}
+
+function merge(env: TestEnv, ref: string, date: string): string {
+  git(env, ['merge', '--no-ff', '--no-edit', ref], date);
+  return git(env, ['rev-parse', 'HEAD']);
+}
+
+test('cph collect takes a quiet git -C commit and a merge the Harness ran as its own', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const main = movedMain(env, '2026-11-20T09:00:00Z');
+  endedAttempt(env);
+
+  const quiet = commit(env, 'harness.txt', 'harness\n', 'add the widget', '2026-11-20T10:07:00Z');
+  const merged = merge(env, main, '2026-11-20T10:09:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: `git -C "${env.worktree}" commit -qm "$(cat /tmp/message)"` })
+    .toolResult(at(2), 'toolu_1', '')
+    .toolCall(at(4), 'toolu_2', 'Bash', { command: `cd ${env.worktree} && git -c core.editor=true merge -q ${main}` })
+    .toolResult(at(4), 'toolu_2', '')
+    .write();
+
+  await env.runCli(['collect']);
+  const commits = observed(env)['commits'] as { harness: string[]; hand: string[]; uncertain: boolean };
+  // The merged-in commit keeps its own earlier date, so the merge did not make it.
+  assert.deepEqual(commits.harness.sort(), [quiet, merged].sort());
+  assert.deepEqual(commits.hand, [main]);
+  assert.equal(commits.uncertain, false);
+});
+
+test('cph collect counts a merge of the default branch that the Harness did not run as a Hand commit', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const main = movedMain(env, '2026-11-20T09:00:00Z');
+  endedAttempt(env);
+
+  const merged = merge(env, main, '2026-11-20T10:09:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    // Neither reads nor moves a commit, so its window is not one.
+    .toolCall(at(4), 'toolu_1', 'Bash', { command: 'git merge-base HEAD main && git log --grep commit' })
+    .toolResult(at(4), 'toolu_1', '')
+    .write();
+
+  await env.runCli(['collect']);
+  const commits = observed(env)['commits'] as { harness: string[]; hand: string[] };
+  assert.deepEqual(commits.harness, []);
+  assert.deepEqual(commits.hand.sort(), [main, merged].sort());
+});
+
+test('cph collect takes a commit outside every call whose subject is in a commit command, but flags the split', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  endedAttempt(env);
+
+  // The call was moved to the background, so its result came back before the commit was made.
+  const sha = commit(env, 'harness.txt', 'harness\n', 'add the widget', '2026-11-20T10:12:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'pnpm test && git commit -qm "add the widget"' })
+    .toolResult(at(2), 'toolu_1', 'Command running in background with ID: abc\n')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [sha], hand: [], uncertain: true });
+});
+
+test('cph collect leaves a commit the Harness did not make as a Hand commit, though its log shows it', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  endedAttempt(env);
+
+  const sha = commit(env, 'hand.txt', 'hand\n', 'tidy up\n\nCo-Authored-By: Claude <noreply@anthropic.com>', '2026-11-20T10:12:00Z');
+  new SessionFixture(env.claudeConfig, env.worktree)
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'toolu_1', 'Bash', { command: 'git commit -qm "add the widget"' })
+    .toolResult(at(2), 'toolu_1', '')
+    .toolCall(at(9), 'toolu_2', 'Bash', { command: 'git log --oneline -1' })
+    .toolResult(at(9), 'toolu_2', `${sha.slice(0, 9)} tidy up\n`)
+    // A call that never returned has no window to date a commit inside.
+    .toolCall(at(6), 'toolu_3', 'Bash', { command: 'git commit -q --amend --no-edit' })
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [], hand: [sha], uncertain: false });
+});
+
+test('cph collect takes a dsh-tui Attempt’s quiet commit as its own', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  endedAttempt(env, { route: FLASH, tier: 'flash-high' });
+
+  const sha = commit(env, 'harness.txt', 'harness\n', 'add the widget', '2026-11-20T10:07:00Z');
+  new DshSessionFixture(env.dshHome, env.worktree)
+    .selection(at(1), 'deepseek-flash', 'high')
+    .human(at(1), 'build it')
+    .toolCall(at(2), 'bash', '{"command":"git commit -qm \\"$(cat /tmp/message)\\""}', '')
+    .write();
+
+  await env.runCli(['collect']);
+  assert.deepEqual(observed(env)['commits'], { harness: [sha], hand: [], uncertain: false });
 });

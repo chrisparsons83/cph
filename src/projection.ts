@@ -55,6 +55,8 @@ export interface ProjectedAttempt {
   commitsUncertain: boolean;
   /** The newest `attempt.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
+  /** The newest snapshot whose commit split was certain, for when the commits can't be placed again. */
+  certainSplit: StoredEvent | null;
   annotations: Omit<AnnotatedEvent, 'type' | 'attempt'>;
   /** Every well-formed Grader verdict, whatever prompt version wrote it. */
   verdicts: GraderVerdict[];
@@ -109,6 +111,8 @@ export interface ProjectedReview {
   override: boolean;
   /** The newest `review.observed` snapshot, by its own timestamp. */
   observed: StoredEvent | null;
+  /** The newest snapshot whose commit split was certain, for when the commits can't be placed again. */
+  certainSplit: StoredEvent | null;
   /** The commit split was matched only by message, so the Review can't be graded from it. */
   commitsUncertain: boolean;
   /**
@@ -351,6 +355,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         route: event['route'] as Route,
         override: event['override'] === true,
         observed: null,
+        certainSplit: null,
         commitsUncertain: false,
         grade: null,
         reviewResult: null,
@@ -360,8 +365,11 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     }
     if (event.type === 'review.observed') {
       const review = reviews.get(String(event['review']));
-      if (review !== undefined && (review.observed === null || event.ts >= review.observed.ts)) {
-        review.observed = event;
+      if (review !== undefined) {
+        if (review.observed === null || event.ts >= review.observed.ts) {
+          review.observed = event;
+        }
+        keepCertainSplit(review, event);
       }
       continue;
     }
@@ -405,6 +413,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         settled: false,
         commitsUncertain: false,
         observed: null,
+        certainSplit: null,
         annotations: {},
         verdicts: [],
         verdict: null,
@@ -451,6 +460,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         if (attempt.observed === null || event.ts >= attempt.observed.ts) {
           attempt.observed = event;
         }
+        keepCertainSplit(attempt, event);
         break;
       case 'attempt.annotated':
         for (const field of ANNOTATED_FIELDS) {
@@ -663,6 +673,15 @@ function recordedSession(id: string, event: StoredEvent): RecordedSession {
     settled: false,
     cost: emptyCost(),
   };
+}
+
+/** Keeps the newest snapshot whose commit split was certain, which may not be the newest snapshot. */
+function keepCertainSplit(of: { certainSplit: StoredEvent | null }, event: StoredEvent): void {
+  const commits = event['commits'] as { harness?: unknown; hand?: unknown } | undefined;
+  if (!Array.isArray(commits?.harness) || !Array.isArray(commits.hand) || commitSplitUncertain(event)) return;
+  if (of.certainSplit === null || event.ts >= of.certainSplit.ts) {
+    of.certainSplit = event;
+  }
 }
 
 function observeSession(session: RecordedSession | undefined, event: StoredEvent): void {

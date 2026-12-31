@@ -4,7 +4,8 @@ import { claudeConfigDir, claudeSessionId, readClaudeActivity } from './claude-t
 import {
   classifyCommits,
   localCommits,
-  readGitCommitOutputs,
+  readGitCalls,
+  reclassifyCommits,
   splitAtHead,
   type Commit,
   type HandoffCommit,
@@ -14,7 +15,7 @@ import type { Harness } from './config.js';
 import { messageOf } from './errors.js';
 import { dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
-import { findPr, PrBatch, readPrLink, type PrHint, type PrMode, type PrSnapshot } from './prs.js';
+import { findPr, PrBatch, readPrLink, type PrHint, type PrLookup, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
 import { project, type ProjectedAttempt, type ProjectedReview, type Projection, type AnyRecordedSession } from './projection.js';
 import { EventStore, type StoredEvent } from './store.js';
@@ -35,7 +36,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 6;
+export const COLLECTOR_VERSION = 7;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -267,7 +268,7 @@ function attemptFinished(projection: Projection, attempt: ProjectedAttempt, env:
     return false;
   }
   const handoff = new Set(handoffOf(attempt.started).map((commit) => commit.sha));
-  return localCommitsFor(attempt, attempt.worktree, env).some((commit) => !handoff.has(commit.sha));
+  return (localCommitsFor(attempt, attempt.worktree, env) ?? []).some((commit) => !handoff.has(commit.sha));
 }
 
 /** What the Harness logged over one Attempt's or Review's window, read as the collector reads it. */
@@ -402,19 +403,21 @@ function collectAttempt(
     hint: collect.hint ?? null,
     batch: collect.prs,
   });
-  const listed = lookup?.commits ?? localCommitsFor(attempt, path, env);
-  const handoff = handoffOf(attempt.started);
+  const listed = listCommits(lookup, () => localCommitsFor(attempt, path, env));
+  const all = listed?.commits ?? [];
   const takeover = commitsEndOf(projection, attempt);
-  let commits: ObservedCommits;
+  let own: OwnCommits;
   if (takeover === null) {
-    commits = classifyCommits(listed, readGitCommitOutputs(files), handoff);
+    own = { commits: all, unplaced: false };
   } else if (path !== null && takeover.head !== null) {
     // The Attempt's commits stop where its Review, or a later Attempt in its worktree, started.
-    commits = classifyWithin(listed, files, { cwd: path, env, head: takeover.head }, 'before', handoff);
+    const split = splitAtHead(all, { cwd: path, env, head: takeover.head, oldestFirst: listed?.oldestFirst === true });
+    own = { commits: split.before, unplaced: split.unknown };
   } else {
     // Without that start there is no telling which commits are the Attempt's.
-    commits = { ...classifyCommits(listed, readGitCommitOutputs(files), handoff), uncertain: true };
+    own = { commits: all, unplaced: true };
   }
+  const commits = observeCommits(listed, own, attempt.certainSplit, files, handoffOf(attempt.started));
 
   const snapshot: ObservedEvent = {
     type: 'attempt.observed',
@@ -502,13 +505,15 @@ function collectReview(
             known: reviewKnownPr(projection, review),
             batch: collect.prs,
           });
-    const listed = lookup?.commits ?? localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' });
+    const listed = listCommits(lookup, () => localCommits({ cwd: worktree, env, baseSha: head, branch: branch ?? 'HEAD' }));
+    const at = { cwd: worktree, env, oldestFirst: listed?.oldestFirst === true };
     // A later Attempt in this worktree builds on the Review's commits, so they stop at its start.
     const nextHead = baseShaOf(nextReusedAttempt(projection, review.started));
-    const beforeNext = nextHead === null ? null : splitAtHead(listed, { cwd: worktree, env, head: nextHead });
+    const beforeNext = nextHead === null ? null : splitAtHead(listed?.commits ?? [], { ...at, head: nextHead });
     // Only what came after the Review started is the Review's, however the list was found.
-    const reviewCommits = classifyWithin(beforeNext?.before ?? listed, activity.files, { cwd: worktree, env, head }, 'after');
-    commits = { ...reviewCommits, uncertain: reviewCommits.uncertain || beforeNext?.unknown === true };
+    const split = splitAtHead(beforeNext?.before ?? listed?.commits ?? [], { ...at, head });
+    const own = { commits: split.after, unplaced: split.unknown || beforeNext?.unknown === true };
+    commits = observeCommits(listed, own, review.certainSplit, activity.files);
   }
 
   const snapshot: ReviewObservedEvent = {
@@ -535,21 +540,47 @@ function collectReview(
   return { snapshot, written: !unchanged, files: activity.files };
 }
 
+/** The branch's commits, from the PR's list or the worktree's `git log`. */
+interface ListedCommits {
+  commits: Commit[];
+  /** A PR's list is in branch order, so it can be split by position. */
+  oldestFirst: boolean;
+}
+
+/** Null when neither the PR nor the worktree can list them. */
+function listCommits(lookup: PrLookup | null, local: () => Commit[] | null): ListedCommits | null {
+  if (lookup?.commits != null) {
+    return { commits: lookup.commits, oldestFirst: true };
+  }
+  const commits = local();
+  return commits === null ? null : { commits, oldestFirst: false };
+}
+
+/** The commits taken as one Attempt's or Review's own. */
+interface OwnCommits {
+  commits: readonly Commit[];
+  /** A commit couldn't be put on either side of a boundary, so which are its own is a guess. */
+  unplaced: boolean;
+}
+
 /**
- * Classifies one side of the HEAD a later start found: the commits before it for the earlier
- * Attempt, after it for a Review. A commit the worktree doesn't have can't be placed, so it makes
- * the split uncertain.
+ * Splits an Attempt's or Review's own commits into Harness and Hand commits. When they can't be
+ * listed or placed, as once the worktree is gone, a certain split is never replaced by a worse one:
+ * the last certain split's commits are used again.
  */
-function classifyWithin(
-  listed: readonly Commit[],
+function observeCommits(
+  listed: ListedCommits | null,
+  own: OwnCommits,
+  certainSplit: StoredEvent | null,
   files: readonly TranscriptFile[],
-  at: { cwd: string; env: NodeJS.ProcessEnv; head: string },
-  side: 'before' | 'after',
   handoff: readonly HandoffCommit[] = [],
 ): ObservedCommits {
-  const split = splitAtHead(listed, at);
-  const classified = classifyCommits(split[side], readGitCommitOutputs(files), handoff);
-  return { ...classified, uncertain: classified.uncertain || split.unknown };
+  const calls = readGitCalls(files);
+  if (certainSplit !== null && (listed === null || own.unplaced)) {
+    return reclassifyCommits(certainSplit['commits'] as ObservedCommits, listed?.commits ?? [], calls, handoff);
+  }
+  const classified = classifyCommits(own.commits, calls, handoff);
+  return { ...classified, uncertain: classified.uncertain || own.unplaced };
 }
 
 /** The next Attempt to start in the same worktree by reusing it, or null. */
@@ -720,16 +751,16 @@ function lastActivity(attempt: ProjectedAttempt): string {
 
 /**
  * The Attempt's commits from its branch against the recorded base. Used when there is no PR,
- * or when GitHub didn't return the PR's commit list.
+ * or when GitHub didn't return the PR's commit list. Null when they can't be listed.
  */
 function localCommitsFor(
   attempt: ProjectedAttempt,
   worktree: string | null,
   env: NodeJS.ProcessEnv,
-): Commit[] {
+): Commit[] | null {
   const baseSha = baseShaOf(attempt.started);
   if (baseSha === null || worktree === null) {
-    return [];
+    return null;
   }
   const branch = typeof attempt.started['branch'] === 'string' ? attempt.started['branch'] : 'HEAD';
   return localCommits({ cwd: worktree, env, baseSha, branch });

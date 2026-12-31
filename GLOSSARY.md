@@ -203,8 +203,12 @@ _Avoid_: Bug (when meaning the finding), error, violation
 A message the human sends to an Attempt after the first one that asks for real work, not just a routine command.
 _Avoid_: Retry, correction
 
+**Harness commit**:
+A commit on an Attempt's branch that the Attempt's or Review's own Harness made, including a merge it ran.
+_Avoid_: Agent commit, AI commit
+
 **Hand commit**:
-A commit on an Attempt's branch that the Harness did not make.
+A commit made during an Attempt or a Review that its own Harness did not make. One made by the human, or by a different conversation, is a Hand commit even when an agent wrote it.
 _Avoid_: Manual fix, human commit
 
 **Blame**:

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { SessionFixture } from './helpers/claude-transcript.js';
 import { DshSessionFixture } from './helpers/dsh-session.js';
 import { createTestEnv, type TestEnv } from './helpers/harness.js';
+import { project } from '../src/projection.js';
+import type { StoredEvent } from '../src/store.js';
 
 const SONNET = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-sonnet-5-5', effort: 'high' };
 const OPUS = { harness: 'claude-code', harnessVersion: '2.1.328', model: 'claude-opus-5-5', effort: 'high' };
@@ -129,7 +131,7 @@ test('cph collect ends the Attempt at its Review and collects the Review over it
   assert.equal(review['humanTurns'], 5);
   assert.equal(review['followUpTurns'], 4);
   assert.deepEqual(review['commits'], { harness: [reviewSha], hand: [reviewHand], uncertain: false });
-  assert.equal((review['collector'] as { version: number }).version, 6);
+  assert.equal((review['collector'] as { version: number }).version, 7);
 });
 
 test('cph collect ends a Review at the next Attempt started in the same worktree', async (t) => {
@@ -185,7 +187,7 @@ test('cph collect collects the Attempt again once a Review has started', async (
   assert.equal(snapshot(env, 'attempt.observed', 'attempt', 'att_1')['humanTurns'], 1);
 });
 
-test('cph collect splits the PR commit list at the Review start, and flags commits the worktree does not have', async (t) => {
+test('cph collect splits the PR commit list at the Review start, without needing its commits in the worktree', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
   start(env, 'att_1', at(0));
@@ -221,7 +223,7 @@ test('cph collect splits the PR commit list at the Review start, and flags commi
     uncertain: false,
   });
 
-  // A commit GitHub lists that the worktree never fetched can't be placed on either side of the split.
+  // A commit GitHub lists after the Review's head is the Review's side, though the worktree never fetched it.
   env.setPrs([
     {
       number: 7,
@@ -233,9 +235,173 @@ test('cph collect splits the PR commit list at the Review start, and flags commi
     },
   ]);
   await env.runCli(['collect']);
-  const review = snapshot(env, 'review.observed', 'review', 'rev_1');
-  assert.deepEqual((review['commits'] as { hand: string[] }).hand, [missingSha]);
-  assert.equal((review['commits'] as { uncertain: boolean }).uncertain, true);
+  assert.deepEqual(snapshot(env, 'review.observed', 'review', 'rev_1')['commits'], {
+    harness: [],
+    hand: [missingSha],
+    uncertain: false,
+  });
+});
+
+test('cph collect flags a split it cannot place when no earlier one was certain', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  startReview(env, 'rev_1', 'att_1', at(40), git(env, ['rev-parse', 'HEAD']));
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session').human(at(41), '/review 42').write();
+
+  // Neither the Review's head in the list, nor the listed commit in the worktree.
+  const missingSha = 'e'.repeat(40);
+  setPrCommits(env, [[missingSha, 'pushed from elsewhere']]);
+  await env.runCli(['collect']);
+
+  assert.deepEqual(snapshot(env, 'review.observed', 'review', 'rev_1')['commits'], {
+    harness: [],
+    hand: [missingSha],
+    uncertain: true,
+  });
+});
+
+/** Sets the stub PR #7 to list these commits, oldest first as GitHub does. */
+function setPrCommits(env: TestEnv, commits: ReadonlyArray<[oid: string, subject: string]>): void {
+  env.setPrs([
+    {
+      number: 7,
+      url: 'https://github.com/acme/widgets/pull/7',
+      state: 'OPEN',
+      mergedAt: null,
+      mergeCommit: null,
+      commits: commits.map(([oid, messageHeadline]) => ({
+        oid,
+        messageHeadline,
+        messageBody: '',
+        committedDate: '2026-11-20T09:00:00Z',
+      })),
+    },
+  ]);
+}
+
+/** An Attempt and its Review with one commit each, both collected while the worktree was there. */
+async function reviewedAttempt(env: TestEnv): Promise<{ head: string; attemptSha: string; reviewSha: string }> {
+  start(env, 'att_1', at(0), { base: { branch: 'main', sha: git(env, ['rev-parse', 'HEAD']) } });
+  end(env, 'att_1', at(30));
+  const attemptSha = commit(env, 'attempt.txt', 'add the widget');
+  const head = git(env, ['rev-parse', 'HEAD']);
+  startReview(env, 'rev_1', 'att_1', at(40), head);
+  const reviewSha = commit(env, 'review.txt', 'fix a rule break');
+  committingSession(env, 'attempt-session', 2, attemptSha, 'add the widget').human(at(1), 'build it').write();
+  committingSession(env, 'review-session', 45, reviewSha, 'fix a rule break').human(at(41), '/review 42').write();
+  setPrCommits(env, [
+    [attemptSha, 'add the widget'],
+    [reviewSha, 'fix a rule break'],
+  ]);
+  return { head, attemptSha, reviewSha };
+}
+
+/** `cph collect --all` once the worktree has been removed. */
+async function collectWithoutWorktree(env: TestEnv): Promise<void> {
+  rmSync(env.worktree, { recursive: true, force: true });
+  const result = await env.runCli(['collect', '--all'], { cwd: env.root });
+  assert.equal(result.code, 0, result.output);
+}
+
+const commitsOf = (env: TestEnv, id: 'att_1' | 'rev_1'): unknown =>
+  id === 'att_1'
+    ? snapshot(env, 'attempt.observed', 'attempt', id)['commits']
+    : snapshot(env, 'review.observed', 'review', id)['commits'];
+
+test('cph collect splits the PR commit list by position once the worktree is gone', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const { attemptSha, reviewSha } = await reviewedAttempt(env);
+
+  await collectWithoutWorktree(env);
+
+  assert.deepEqual(commitsOf(env, 'att_1'), { harness: [attemptSha], hand: [], uncertain: false });
+  assert.deepEqual(commitsOf(env, 'rev_1'), { harness: [reviewSha], hand: [], uncertain: false });
+});
+
+/** A snapshot whose split is a guess, as a sweep by an earlier collector left once the worktree was gone. */
+function recordUncertainSnapshots(env: TestEnv, shas: string[]): void {
+  const commits = { harness: [], hand: shas, uncertain: true };
+  // Dated after any snapshot the test's own sweeps write, so it is the newest one.
+  const later = '2099-01-01T00:00:00.000Z';
+  append(env, 'attempt.observed', later, { attempt: 'att_1', transcripts: [], commits: { ...commits, hand: [] }, pr: null });
+  append(env, 'review.observed', later, { review: 'rev_1', transcripts: [], commits });
+}
+
+for (const [how, leave] of [
+  ['GitHub lists no commits', (env: TestEnv) => env.setPrs([])],
+  ['the PR’s commit list no longer holds the Review’s head', (env: TestEnv) => setPrCommits(env, [['e'.repeat(40), 'rewritten']])],
+] as const) {
+  test(`cph collect keeps the last certain split when the worktree is gone and ${how}`, async (t) => {
+    const env = createTestEnv();
+    t.after(() => env.cleanup());
+    const { attemptSha, reviewSha } = await reviewedAttempt(env);
+    await env.runCli(['collect']);
+    recordUncertainSnapshots(env, [attemptSha, reviewSha]);
+    leave(env);
+
+    await collectWithoutWorktree(env);
+
+    assert.deepEqual(commitsOf(env, 'att_1'), { harness: [attemptSha], hand: [], uncertain: false });
+    assert.deepEqual(commitsOf(env, 'rev_1'), { harness: [reviewSha], hand: [], uncertain: false });
+  });
+}
+
+test('cph collect classifies a kept split again where it still has the commit’s date and message', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const { reviewSha } = await reviewedAttempt(env);
+  // An earlier collector called the Review's commit a Hand commit, and one the PR no longer lists too.
+  const goneSha = 'd'.repeat(40);
+  const commits = { harness: [], hand: [reviewSha, goneSha], uncertain: false };
+  append(env, 'review.observed', at(100), { review: 'rev_1', transcripts: [], commits });
+  setPrCommits(env, [[reviewSha, 'fix a rule break']]);
+
+  await collectWithoutWorktree(env);
+
+  assert.deepEqual(commitsOf(env, 'rev_1'), { harness: [reviewSha], hand: [goneSha], uncertain: false });
+});
+
+test('cph collect grades a Review clean when its Harness committed quietly, dated by the PR’s commit list', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  start(env, 'att_1', at(0));
+  end(env, 'att_1', at(30));
+  const head = git(env, ['rev-parse', 'HEAD']);
+  startReview(env, 'rev_1', 'att_1', at(40), head);
+  endReview(env, 'rev_1', at(60));
+  new SessionFixture(env.claudeConfig, env.worktree, 'review-session')
+    .human(at(41), '/review 42')
+    .toolCall(at(45), 'toolu_1', 'Bash', { command: 'git commit -qm "$(cat /tmp/message)"' })
+    .toolResult(at(46), 'toolu_1', '')
+    .prLink(at(50), 7, 'https://github.com/acme/widgets/pull/7', 'acme/widgets')
+    .write();
+  // The PR lists a commit the worktree never fetched, so only its list can say when it was made.
+  const reviewSha = 'a'.repeat(40);
+  env.setPrs([
+    {
+      number: 7,
+      url: 'https://github.com/acme/widgets/pull/7',
+      state: 'OPEN',
+      mergedAt: null,
+      mergeCommit: null,
+      commits: [
+        { oid: head, messageHeadline: 'add the widget', messageBody: '', committedDate: at(20) },
+        { oid: reviewSha, messageHeadline: 'Apply review judgement calls', messageBody: '', committedDate: at(45) },
+      ],
+    },
+  ]);
+
+  await env.runCli(['collect']);
+
+  assert.deepEqual(snapshot(env, 'review.observed', 'review', 'rev_1')['commits'], {
+    harness: [reviewSha],
+    hand: [],
+    uncertain: false,
+  });
+  assert.equal(project(env.events() as StoredEvent[]).reviews[0]?.grade, 'clean');
 });
 
 test('cph collect cannot split commits when the Review recorded no HEAD, so neither side is graded', async (t) => {
