@@ -19,7 +19,7 @@ import { zstdDecompressSync } from 'node:zlib';
 
 import pty from 'node-pty';
 
-import { ALLOCATE_FOREVER } from './memory.js';
+import { ALLOCATE_RUNAWAY } from './memory.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const CLI_PATH = join(REPO_ROOT, 'dist', 'cli.js');
@@ -846,17 +846,18 @@ if (name === 'claude') {
   }
   if (process.env.STUB_CLAUDE_ALLOCATE) {
     // A runaway Harness: allocate Buffers until something kills it.
-    ${ALLOCATE_FOREVER}
+    ${ALLOCATE_RUNAWAY}
   }
   if (process.env.STUB_CLAUDE_RUNAWAY_CHILD) {
     // A Harness that starts a runaway test process: the child dies over the cap and the Harness carries on.
-    const child = childProcess.spawn(process.execPath, ['-e', ${JSON.stringify(ALLOCATE_FOREVER)}], { stdio: 'ignore' });
+    const child = childProcess.spawn(process.execPath, ['-e', ${JSON.stringify(ALLOCATE_RUNAWAY)}], { stdio: 'ignore' });
     child.on('exit', (code, signal) => {
       if (signal !== 'SIGKILL') {
         process.stderr.write('claude stub: runaway child exited ' + String(signal ?? code) + '\\n');
         process.exit(1);
       }
-      process.exit(0);
+      // Linger, so a scope that stops on the OOM kill has time to take this process with it.
+      setTimeout(() => process.exit(0), 1000);
     });
     return;
   }

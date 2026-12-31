@@ -6,6 +6,8 @@ import { captureCommand, spawnInherited, type InheritedOptions } from './exec.js
 const SLICE = 'cph.slice';
 const DEFAULT_HARNESS_MAX = '6G';
 const DEFAULT_SLICE_MAX = '12G';
+/** Shared by the launch and the probe, so the probe tests exactly what the launch passes. */
+const OOM_POLICY = ['-p', 'OOMPolicy=continue'];
 
 /**
  * Starts a Harness launch in its own transient systemd scope, capped at `CPH_AGENT_MEMORY_MAX`
@@ -43,7 +45,7 @@ export function spawnCapped(command: string, args: readonly string[], options: I
     `MemoryMax=${harnessMax}`,
     '-p',
     'MemorySwapMax=1G',
-    ...(probe.oomPolicy ? ['-p', 'OOMPolicy=continue'] : []),
+    ...(probe.oomPolicy ? OOM_POLICY : []),
     '--',
     command,
     ...args,
@@ -75,11 +77,6 @@ export function systemdScopesWork(): boolean {
   return probeSystemd(withUserBus(process.env), undefined).available;
 }
 
-/** Whether this machine's systemd accepts `OOMPolicy` on a transient scope. */
-export function systemdOomPolicyWorks(): boolean {
-  return probeSystemd(withUserBus(process.env), undefined).oomPolicy;
-}
-
 interface SystemdProbe {
   available: boolean;
   oomPolicy: boolean;
@@ -89,7 +86,7 @@ function probeSystemd(env: NodeJS.ProcessEnv, cwd: string | undefined): SystemdP
   if (!probeScope(env, cwd, [])) {
     return { available: false, oomPolicy: false };
   }
-  return { available: true, oomPolicy: probeScope(env, cwd, ['-p', 'OOMPolicy=continue']) };
+  return { available: true, oomPolicy: probeScope(env, cwd, OOM_POLICY) };
 }
 
 function probeScope(env: NodeJS.ProcessEnv, cwd: string | undefined, properties: readonly string[]): boolean {

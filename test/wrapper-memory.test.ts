@@ -39,6 +39,11 @@ ${reject}exec ${JSON.stringify(REAL_SYSTEMD_RUN)} "$@"
   chmodSync(path, 0o755);
 }
 
+/** The arguments of the last `systemd-run` call the proxy logged: the launch, after the probes. */
+function lastSystemdRunCall(log: string): string {
+  return readFileSync(log, 'utf8').trim().split('\n').at(-1) ?? '';
+}
+
 test('an Attempt\'s Harness runs in its own capped scope inside cph.slice, with its environment intact', { skip: NO_SYSTEMD }, async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -68,8 +73,7 @@ test('a capped launch passes OOMPolicy=continue to its scope', { skip: NO_OOM_PO
 
   assert.equal(result.code, 0, result.output);
   assert.equal(launches(env).length, 1);
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
-  const launch = calls.at(-1) ?? '';
+  const launch = lastSystemdRunCall(log);
   assert.match(launch, /-p MemoryMax=6G/);
   assert.match(launch, /-p OOMPolicy=continue/);
 });
@@ -118,8 +122,7 @@ test('when the probe rejects OOMPolicy, the launch is still capped without it an
   const [launch, ...others] = launches(env);
   assert.equal(others.length, 0, 'the Harness launched once');
   assert.match(launch?.cgroup ?? '', /\/cph\.slice\/run-[^/]+\.scope$/);
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
-  const launchCall = calls.at(-1) ?? '';
+  const launchCall = lastSystemdRunCall(log);
   assert.match(launchCall, /-p MemoryMax=200M/);
   assert.doesNotMatch(launchCall, /OOMPolicy=/);
 });
