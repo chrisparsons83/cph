@@ -418,12 +418,15 @@ test('an open Attempt puts a Ticket in Implementing, whatever its labels, and an
   const ran = one['elapsedMs'] as number;
   assert.ok(ran >= 0.5 * DAY && ran < 0.5 * DAY + 60_000, `ran for ${ran}ms`);
   assert.deepEqual(one['review'], {
+    id: null,
     attempt: 'att_1',
     open: false,
     tier: null,
     route: null,
     available: true,
     reason: null,
+    resume: null,
+    interrupted: false,
   });
 
   const three = card(board, 3);
@@ -435,6 +438,10 @@ test('an open Attempt puts a Ticket in Implementing, whatever its labels, and an
     route: { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'medium' },
     available: false,
     reason: 'the Attempt already has a Review',
+    id: 'rev_3',
+    // The test's Attempts all share one worktree, where Ticket 4's started later.
+    resume: { available: false, reason: 'later work has started in its worktree' },
+    interrupted: true,
   });
 });
 
@@ -472,12 +479,15 @@ test('a done Attempt is In review until it has a Review, then PR open; with no P
     [4, 'pr-open'],
   ]);
   assert.deepEqual(card(board, 1)['review'], {
+    id: null,
     attempt: 'att_1',
     open: false,
     tier: null,
     route: null,
     available: true,
     reason: null,
+    resume: null,
+    interrupted: false,
   });
   assert.equal(card(board, 2)['pr'], null);
   assert.equal(card(board, 3)['pr'], null);
@@ -966,6 +976,8 @@ test('a card carries the Attempt its actions are about: the one in flight, else 
     needsMark: false,
     blame: null,
     note: null,
+    resume: { available: true, reason: null },
+    interrupted: true,
   });
   const acting = (issue: number) => card(board, issue)['attempt'] as { id: string; review: unknown };
   assert.equal(acting(2).id, 'att_2');

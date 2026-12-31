@@ -28,7 +28,7 @@ import { gradeFromPage, gradingStatus } from './ui-grade.js';
 import { DEFAULT_UI_HOST, parseUiHost, type UiHost } from './ui-host.js';
 import { ideaFromPage } from './ui-idea.js';
 import { versionStatus } from './ui-update.js';
-import { BadRequest, type Context, launchFromPage, launchPlanningFromPage, launchReviewFromPage, readPick, readReviewPick } from './ui-launch.js';
+import { BadRequest, type Context, launchFromPage, launchPlanningFromPage, launchReviewFromPage, resumeFromPage, readPick, readReviewPick } from './ui-launch.js';
 import { retroFromPage, ruleFromPage, skipRetroFromPage } from './ui-needs.js';
 import { prsForPage, refreshPrsFromPage, removeWalkthroughWorktreeFromPage, walkthroughFromPage } from './ui-prs.js';
 
@@ -121,6 +121,7 @@ export function createUiServer(options: UiServerOptions): Server {
     '/api/launch': (body) => launchFromPage(body, context()),
     '/api/score': (body) => scoreFromPage(body, context()),
     '/api/review': (body) => launchReviewFromPage(body, context()),
+    '/api/resume': (body) => resumeFromPage(body, context()),
     '/api/planning': (body) => launchPlanningFromPage(body, context()),
     '/api/idea': (body) => ideaFromPage(body, context()),
     '/api/end': (body) => endFromPage(body, context()),

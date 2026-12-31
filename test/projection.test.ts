@@ -745,3 +745,60 @@ test('the winning Attempt prefers one whose PR merged over a newer done one that
 
   assert.equal(ticket?.winning?.attempt, 'att_1');
 });
+
+/** A Resume of one record, as the wrapper logs it. */
+function resumed(family: string, id: string, ts: string, patch: Record<string, unknown> = {}): StoredEvent {
+  return event(`${family}.resumed`, ts, { [family]: id, conversation: 'conv-1', trigger: 'asked', ...patch });
+}
+
+test('a Resume reopens an ended Attempt, and the next end after it is the one that counts', () => {
+  const log = [
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z', { via: 'sighup', reason: null }),
+    resumed('attempt', 'att_1', '2026-11-20T11:00:00Z'),
+  ];
+  const reopened = project(log).attempts;
+  assert.equal(reopened.length, 1);
+  assert.equal(reopened[0]?.open, true);
+  assert.equal(reopened[0]?.ended, null);
+  assert.equal(reopened[0]?.unmarked, false);
+  assert.equal(reopened[0]?.closedTab, false);
+
+  const [attempt] = project([
+    ...log,
+    ended('att_1', '2026-11-20T12:00:00Z', { reason: 'done' }),
+    ended('att_1', '2026-11-20T13:00:00Z', { reason: 'abandoned' }),
+  ]).attempts;
+  assert.equal(attempt?.open, false);
+  assert.equal(attempt?.endReason, 'done');
+  assert.equal(attempt?.ended?.ts, '2026-11-20T12:00:00Z');
+});
+
+test('a Resume reopens an ended Review or recorded session, and leaves its Attempt ended', () => {
+  const session = { project: { repo: 'acme/widgets' }, issue: 42, worktree: '/w', route: SONNET };
+  const log = [
+    started('att_1', '2026-11-20T09:00:00Z'),
+    ended('att_1', '2026-11-20T10:00:00Z', { via: 'review' }),
+    event('review.started', '2026-11-20T10:00:00Z', { review: 'rev_1', attempt: 'att_1', route: SONNET, tier: 'sonnet-high' }),
+    event('review.ended', '2026-11-20T10:10:00Z', { review: 'rev_1', via: 'exit', exitCode: 1 }),
+    event('session.started', '2026-11-20T09:00:00Z', { session: 'ses_1', kind: 'triage', ...session }),
+    event('session.ended', '2026-11-20T09:10:00Z', { session: 'ses_1', via: 'exit', exitCode: 1 }),
+    event('session.observed', '2026-11-20T09:11:00Z', { session: 'ses_1' }),
+    resumed('review', 'rev_1', '2026-11-20T10:20:00Z'),
+    resumed('session', 'ses_1', '2026-11-20T10:20:00Z'),
+  ];
+  const open = project(log);
+  assert.equal(open.reviews[0]?.open, true);
+  assert.equal(open.reviews[0]?.ended, null);
+  assert.equal(open.attempts[0]?.open, false);
+  assert.equal(open.sessions[0]?.open, true);
+  assert.equal(open.sessions[0]?.settled, false);
+
+  const closed = project([
+    ...log,
+    event('review.ended', '2026-11-20T10:30:00Z', { review: 'rev_1', via: 'exit', exitCode: 0 }),
+    event('session.ended', '2026-11-20T10:30:00Z', { session: 'ses_1', via: 'exit', exitCode: 0 }),
+  ]);
+  assert.equal(closed.reviews[0]?.ended?.ts, '2026-11-20T10:30:00Z');
+  assert.equal(closed.sessions[0]?.ended?.ts, '2026-11-20T10:30:00Z');
+});

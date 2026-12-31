@@ -178,6 +178,11 @@ export function usePage(state: PageState = {}): void {
           const planning = { kind, repo: sent['repo'], issue: sent['issue'] ?? null, route: SONNET, prompt };
           return new Response(JSON.stringify(planning), { status: 200, headers: { 'content-type': 'application/json' } });
         }
+        if (path === '/api/resume') {
+          return resumeRefusal === null
+            ? new Response(JSON.stringify(sent), { status: 200, headers: { 'content-type': 'application/json' } })
+            : new Response(JSON.stringify({ error: resumeRefusal }), { status: 400, headers: { 'content-type': 'application/json' } });
+        }
         if (path === '/api/score') {
           return new Response(JSON.stringify(sent), { status: 200, headers: { 'content-type': 'application/json' } });
         }
@@ -228,6 +233,13 @@ export function usePage(state: PageState = {}): void {
   after(async () => {
     await unregisterDom();
   });
+}
+
+let resumeRefusal: string | null = null;
+
+/** Makes the server refuse every Resume with this reason; null lets them through. */
+export function refuseResumes(reason: string | null): void {
+  resumeRefusal = reason;
 }
 
 export async function waitForText(text: string): Promise<void> {

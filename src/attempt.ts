@@ -76,8 +76,19 @@ export function findStarted(events: readonly StoredEvent[], attempt: string): St
   return events.find((event) => event.type === 'attempt.started' && event['attempt'] === attempt) ?? null;
 }
 
+/**
+ * The end that counts for any kind of record once `event`, one of its ends or Resumes, is read: the
+ * first since it started, or since its last Resume, which reopens it.
+ */
+export function endAfter(ended: StoredEvent | null, event: StoredEvent): StoredEvent | null {
+  return event.type.endsWith('.resumed') ? null : (ended ?? event);
+}
+
+/** The end that counts for the Attempt; null while it is still to end. */
 export function findEnd(events: readonly StoredEvent[], attempt: string): StoredEvent | null {
-  return events.find((event) => event.type === 'attempt.ended' && event['attempt'] === attempt) ?? null;
+  return events
+    .filter((event) => event['attempt'] === attempt && (event.type === 'attempt.ended' || event.type === 'attempt.resumed'))
+    .reduce<StoredEvent | null>(endAfter, null);
 }
 
 /**

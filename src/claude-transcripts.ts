@@ -7,6 +7,7 @@ import {
   addTokens,
   emptyActivity,
   hourOf,
+  isResumeMessage,
   parseJsonLines,
   FinishedTracker,
   ReviewResultTracker,
@@ -16,6 +17,7 @@ import {
   type ActivityWindow,
   type HarnessActivity,
   type RateLimitHit,
+  type SavedConversation,
   type TokenBucket,
 } from './transcripts.js';
 
@@ -63,17 +65,11 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
     });
   };
 
-  const inWindow = (record: TranscriptRecord): boolean => {
-    const at = typeof record['timestamp'] === 'string' ? Date.parse(record['timestamp']) : Number.NaN;
-    if (Number.isNaN(at)) {
-      return false;
-    }
-    return at >= window.from.getTime() && (window.until === null || at < window.until.getTime());
-  };
+  const inWindow = (record: TranscriptRecord): boolean => isInWindow(record, window);
 
   const folder = projectFolder(window.home, window.worktree);
   for (const session of sessionFiles(folder)) {
-    if (window.sessionId != null && claudeSessionId(session) !== window.sessionId) {
+    if (window.sessionIds != null && !window.sessionIds.includes(claudeSessionId(session))) {
       continue;
     }
     const content = readFileSync(session, 'utf8');
@@ -133,6 +129,45 @@ export function readClaudeActivity(window: ActivityWindow): HarnessActivity {
 
   activity.followUpTurns = Math.max(0, activity.humanTurns - activity.commandTurns - 1);
   return activity;
+}
+
+function isInWindow(record: TranscriptRecord, window: Pick<ActivityWindow, 'from' | 'until'>): boolean {
+  const at = typeof record['timestamp'] === 'string' ? Date.parse(record['timestamp']) : Number.NaN;
+  if (Number.isNaN(at)) {
+    return false;
+  }
+  return at >= window.from.getTime() && (window.until === null || at < window.until.getTime());
+}
+
+/** Every top-level conversation with a message inside the window, in no particular order. */
+export function claudeConversations(window: Omit<ActivityWindow, 'route' | 'sessionIds'>): SavedConversation[] {
+  return sessionFiles(projectFolder(window.home, window.worktree)).flatMap((path) => {
+    const records = parseJsonLines(readFileSync(path, 'utf8'));
+    const messages = records.filter(
+      (record) => (record['type'] === 'user' || record['type'] === 'assistant') && isInWindow(record, window),
+    );
+    if (messages.length === 0) return [];
+    const opening = records.find(isHumanTurn);
+    return [
+      {
+        id: claudeSessionId(path),
+        startedAt: records.map((record) => record['timestamp']).find((at) => typeof at === 'string') ?? (messages[0]?.['timestamp'] as string),
+        lastActivityAt: messages.map((record) => record['timestamp'] as string).reduce((last, at) => (at > last ? at : last)),
+        opening: opening === undefined ? null : messageText(opening),
+        after: records.flatMap(derivedFrom),
+      },
+    ];
+  });
+}
+
+/** Claude Code names the session a `/clear` left in a `derived-from` record of the new one. */
+function derivedFrom(record: TranscriptRecord): string[] {
+  const sessions = record['type'] === 'derived-from' ? record['sessions'] : null;
+  if (!Array.isArray(sessions)) return [];
+  return sessions.flatMap((session: unknown) => {
+    const id = typeof session === 'object' && session !== null ? (session as { id?: unknown }).id : null;
+    return typeof id === 'string' ? [id] : [];
+  });
 }
 
 /**
@@ -218,13 +253,15 @@ function subagentFiles(session: string): string[] {
     .map((name) => join(directory, name));
 }
 
+/** A turn the human took. cph's own Resume message is logged as one, but is not. */
 function isHumanTurn(record: TranscriptRecord): boolean {
   const origin = record['origin'];
   return (
     record['type'] === 'user' &&
     typeof origin === 'object' &&
     origin !== null &&
-    (origin as { kind?: unknown }).kind === 'human'
+    (origin as { kind?: unknown }).kind === 'human' &&
+    !isResumeMessage(messageText(record))
   );
 }
 

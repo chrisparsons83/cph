@@ -189,6 +189,27 @@ export interface PtySession {
   exited: Promise<ProcessResult>;
 }
 
+/** One launch of a stub Harness, as `stubRuns` lists them. */
+export interface StubRun {
+  /** Its exit code; 0 by default. */
+  exit?: number;
+  /** False leaves no conversation behind. */
+  saves?: boolean;
+  /** What the agent said last. */
+  says?: string;
+  /** The human typed `/clear`, which started this new conversation. */
+  clearsTo?: string;
+  /** Run in the worktree before it exits. */
+  shell?: string;
+  /** Hold until this file exists. */
+  waitFor?: string;
+}
+
+/** The env that makes the stub Harnesses act these launches out, the last one repeating. */
+export function stubRuns(...runs: StubRun[]): { STUB_RUNS: string } {
+  return { STUB_RUNS: JSON.stringify(runs) };
+}
+
 /** The questions the end menu asks, in order: the end reason, then (on abandon) Blame. */
 export const END_MENU_PROMPTS = [/\[Enter\] done/, /Blame\?/];
 
@@ -822,6 +843,73 @@ const fail = (message) => {
   process.exit(1);
 };
 
+/**
+ * With STUB_RUNS, a JSON list with one entry per launch of this Harness (the last repeats), acts one
+ * out: saves the conversation it was launched on, then does what the entry says and exits.
+ */
+function playRun() {
+  if (!process.env.STUB_RUNS) return;
+  const counter = path.join(logDir, name + '.runs');
+  const index = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) : 0;
+  fs.writeFileSync(counter, String(index + 1));
+  const runs = JSON.parse(process.env.STUB_RUNS);
+  const run = runs[Math.min(index, runs.length - 1)];
+  const flag = (wanted) => {
+    const at = args.findIndex((arg) => arg === wanted || arg.startsWith(wanted + '='));
+    return at === -1 ? null : args[at].includes('=') ? args[at].slice(wanted.length + 1) : args[at + 1];
+  };
+  const id = flag('--resume') || flag('--session-id') || 'dsh-first';
+  if (run.saves !== false) save(id, run.says || 'working', null);
+  if (run.clearsTo) save(run.clearsTo, 'working after the clear', id);
+  if (run.shell) childProcess.execFileSync('sh', ['-c', run.shell], { stdio: 'ignore' });
+  if (run.waitFor) {
+    process.stdout.write('stub run ' + index + ' waiting\\n');
+    while (!fs.existsSync(run.waitFor)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+  process.exit(run.exit || 0);
+}
+
+/** Appends a human and an assistant message to a conversation, as this Harness logs them. */
+function save(id, says, after) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+  const now = new Date();
+  const dash = args.indexOf('--');
+  let sent = dash === -1 ? null : args[dash + 1];
+  if (name === 'claude') {
+    const resumed = args.indexOf('--resume');
+    const prefill = args.indexOf('--prefill');
+    sent = resumed !== -1 && args[resumed + 2] && !args[resumed + 2].startsWith('--') ? args[resumed + 2] : prefill !== -1 ? args[prefill + 1] : null;
+    const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+    fs.mkdirSync(folder, { recursive: true });
+    const rows = [
+      ...(after === null ? [] : [{ type: 'derived-from', v: 1, sessionId: id, sessions: [{ type: 'claude_code_session', id: after, via: 'clear' }] }]),
+      ...(sent === null ? [] : [{ type: 'user', timestamp: now.toISOString(), sessionId: id, origin: { kind: 'human' }, message: { role: 'user', content: sent } }]),
+      {
+        type: 'assistant', timestamp: new Date(now.getTime() + 1).toISOString(), sessionId: id, effort: 'high',
+        message: {
+          id: 'msg_' + process.pid + id, model: 'claude-haiku-5-5', role: 'assistant', content: [{ type: 'text', text: says }],
+          usage: { input_tokens: 0, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        },
+      },
+    ];
+    fs.appendFileSync(path.join(folder, id + '.jsonl'), rows.map((row) => JSON.stringify(row) + '\\n').join(''));
+    return;
+  }
+  const folder = path.join(process.env.DSH_HOME, 'sessions', '--stub--', id);
+  const file = path.join(folder, 'session.v4.jsonl');
+  fs.mkdirSync(folder, { recursive: true });
+  const seq = fs.existsSync(file) ? 100 * fs.readFileSync(file, 'utf8').split('\\n').length : 0;
+  const rows = [
+    ...(seq === 0 ? [{ type: 'session', version: 4, id, cwd: process.cwd(), createdAt: now.getTime() }] : []),
+    ...(sent === null ? [] : [{ type: 'user/message', seq: seq + 1, time: now.getTime(), data: { content: [{ type: 'text', text: sent }], source: { kind: 'user' } } }]),
+    {
+      type: 'assistant/message', seq: seq + 2, time: now.getTime() + 1,
+      data: { message: { id: 'msg-' + process.pid, content: [{ type: 'text', text: says }] }, usage: { inputTokens: 0, outputTokens: 10 } },
+    },
+  ];
+  fs.appendFileSync(file, rows.map((row) => JSON.stringify(row) + '\\n').join(''));
+}
+
 if (name === 'claude') {
   if (args.includes('--version')) {
     process.stdout.write(read('version.txt'));
@@ -844,6 +932,7 @@ if (name === 'claude') {
     process.stdout.write(JSON.stringify(response.output));
     process.exit(0);
   }
+  playRun();
   if (process.env.STUB_CLAUDE_ALLOCATE) {
     // A runaway Harness: allocate Buffers until something kills it.
     ${ALLOCATE_RUNAWAY}
@@ -901,6 +990,7 @@ if (name === 'claude') {
       }
     }
   }
+  playRun();
   process.exit(Number(process.env.STUB_DSH_EXIT || 0));
 } else if (name === 'gh') {
   const askedFor = args.find((arg) => arg.startsWith('query=')) || '';

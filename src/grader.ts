@@ -12,7 +12,7 @@ import { awaitsGrading, handCommitCount, needsGrading,prState, project, transcri
 import { observeQuota, readSamples, type ObservedQuota } from './quota.js';
 import { EventStore, sha256 } from './store.js';
 import { plural } from './text.js';
-import { addTokens, hourOf, sortedTokens, parseJsonLines, type TokenBucket } from './transcripts.js';
+import { addTokens, hourOf, isResumeMessage, RESUME_MESSAGE, sortedTokens, parseJsonLines, type TokenBucket } from './transcripts.js';
 import {
   CONFIDENCES,
   GRADER_BLAMES,
@@ -285,7 +285,10 @@ function condense(content: string): string {
     if (type === 'user') {
       const who = record(row['origin'])['kind'] === 'human' ? 'human' : 'user';
       for (const block of blocksOf(message['content'])) {
-        if (block['type'] === 'text' && typeof block['text'] === 'string') lines.push(`[${who}] ${block['text']}`);
+        if (block['type'] === 'text' && typeof block['text'] === 'string') {
+          // cph's Resume message is logged as the human's, but they did nothing.
+          lines.push(`[${isResumeMessage(block['text']) ? 'cph' : who}] ${block['text']}`);
+        }
         if (block['type'] === 'tool_result') lines.push(`[tool result] ${cut(textOf(block['content']), MAX_TOOL_CHARS)}`);
       }
     } else if (type === 'assistant') {
@@ -299,7 +302,8 @@ function condense(content: string): string {
       lines.push(`[system] ${cut(row['content'], MAX_TOOL_CHARS)}`);
     } else if (!('sessionId' in row)) {
       // Claude Code's bookkeeping records carry a session ID; anything else is another Harness's.
-      lines.push(cut(JSON.stringify(row), MAX_TOOL_CHARS));
+      const line = JSON.stringify(row);
+      lines.push(type === 'user/message' && line.includes(RESUME_MESSAGE) ? `[cph] ${RESUME_MESSAGE}` : cut(line, MAX_TOOL_CHARS));
     }
   }
   return lines.join('\n');

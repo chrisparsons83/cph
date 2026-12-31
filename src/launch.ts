@@ -9,8 +9,7 @@ import {
   writePendingLaunch,
   pendingAttemptKey,
   pendingLaunchKey,
-  pendingReviewKey,
-  readPendingLaunch,
+  launchIsWaiting,
   deletePendingLaunch,
   ownsTicketWorktree,
   type BuildKind,
@@ -110,11 +109,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
   }
   // A second tab in the same worktree would find no record of its own and run unrouted.
-  if (
-    worktreeKey !== null &&
-    (readPendingLaunch(store, pendingAttemptKey(worktreeKey)) !== null ||
-      readPendingLaunch(store, pendingReviewKey(worktreeKey)) !== null)
-  ) {
+  if (worktreeKey !== null && launchIsWaiting(store, worktreeKey)) {
     throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab in ${worktree}`);
   }
 
@@ -225,8 +220,8 @@ function worktreeCreateArgs(
   ];
 }
 
-/** Opens a new agent tab in an existing worktree, as an Attempt or a Review starts there. */
-export function agentLaunchArgs(route: RouteChoice, worktree: string, prompt: string): string[] {
+/** Opens a new agent tab in an existing worktree, as an Attempt or a Review starts, or is Resumed, there. */
+export function agentLaunchArgs(route: RouteChoice, worktree: string, prompt: string | null): string[] {
   return [
     'agent',
     'launch',
@@ -237,8 +232,7 @@ export function agentLaunchArgs(route: RouteChoice, worktree: string, prompt: st
     // The wrapper only routes a Harness started in a terminal, so never let it open as a chat.
     '--surface',
     'terminal',
-    '--prompt',
-    prompt,
+    ...(prompt === null ? [] : ['--prompt', prompt]),
     '--focus',
   ];
 }

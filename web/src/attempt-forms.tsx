@@ -6,10 +6,12 @@ import {
   escalateAttempt,
   launchReview,
   markAttempt,
+  resumeWork,
   reviewPickQuery,
   type AttemptRow,
   type Blame,
   type EndReason,
+  type PageResumeRequest,
   type PageReviewResult,
 } from './api.ts';
 import { Button } from './components/ui/button.tsx';
@@ -22,27 +24,42 @@ import { useInvalidateAfterAction, type TouchedTicket } from './invalidate.ts';
 export type Panel = 'review' | 'abandon' | 'escalate' | 'mark';
 
 /**
- * Which of an Attempt's forms is open, in a list row or on a board card, and Done, which needs no
- * form and ends the Attempt at once. Opening or closing a form, or choosing Done, replaces the
- * page's message about the last action.
+ * Which of an Attempt's forms is open, in a list row or on a board card, and the two actions that
+ * need no form: Done, which ends the Attempt at once, and Resume. Opening or closing a form, or
+ * choosing one of those, replaces the page's message about the last action.
  */
 export function useAttemptPanel(onMessage: (message: string | null) => void, initial: Panel | null = null) {
   const invalidate = useInvalidateAfterAction();
   const [panel, setPanel] = useState<Panel | null>(initial);
   const end = useMutation({ mutationFn: endAttempt, onSuccess: () => invalidate() });
+  const reopen = useMutation({
+    mutationFn: resumeWork,
+    onSuccess: (result) => {
+      invalidate();
+      onMessage(`Resuming ${result.id}. Opening in Orca…`);
+    },
+  });
   return {
     panel,
     setPanel,
-    /** Why the last Done failed, shown where the Attempt's forms open. */
-    doneError: end.error,
+    /** Why the last Done or Resume failed, shown where the Attempt's forms open. */
+    actionError: end.error ?? reopen.error,
     done(attempt: string) {
       onMessage(null);
+      reopen.reset();
       setPanel(null);
       end.mutate({ attempt, reason: 'done' });
+    },
+    resume(request: PageResumeRequest) {
+      onMessage(null);
+      end.reset();
+      setPanel(null);
+      reopen.mutate(request);
     },
     open(next: Panel) {
       onMessage(null);
       end.reset();
+      reopen.reset();
       setPanel(panel === next ? null : next);
     },
     close(message: string | null = null) {
@@ -55,6 +72,17 @@ export function useAttemptPanel(onMessage: (message: string | null) => void, ini
 /** The Review action on an Attempt, disabled with the reason while it can't be reviewed. */
 export function reviewAction({ available, reason }: AttemptRow['review'], open: (panel: Panel) => void): MenuAction {
   return { label: 'Review', onSelect: () => open('review'), disabled: !available, title: reason ?? undefined };
+}
+
+/** Resume for an Attempt or a Review, or null while it can't be resumed. */
+export function resumeAction(
+  family: PageResumeRequest['family'],
+  work: { id: string | null; resume: AttemptRow['resume'] | null } | null,
+  resume: (request: PageResumeRequest) => void,
+  label = 'Resume',
+): Pick<MenuAction, 'label' | 'onSelect'> | null {
+  const id = work?.id ?? null;
+  return id !== null && work?.resume?.available === true ? { label, onSelect: () => resume({ family, id }) } : null;
 }
 
 /** Done, Escalate (disabled with the refusal when it can't) and Abandon: how an in-flight Attempt ends. */
@@ -71,21 +99,21 @@ export function endActions(
   ];
 }
 
-/** The open form for an Attempt, if any, or why Done failed: the same wherever the Attempt is acted on. */
+/** The open form for an Attempt, if any, or why Done or Resume failed: the same wherever the Attempt is acted on. */
 export function AttemptPanel({
   attempt,
   panel,
   onClose,
-  doneError = null,
+  actionError = null,
 }: {
   attempt: AttemptRow;
   panel: Panel | null;
   onClose: (message?: string) => void;
-  doneError?: Error | null;
+  actionError?: Error | null;
 }) {
   switch (panel) {
     case null:
-      return doneError === null ? null : <p className="danger text-xs">{doneError.message}</p>;
+      return actionError === null ? null : <p className="danger text-xs">{actionError.message}</p>;
     case 'review':
       return <ReviewView attempt={attempt} onCancel={() => onClose()} onLaunched={(result) => onClose(`Review of ${result.attempt} on ${result.tier}. Opening in Orca…`)} />;
     case 'abandon':

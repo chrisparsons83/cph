@@ -6,6 +6,9 @@ const CTRL_D = '\u0004';
 /** The terminal closed (or stdin ended) before the menu was answered. */
 export const HANGUP = Symbol('hangup');
 
+/** The human asked to go back into the conversation instead of ending the Attempt. */
+export const RESUME = Symbol('resume');
+
 /** The menu's answers, plus the note an escalating human typed (null when none). */
 export interface MenuAnswers extends EndAnswers {
   escalationNote: string | null;
@@ -14,23 +17,25 @@ export interface MenuAnswers extends EndAnswers {
 export interface EndMenuOptions {
   /** Why escalating is refused here, shown if `e` is pressed; null when escalation can go ahead. */
   escalationRefusal: string | null;
+  /** There is a conversation to resume, so `r` is offered. */
+  resumable?: boolean;
 }
 
 /**
  * The one-key end menu: done (the default, Enter or `d`) / escalate / abandon. Done records at
  * once; abandon goes on to the optional Blame question, where any other key skips; escalate asks
- * only for an optional note, ended by Enter. Ctrl-C or Ctrl-D leaves with whatever is answered.
+ * only for an optional note, ended by Enter; resume, when offered, answers nothing and ends nothing. Ctrl-C or Ctrl-D leaves with whatever is answered.
  */
 export async function askEndMenu(
   options: EndMenuOptions = { escalationRefusal: null },
-): Promise<MenuAnswers | typeof HANGUP> {
+): Promise<MenuAnswers | typeof HANGUP | typeof RESUME> {
   const output = process.stdout;
   const keys = new KeyReader(process.stdin);
   const answers: EndAnswers = { ...NO_ANSWERS };
 
   try {
     const askReason = (): void => {
-      output.write('\r\nEnd of Attempt: [Enter] done  [e]scalate  [a]bandon ');
+      output.write(`\r\nEnd of Attempt: [Enter] done  ${options.resumable === true ? '[r]esume  ' : ''}[e]scalate  [a]bandon `);
     };
     askReason();
     for (;;) {
@@ -41,6 +46,10 @@ export async function askEndMenu(
       if (key === CTRL_C || key === CTRL_D) {
         output.write('\r\n');
         return { ...answers, escalationNote: null };
+      }
+      if (options.resumable === true && key.toLowerCase() === 'r') {
+        output.write('resume\r\n');
+        return RESUME;
       }
       const reason = REASON_KEYS[key.toLowerCase()];
       if (reason === 'escalated' && options.escalationRefusal !== null) {

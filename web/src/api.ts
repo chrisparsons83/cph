@@ -20,6 +20,8 @@ import type {
   PagePlanningRequest,
   PagePlanningResult,
   PageReviewRequest,
+  PageResumeRequest,
+  PageResumeResult,
   PageReviewResult,
   ReviewPick,
 } from '../../src/ui-launch.ts';
@@ -40,6 +42,7 @@ export type {
   PageMarkResult,
   PagePlanningRequest,
   PagePlanningResult,
+  PageResumeRequest,
   PageReviewRequest,
   PageReviewResult,
   Project,
@@ -116,6 +119,11 @@ export function reviewPickQuery(attempt: string) {
 /** Starts a Review of an Attempt, in a new tab in its worktree. */
 export function launchReview(request: PageReviewRequest): Promise<PageReviewResult> {
   return postJson<PageReviewResult>('/api/review', request);
+}
+
+/** Resumes an Attempt or a Review in its own conversation, in a new tab in its worktree. */
+export function resumeWork(request: PageResumeRequest): Promise<PageResumeResult> {
+  return postJson<PageResumeResult>('/api/resume', request);
 }
 
 /** The Project board as it is now: nothing is collected. */

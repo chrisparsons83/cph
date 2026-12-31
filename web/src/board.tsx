@@ -25,6 +25,7 @@ import { cn } from './lib/utils.ts';
 import { blockedReason, useTicketStageActions, type Plan } from './stage-actions.tsx';
 import {
   FinishedChip,
+  InterruptedChip,
   NEEDS_YOU_FLAGS,
   PrLine,
   ScoreLine,
@@ -490,6 +491,7 @@ function CardFrame({
       </div>
       <Chips>
         {ticket.finished && <FinishedChip />}
+        {(ticket.attempt?.interrupted === true || ticket.review?.interrupted === true) && <InterruptedChip />}
         <TicketChips ticket={ticket} />
         {chips}
         <WorktreeKept ticket={ticket} />

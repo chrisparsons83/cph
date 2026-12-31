@@ -99,6 +99,14 @@ _Avoid_: Running, active
 Said of an In flight Attempt or Review whose Harness has said its work is complete, waiting on the human to Review or end it. It is read from the transcript, never recorded, and a Follow-up turn clears it until the Harness says so again.
 _Avoid_: Done (that is an end reason), idle
 
+**Resume**:
+Carrying on an Attempt, Review or session in its own conversation after its Harness stopped. It stays the same record on the same Route, reopened if it was recorded as ended, and is never a new Attempt. cph does it by itself when a Harness crashes; the human can ask for it on an Attempt or a Review.
+_Avoid_: Restart, retry, recover, relaunch
+
+**Interrupted**:
+Said of an In flight Attempt or Review whose Harness is gone without anyone ending it, such as after the machine restarted. It is read from the running processes, never recorded, and a Resume clears it.
+_Avoid_: Crashed, stale, orphaned
+
 **Launch planner**:
 The one path a routed launch starts through: it works out the Route and the skill-command
 prompt, writes a pending-launch record, and asks Orca for a new worktree, or for a tab in an
@@ -200,7 +208,7 @@ A finding a Review fixed because the Attempt's work was wrong or incomplete: a m
 _Avoid_: Bug (when meaning the finding), error, violation
 
 **Follow-up turn**:
-A message the human sends to an Attempt after the first one that asks for real work, not just a routine command.
+A message the human sends to an Attempt after the first one that asks for real work, not just a routine command. The message cph sends on a Resume is not one.
 _Avoid_: Retry, correction
 
 **Harness commit**:

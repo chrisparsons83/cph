@@ -350,6 +350,8 @@ test('the in-flight API lists Attempts that have not ended', async (t) => {
         needsMark: false,
         blame: null,
         note: null,
+        resume: { available: false, reason: 'its worktree is gone' },
+        interrupted: true,
       },
     ],
   });

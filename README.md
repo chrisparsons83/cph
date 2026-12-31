@@ -28,11 +28,11 @@ action; where there is more to do, a chevron beside it opens the rest. The six s
   chevron;
 - **Implementing**, each with the Attempt in flight: its Tier, Route and how long it had run when
   the board was read, with **Review**, and **Done**, **Escalate**, **Abandon** and **Mark** behind
-  the chevron;
+  the chevron (once it is Interrupted, **Resume** comes first and Review joins the rest);
 - **In review**, with **Review** for a done Attempt, or **Mark** for an unmarked one (Review waits
-  for it). While a Review is in flight there is no button, and the card shows the Review's Tier and
+  for it), and **Resume** first where the Attempt or its Review can be Resumed. While a Review is in flight and not Interrupted there is no button, and the card shows the Review's Tier and
   how long it had run. A done Attempt whose PR GitHub can't report has a **PR unknown** chip;
-- **PR open**, with **Open PR**, and **Mark** behind the chevron; and
+- **PR open**, with **Open PR**, and **Mark** (and **Resume**, for a Review that has ended or is Interrupted) behind the chevron; and
 - **Merged**, for seven days after the PR merged, linking to it and showing when it merged, with
   **Score** if the Ticket is Unscored and no button otherwise. **Score** asks for Size and
   Verifiable, pre-filled with whichever the issue has, and writes the `size:*` / `verifiable:*`
@@ -133,6 +133,9 @@ result: committed`, written after the human's last message, and its branch has a
 base that isn't a Handoff commit; a Review is Finished while its final message holds the `Review
 result:` lines. A Follow-up turn clears it until the Harness writes the line again. Ending it, or
 starting its Review, is still up to you.
+
+One in flight whose Harness is gone carries an **Interrupted** chip in the same places. It is read from
+the running processes each time and never recorded.
 
 Attempts still in flight are listed above every page, so they can be ended from wherever you are;
 on a narrow screen they fold away behind their count. **Recent** (`/recent`) is a page of its own,
@@ -462,7 +465,41 @@ drops Orca's Claude-only arguments, and starts `dsh-tui . -- <skill command>`.
   tag `off-ladder`;
 - `--note <text>` is logged on the Attempt.
 
-When Claude exits, a one-key end menu asks `End of Attempt: [Enter] done  [e]scalate  [a]bandon`.
+When a Harness exits non-zero, the wrapper **Resumes** it in the same tab with no click: it reopens the
+record's own conversation on the same Route, under the same memory cap (`claude … --resume <session
+id>`, or `dsh-tui . --resume=<session id>` after writing the saved choices again), and sends one fixed
+message saying the Harness stopped and to continue. This goes for Attempts, Reviews, Planning
+sessions, Retro sessions and Walkthroughs, and no end is recorded. The conversation is the newest of the
+record's own, never a neighbour's, such as that of an Attempt whose tab is still open while its Review runs. For Claude Code
+that is the one pinned at launch or any a `/clear` led to from it; for dsh-tui, which links none, it is any opened in the
+worktree since the record started, or for a Triage, which shares the main worktree, the one opened with its prompt. It gives up after 3 automatic Resumes in one tab, or when
+the Harness dies again within a minute of the last (`CPH_RESUME_MIN_MS`, default 60000), and the end
+menu or recorded end follows as usual. It never resumes by itself after exit code 0 or a closed tab, when the work is
+Finished, was already ended elsewhere (Remove anyway included), has lost its worktree, or saved no conversation.
+
+Each Resume appends `attempt.resumed`, `review.resumed`, `session.resumed`, `retro.resumed` or
+`walkthrough.resumed`: the record's ID, the `conversation`, the `trigger` (`automatic` or `asked`) and
+the wrapper's `process`. It reopens a record that had ended, and the first end after it is the one that counts. cph's
+message is never a Follow-up turn, so it changes neither the Grade nor Finished, and usage and
+commits from before and after land on the one record.
+
+For an Attempt or a Review whose tab is gone, the page has a **Resume** button (`POST /api/resume`), on the
+card and on the Ticket detail page. It is offered when an in-flight one is **Interrupted** (its Harness is
+gone, such as after a restart), when a closed tab ended the Attempt with no reason, or when the
+Review has ended; not once the PR merged or closed, later work started in the worktree, the
+worktree is gone, or the Attempt is marked. It writes a pending launch of kind `resume`, keyed `resume:<path>`,
+and opens a tab in the existing worktree, where the wrapper checks everything again. It is refused, with the
+reason, while a Resume or launch is waiting for its tab there (a record over five minutes old is stranded
+and cleared), or when no conversation was saved: it never starts a fresh one instead. Finished work
+is reopened with no message.
+
+Each `*.started` and `*.resumed` event records the wrapper's `process` (pid, start time and boot ID), so a pid
+reused after a restart isn't mistaken for it. A record counts as running while that process is alive or any
+Harness has its working directory in the worktree, and also when `/proc` can't be read.
+
+When Claude exits, a one-key end menu asks `End of Attempt: [Enter] done  [r]esume  [e]scalate  [a]bandon`.
+`r`, shown when there is a conversation to go back to, Resumes it after any exit code, records no end
+and starts a fresh count of 3.
 Enter (or `d`) records done at once with no more questions. Abandon asks only the optional Blame
 question (any other key skips). Either way it appends `attempt.ended`. Escalating asks
 only for an optional note (Enter skips), then starts the next Attempt one Tier up with the same
@@ -522,7 +559,7 @@ the Attempt's Grade.
 Planning sessions are collected by the same transcript rules, from their start until the next
 Attempt, Review or session in that worktree, but only from the Claude session the wrapper pinned
 (Triage shares the main worktree with sessions started there by hand; after a `/clear` the new
-session is not counted), into `session.observed` snapshots: turns, tokens,
+session is not counted, unless the record was Resumed, when every session cleared from its own is), into `session.observed` snapshots: turns, tokens,
 notional cost and quota, with no commits, PR or Route drift. A session is Settled, and no longer
 collected, once it has ended and been collected since.
 A Review's snapshot also holds its **Review result**, from the line that reads exactly

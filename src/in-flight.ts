@@ -3,10 +3,11 @@ import { routeChoice, type Config, type RouteChoice } from './config.js';
 import { escalationTargets, type EscalationTargets } from './escalate.js';
 import type { AttemptKind } from './pending.js';
 import { project, reviewBlocker, type ProjectedAttempt } from './projection.js';
+import { ResumeStates, type ResumeState } from './resume.js';
 import type { EventStore, StoredEvent } from './store.js';
 
 /** An Attempt as the page's in-flight and recent lists, and the board's cards, show it. */
-export interface AttemptRow {
+export interface AttemptRow extends ResumeState {
   id: string;
   ticket: string;
   repo: string | null;
@@ -43,7 +44,8 @@ export function listInFlight(store: EventStore, config: Config, env: NodeJS.Proc
   const events = store.readEvents();
   const projection = project(events);
   const finished = finishedWork(projection, env);
-  return projection.attempts.filter((attempt) => attempt.open).map((attempt) => attemptRow(attempt, events, config, finished));
+  const resumes = new ResumeStates(projection);
+  return projection.attempts.filter((attempt) => attempt.open).map((attempt) => attemptRow(attempt, events, config, resumes, finished));
 }
 
 /**
@@ -53,13 +55,15 @@ export function listInFlight(store: EventStore, config: Config, env: NodeJS.Proc
 export function listRecent(store: EventStore, config: Config, now = Date.now()): AttemptRow[] {
   const events = store.readEvents();
   const endedAt = (attempt: ProjectedAttempt): string => attempt.ended?.ts ?? attempt.started.ts;
-  return project(events)
-    .attempts.filter(
+  const projection = project(events);
+  const resumes = new ResumeStates(projection);
+  return projection.attempts
+    .filter(
       (attempt) =>
         !attempt.open && (!attempt.settled || now - Date.parse(endedAt(attempt)) <= RECENT_SETTLED_MS),
     )
     .sort((left, right) => endedAt(right).localeCompare(endedAt(left)))
-    .map((attempt) => attemptRow(attempt, events, config));
+    .map((attempt) => attemptRow(attempt, events, config, resumes));
 }
 
 /** `finished` holds the ids of the Finished work, as `finishedWork` reads it: only ever in-flight work. */
@@ -67,6 +71,7 @@ export function attemptRow(
   attempt: ProjectedAttempt,
   events: readonly StoredEvent[],
   config: Config,
+  resumes: ResumeStates,
   finished: ReadonlySet<string> = new Set(),
 ): AttemptRow {
   const blocker = reviewBlocker(attempt);
@@ -89,5 +94,6 @@ export function attemptRow(
     needsMark: attempt.closedTab && attempt.unmarked,
     blame: attempt.blame,
     note: attempt.note,
+    ...resumes.ofAttempt(attempt),
   };
 }

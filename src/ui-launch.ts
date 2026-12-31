@@ -13,8 +13,9 @@ import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './lau
 import type { HeadroomNote } from './quota.js';
 import { isRepoSlug, listProjects } from './orca.js';
 import type { GithubCache } from './github-cache.js';
+import { NotResumable, planAndLaunchResume } from './resume.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
-import { BUILD_KINDS, DIAGNOSE_NOT_A_BUILD_KIND, type BuildKind, type PlanningKind } from './pending.js';
+import { BUILD_KINDS, DIAGNOSE_NOT_A_BUILD_KIND, type BuildKind, type PlanningKind, type ResumableFamily } from './pending.js';
 import { NotPlannable, PLANNING_BUTTONS, planAndLaunchPlanning, type PlanningButton, type PlanningRequest } from './planning.js';
 import { isUnscored, type ScoreSource, type Size } from './router.js';
 
@@ -84,6 +85,16 @@ export interface PageReviewResult {
   override: boolean;
   prompt: string;
 }
+
+/** What the page sends to Resume an Attempt or a Review in its own conversation. */
+export interface PageResumeRequest {
+  family: ResumableFamily;
+  /** The Attempt's or Review's ID. */
+  id: string;
+}
+
+/** What the page gets back once a Resume's tab has been asked for. */
+export type PageResumeResult = PageResumeRequest;
 
 /** What the page sends when a Planning button is pressed. */
 export type PagePlanningRequest = PlanningRequest;
@@ -196,6 +207,19 @@ export function launchReviewFromPage(body: unknown, context: Context): PageRevie
   };
 }
 
+/** `POST /api/resume`: opens an Attempt's or a Review's own conversation again, in a new tab in its worktree. */
+export function resumeFromPage(body: unknown, context: Context): PageResumeResult {
+  const { family, id } = objectBody(body, 'the Resume');
+  if (family !== 'attempt' && family !== 'review') {
+    throw new BadRequest('family must be attempt or review');
+  }
+  if (typeof id !== 'string' || id === '') {
+    throw new BadRequest('id must name an Attempt or a Review');
+  }
+  refusalsAsBadRequest(() => planAndLaunchResume({ family, id }, context));
+  return { family, id };
+}
+
 /** `POST /api/planning`: starts a Planning session on the fixed Planning Route. */
 export function launchPlanningFromPage(body: unknown, context: Context): PagePlanningResult {
   const value = objectBody(body, 'the Planning launch');
@@ -224,12 +248,12 @@ export function launchPlanningFromPage(body: unknown, context: Context): PagePla
   return { kind: launch.kind, repo: launch.project.repo, issue: launch.issue, route: launch.route, prompt: launch.prompt };
 }
 
-/** A launch or Review refused by the planner is the page's mistake, not a failure of Orca or gh. */
+/** A launch, Review or Resume refused by the planner is the page's mistake, not a failure of Orca or gh. */
 function refusalsAsBadRequest<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (error instanceof NotReviewable || error instanceof NotLaunchable) {
+    if (error instanceof NotReviewable || error instanceof NotLaunchable || error instanceof NotResumable) {
       throw new BadRequest(error.message);
     }
     throw error;

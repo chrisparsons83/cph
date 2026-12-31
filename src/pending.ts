@@ -187,8 +187,31 @@ export interface PendingWalkthrough {
   prompt: string;
 }
 
-/** Any record the wrapper may find waiting: an Attempt's launch, a Review's, a Planning, Retro or Walkthrough session's. */
-export type PendingRecord = PendingLaunch | PendingReview | PendingSession | PendingRetro | PendingWalkthrough;
+/** The kinds of record a page's Resume can continue. */
+export type ResumableFamily = 'attempt' | 'review';
+
+/**
+ * One Resume asked for on the page, written before Orca opens its tab in the record's own worktree.
+ * It names the Attempt or Review to continue, so the wrapper starts no new record for it.
+ */
+export interface PendingResume {
+  v: number;
+  id: string;
+  ts: string;
+  /** `resume:<worktree path>`; see `pendingResumeKey`. */
+  key: string;
+  kind: 'resume';
+  family: ResumableFamily;
+  /** The Attempt's or Review's ID. */
+  record: string;
+  /** The Route the record has always run. */
+  route: RouteChoice;
+  /** The message cph sends; empty when the work was already Finished. */
+  prompt: string;
+}
+
+/** Any record the wrapper may find waiting: an Attempt's launch, a Review's, a Planning, Retro or Walkthrough session's, or a Resume. */
+export type PendingRecord = PendingLaunch | PendingReview | PendingSession | PendingRetro | PendingWalkthrough | PendingResume;
 
 export function isBuildRecord(record: PendingRecord): record is PendingLaunch {
   return (BUILD_KINDS as readonly string[]).includes(record.kind);
@@ -204,6 +227,10 @@ export function isRetroRecord(record: PendingRecord): record is PendingRetro {
 
 export function isWalkthroughRecord(record: PendingRecord): record is PendingWalkthrough {
   return record.kind === 'walkthrough';
+}
+
+export function isResumeRecord(record: PendingRecord): record is PendingResume {
+  return record.kind === 'resume';
 }
 
 export function pendingLaunchKey(repo: string, issue: number): string {
@@ -226,6 +253,29 @@ export function pendingAttemptKey(worktree: string): string {
 /** A launch keyed by the worktree it opens in: Triage in the main worktree, or a Retro session or Walkthrough in its own. */
 export function pendingWorktreeKey(worktree: string): string {
   return `worktree:${worktree}`;
+}
+
+/** A Resume opening in its record's worktree; kept apart from anything new starting there. */
+export function pendingResumeKey(worktree: string): string {
+  return `resume:${worktree}`;
+}
+
+/**
+ * Whether anything is waiting for its tab in this worktree (a canonical path), so nothing else may
+ * launch there: a tab that found two records would consume one and leave the other stranded. A
+ * record already stranded is dropped, so it never blocks anything for good.
+ */
+export function launchIsWaiting(store: EventStore, worktree: string): boolean {
+  const keys = [pendingResumeKey, pendingReviewKey, pendingAttemptKey, pendingWorktreeKey].map((keyOf) => keyOf(worktree));
+  return keys.some((key) => waitingOrDropped(store, key) !== null);
+}
+
+/** The record under `key` while it waits for its tab; a stranded one is deleted and reads as none. */
+export function waitingOrDropped(store: EventStore, key: string): PendingRecord | null {
+  const record = readPendingLaunch(store, key);
+  if (record === null || stillWaiting(record)) return record;
+  deletePendingLaunch(store, key);
+  return null;
 }
 
 /** Writes the record atomically, so a wrapper never reads half a file. */
@@ -306,6 +356,9 @@ function isPendingLaunch(value: unknown): value is PendingRecord {
     (isPlanningKind(record['kind']) ||
       (record['kind'] === 'retro' && typeof record['attempt'] === 'string') ||
       (record['kind'] === 'walkthrough' && typeof record['pr'] === 'number') ||
+      (record['kind'] === 'resume' &&
+        (record['family'] === 'attempt' || record['family'] === 'review') &&
+        typeof record['record'] === 'string') ||
       isRoutedRecord(record))
   );
 }
