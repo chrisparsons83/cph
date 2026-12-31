@@ -350,11 +350,14 @@ Every interactive launch, routed or passed through, runs in its own transient sy
 `CPH_SLICE_MEMORY_MAX` in total (default `12G`). A command the Harness starts stays inside the
 session's scope and counts against the session cap, unless it starts its own scope as
 `scripts/capped` does; that scope sits beside it in the same slice, bounded by the slice total
-rather than by the session cap. When a scope hits its cap the kernel kills one process in it,
-normally leaving the Harness alive to see a failed command, though the kernel can pick the
-Harness itself. Where systemd --user is unavailable (macOS, no user bus) the wrapper prints one
-warning and launches directly. A Harness killed by a signal exits `128+signal` (137 for an OOM
-kill). Non-interactive calls are never capped.
+rather than by the session cap. When a cap is hit the kernel kills one process. If that process
+was in a session's scope, the Harness normally survives to see a failed command, though the
+kernel can pick the Harness itself. Where systemd is too old to accept `OOMPolicy` on a scope
+(before 253), it stops the whole scope instead, Harness included. A `scripts/capped` scope keeps
+systemd's default policy (normally `stop`), so a run over its cap fails as a whole. Where
+systemd --user is unavailable (macOS, no user bus) the wrapper prints one warning and launches
+directly. A Harness killed by a signal exits `128+signal` (137 for an OOM kill). Non-interactive
+calls are never capped.
 
 In a worktree with a waiting Review record, the wrapper appends `review.started` instead (the
 Attempt it reviews, its Route and Tier, the Router's pick, whether it was an Override, and the
