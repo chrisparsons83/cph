@@ -9,6 +9,7 @@ import {
   pendingAttemptKey,
   pendingReviewKey,
   readPendingLaunch,
+  resumeIsWaiting,
   writePendingLaunch,
   type PendingReview,
 } from './pending.js';
@@ -86,9 +87,12 @@ export function planAndLaunchReview(request: ReviewRequest, options: ReviewOptio
   if (waiting !== null && waiting.kind === 'review') {
     throw new NotReviewable(`cannot review ${attempt.id}: a Review is already waiting for its tab in ${attempt.worktree}`);
   }
-  // The wrapper reads a Review's record before an Attempt's, so a tab that found both would
-  // consume the Review's and leave the Attempt's stranded.
-  if (readPendingLaunch(store, pendingAttemptKey(canonical(attempt.worktree))) !== null) {
+  // The wrapper reads a Resume's record before a Review's, and a Review's before an Attempt's, so a
+  // tab that found two would consume the first and leave the other stranded.
+  if (
+    resumeIsWaiting(store, canonical(attempt.worktree)) ||
+    readPendingLaunch(store, pendingAttemptKey(canonical(attempt.worktree))) !== null
+  ) {
     throw new NotReviewable(`cannot review ${attempt.id}: a launch is already waiting for its tab in ${attempt.worktree}`);
   }
   const prompt = `/review ${attempt.issue}`;

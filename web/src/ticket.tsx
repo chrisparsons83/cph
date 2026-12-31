@@ -26,7 +26,7 @@ import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
-import { FinishedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
+import { FinishedChip, InterruptedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -262,9 +262,17 @@ function CostCells({ cost }: { cost: Cost }) {
 
 /** One Attempt's row: its Route, Grade, end, Blame and elapsed time, its Review, and its forms. */
 function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMessage: (message: string | null) => void }) {
-  const { panel, open, close, done, doneError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
+  const { panel, open, close, done, resume, actionError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const { reason } = attempt.review;
-  const actions: MenuAction[] = attempt.inFlight ? endActions(attempt, open, done) : [];
+  const { reviewRun } = attempt;
+  const actions: MenuAction[] = [];
+  if (attempt.resume.available) {
+    actions.push({ label: 'Resume', onSelect: () => resume({ family: 'attempt', id: attempt.id }) });
+  }
+  if (reviewRun?.resume.available === true) {
+    actions.push({ label: 'Resume Review', onSelect: () => resume({ family: 'review', id: reviewRun.id }) });
+  }
+  if (attempt.inFlight) actions.push(...endActions(attempt, open, done));
   actions.push({ label: 'Mark', onSelect: () => open('mark') });
   actions.push(reviewAction(attempt.review, open));
   return (
@@ -284,6 +292,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
         </Badge>
         <span className="muted text-xs">{attempt.inFlight ? 'in flight' : (attempt.endReason ?? 'unmarked')}</span>
         {attempt.finished && <FinishedChip />}
+        {attempt.interrupted && <InterruptedChip />}
         <span className="text-xs">Blame {attempt.blame ?? 'none'}</span>
         <span className="muted text-xs">
           {attempt.inFlight ? `in flight for ${duration(attempt.elapsedMs)}` : `took ${duration(attempt.elapsedMs)}`}
@@ -308,7 +317,7 @@ function AttemptHistory({ attempt, onMessage }: { attempt: TicketAttempt; onMess
       <AttemptNeeds attempt={attempt} />
       {attempt.escalation?.refused != null && <p className="muted text-xs">{attempt.escalation.refused}</p>}
       {reason !== null && <p className="muted text-xs">{reason}</p>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} doneError={doneError} />
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} actionError={actionError} />
     </li>
   );
 }
@@ -354,6 +363,12 @@ function ReviewLine({ review }: { review: TicketReview }) {
         <>
           {' '}
           <FinishedChip />
+        </>
+      )}
+      {review.interrupted && (
+        <>
+          {' '}
+          <InterruptedChip />
         </>
       )}
       {result !== null && (

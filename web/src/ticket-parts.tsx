@@ -24,6 +24,15 @@ export function FinishedChip() {
   );
 }
 
+/** An in-flight Attempt or Review whose Harness is gone without anyone ending it. */
+export function InterruptedChip() {
+  return (
+    <Badge data-interrupted className="border-warning">
+      Interrupted
+    </Badge>
+  );
+}
+
 export type NeedsYouFlag = keyof BoardTicket['needsYou'];
 /** The Needs-you flags' chips, in card order. The flags never move a Ticket between stages. */
 const NEEDS_YOU_LABELS: Record<NeedsYouFlag, string> = {

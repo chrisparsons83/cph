@@ -8,6 +8,7 @@ import {
   addTokens,
   emptyActivity,
   hourOf,
+  isResumeMessage,
   parseJsonLines,
   FinishedTracker,
   ReviewResultTracker,
@@ -17,6 +18,7 @@ import {
   type ActivityWindow,
   type HarnessActivity,
   type RouteDrift,
+  type SavedConversation,
   type TokenBucket,
 } from './transcripts.js';
 
@@ -127,6 +129,28 @@ export function readDshActivity(window: ActivityWindow): HarnessActivity {
   return activity;
 }
 
+/** Every top-level conversation with a message inside the window, in no particular order. */
+export function dshConversations(window: Omit<ActivityWindow, 'route' | 'sessionIds'>): SavedConversation[] {
+  return topLevelSessions(sessionHeaders(window.home), window.worktree, window.until).flatMap(({ path, header }) => {
+    const records = readSessionLog(path)?.records ?? [];
+    const times = records
+      .filter((record) => record.type === 'user/message' || record.type === 'assistant/message')
+      .map((record) => record.time)
+      .filter((time) => time >= window.from.getTime() && (window.until === null || time < window.until.getTime()));
+    if (times.length === 0) return [];
+    const opening = records.find(isHumanMessage);
+    return [
+      {
+        id: header.id,
+        lastActivityAt: new Date(Math.max(...times)).toISOString(),
+        opening: opening === undefined ? null : blockText(opening.data?.['content']),
+        // dsh doesn't say which session a new one took over from.
+        after: [],
+      },
+    ];
+  });
+}
+
 function pushFile(
   activity: HarnessActivity,
   included: Set<string>,
@@ -143,17 +167,8 @@ function pushFile(
  * headers only first so unrelated projects are not decompressed whole.
  */
 function sessionsFor(home: string, worktree: string, until: Date | null): SessionTree[] {
-  const headers = sessionHeaders(home).filter(
-    (entry) =>
-      until === null || entry.header.createdAt === undefined || entry.header.createdAt < until.getTime(),
-  );
-  const target = resolve(worktree);
-  const roots = headers.filter(
-    (entry) =>
-      entry.header.parentSession === undefined &&
-      entry.header.cwd !== undefined &&
-      resolve(entry.header.cwd) === target,
-  );
+  const headers = createdBefore(sessionHeaders(home), until);
+  const roots = topLevelSessions(headers, worktree, until);
   if (roots.length === 0) return [];
 
   const children = new Map<string, HeaderEntry[]>();
@@ -189,6 +204,20 @@ function sessionsFor(home: string, worktree: string, until: Date | null): Sessio
     trees.push({ top, subagents });
   }
   return trees;
+}
+
+function createdBefore(headers: readonly HeaderEntry[], until: Date | null): HeaderEntry[] {
+  return headers.filter(
+    ({ header }) => until === null || header.createdAt === undefined || header.createdAt < until.getTime(),
+  );
+}
+
+/** The sessions started in the worktree itself, rather than by another session. */
+function topLevelSessions(headers: readonly HeaderEntry[], worktree: string, until: Date | null): HeaderEntry[] {
+  const target = resolve(worktree);
+  return createdBefore(headers, until).filter(
+    ({ header }) => header.parentSession === undefined && header.cwd !== undefined && resolve(header.cwd) === target,
+  );
 }
 
 interface HeaderEntry {
@@ -289,9 +318,10 @@ function allFrames(path: string): string {
   );
 }
 
+/** A message the human sent. cph's own Resume message is logged as one, but is not. */
 function isHumanMessage(record: DshRecord): boolean {
   const source = record.data?.['source'];
-  return record.type === 'user/message' && sourceKind(source) === 'user';
+  return record.type === 'user/message' && sourceKind(source) === 'user' && !isResumeMessage(blockText(record.data?.['content']));
 }
 
 /** dsh logs a slash command as its own record, before any message it produces. */
@@ -356,7 +386,10 @@ function countTokens(
 
 /** The text blocks of one assistant message, joined. */
 function assistantText(record: DshRecord): string {
-  const content = (record.data?.['message'] as { content?: unknown } | undefined)?.content;
+  return blockText((record.data?.['message'] as { content?: unknown } | undefined)?.content);
+}
+
+function blockText(content: unknown): string {
   if (!Array.isArray(content)) return '';
   return content
     .map((block: unknown) =>

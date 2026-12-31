@@ -26,7 +26,7 @@ import { cn } from './lib/utils.ts';
 import { GithubBanner, GithubReadout } from './github-readout.tsx';
 import { QuotaReadout } from './quota-readout.tsx';
 import { ReportView } from './report.tsx';
-import { FinishedChip, RowActions } from './ticket-parts.tsx';
+import { FinishedChip, InterruptedChip, RowActions } from './ticket-parts.tsx';
 import { TicketPage } from './ticket.tsx';
 import { UpdateBanner } from './update-banner.tsx';
 
@@ -362,7 +362,7 @@ function attemptWhen(attempt: AttemptRow): string {
 }
 
 function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (message: string | null) => void }) {
-  const { panel, setPanel, open, close, done, doneError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
+  const { panel, setPanel, open, close, done, actionError } = useAttemptPanel(onMessage, attempt.needsMark ? 'mark' : null);
   const item = useRef<HTMLLIElement>(null);
   // The Report's Needs you links name an Attempt's form in the hash: `#mark-<id>` or `#review-<id>`.
   // The form opens and the hash is dropped at once, so the same link opens it again later.
@@ -406,9 +406,10 @@ function AttemptItem({ attempt, onMessage }: { attempt: AttemptRow; onMessage: (
       </span>{' '}
       <span className="muted text-xs">{attemptWhen(attempt)}</span>{' '}
       {attempt.finished && <FinishedChip />}
+      {attempt.interrupted && <InterruptedChip />}
       <RowActions label={`Actions for ${attempt.ticket}`} actions={actions} />
       {attempt.review.reason !== null && <span className="muted w-full text-xs"> {attempt.review.reason}</span>}
-      <AttemptPanel attempt={attempt} panel={panel} onClose={close} doneError={doneError} />
+      <AttemptPanel attempt={attempt} panel={panel} onClose={close} actionError={actionError} />
     </li>
   );
 }

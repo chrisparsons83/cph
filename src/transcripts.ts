@@ -3,6 +3,17 @@ import type { QuotaWindow } from './quota.js';
 
 /** The parts of a Harness's leftover transcripts that every collector reads the same way. */
 
+/**
+ * What cph sends when it Resumes a conversation. The transcripts log it as the human's own message,
+ * so every reader has to know it by its text. Never reword it: old transcripts hold these words.
+ */
+export const RESUME_MESSAGE = 'cph: your Harness stopped and this conversation was reopened. Continue where you left off.';
+
+/** Whether this user message is cph's own, sent on a Resume, and so no turn of the human's. */
+export function isResumeMessage(text: string): boolean {
+  return text.trim() === RESUME_MESSAGE;
+}
+
 export interface TranscriptFile {
   path: string;
   content: string;
@@ -61,10 +72,22 @@ export interface ActivityWindow {
   /** The pinned Route the Attempt was logged with; drift is measured from it. */
   route: Pick<Route, 'model' | 'effort'>;
   /**
-   * Only this Harness session counts, when given: a Planning session in a shared worktree (the
+   * Only these Harness sessions count, when given: a Planning session in a shared worktree (the
    * main one, for Triage) must not take in sessions started there by hand.
    */
-  sessionId?: string | null;
+  sessionIds?: readonly string[] | null;
+}
+
+/** One top-level conversation a Harness saved in a worktree, as far as a Resume needs to know it. */
+export interface SavedConversation {
+  /** The session ID the Harness resumes it by. */
+  id: string;
+  /** Its newest message inside the window it was looked for in. */
+  lastActivityAt: string;
+  /** The first message the human sent in it, or null when there is none. */
+  opening: string | null;
+  /** The conversations it was carried on from, such as the one a `/clear` left; empty when not known. */
+  after: string[];
 }
 
 export interface HarnessActivity {

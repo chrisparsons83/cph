@@ -1,6 +1,6 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 
-import { claudeConfigDir, claudeSessionId, readClaudeActivity } from './claude-transcripts.js';
+import { claudeConfigDir, claudeConversations, claudeSessionId, readClaudeActivity } from './claude-transcripts.js';
 import {
   classifyCommits,
   localCommits,
@@ -14,7 +14,7 @@ import {
 } from './commits.js';
 import type { Harness } from './config.js';
 import { messageOf } from './errors.js';
-import { dshHome, readDshActivity } from './dsh-sessions.js';
+import { dshConversations, dshHome, readDshActivity } from './dsh-sessions.js';
 import type { CommandContext } from './end-commands.js';
 import { findPr, PrBatch, readPrLink, type PrHint, type PrLookup, type PrMode, type PrSnapshot } from './prs.js';
 import { observeQuota, readSamples, spendsClaudeQuota, type ObservedQuota } from './quota.js';
@@ -26,6 +26,7 @@ import {
   type HarnessActivity,
   type ReviewResult,
   type RouteDrift,
+  type SavedConversation,
   type TokenBucket,
   type TranscriptFile,
 } from './transcripts.js';
@@ -37,7 +38,7 @@ const HARNESS_SOURCE: Record<Harness, string> = {
 };
 
 /** Bumped whenever what a snapshot holds, or how it is worked out, changes. */
-export const COLLECTOR_VERSION = 7;
+export const COLLECTOR_VERSION = 8;
 
 /** An Attempt that hasn't ended and has had no activity for this long needs `cph mark`. */
 export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
@@ -254,16 +255,20 @@ export function finishedWork(
     }
     const { review } = attempt;
     if (review?.open === true && include(attempt.repo)) {
-      check(review.id, () => {
-        const activity = windowActivity(projection, review.id, review.started, review.route, env);
-        return activity !== null && standsAfterHuman(activity.reviewResultAt, activity.lastHumanAt);
-      });
+      check(review.id, () => reviewFinished(projection, review, env));
     }
   }
   return finished;
 }
 
-function attemptFinished(projection: Projection, attempt: ProjectedAttempt, env: NodeJS.ProcessEnv): boolean {
+/** The same rule as `finishedWork`, for a Review whether or not it has ended. */
+export function reviewFinished(projection: Projection, review: ProjectedReview, env: NodeJS.ProcessEnv): boolean {
+  const activity = windowActivity(projection, review.id, review.started, review.route, env);
+  return activity !== null && standsAfterHuman(activity.reviewResultAt, activity.lastHumanAt);
+}
+
+/** The same rule as `finishedWork`, for an Attempt whether or not it has ended. */
+export function attemptFinished(projection: Projection, attempt: ProjectedAttempt, env: NodeJS.ProcessEnv): boolean {
   const activity = windowActivity(projection, attempt.id, attempt.started, attempt.route, env);
   if (activity === null || !standsAfterHuman(activity.implementResultAt, activity.lastHumanAt)) {
     return false;
@@ -293,6 +298,23 @@ function windowActivity(
   }, env);
 }
 
+/** The top-level conversations one record's Harness saved in its worktree, over the record's own window. */
+export function conversationsOf(
+  projection: Projection,
+  { id, started, route }: { id: string; started: StoredEvent; route: ProjectedAttempt['route'] },
+  env: NodeJS.ProcessEnv,
+): SavedConversation[] {
+  const worktree = started['worktree'];
+  if (typeof worktree !== 'string') return [];
+  const window = { worktree, from: new Date(started.ts), until: nextStartOnPath(projection, started, id, worktree) };
+  switch (route.harness) {
+    case 'claude-code':
+      return claudeConversations({ ...window, home: claudeConfigDirFor(started, env) });
+    case 'dsh-tui':
+      return dshConversations({ ...window, home: dshHome(env) });
+  }
+}
+
 /**
  * Collects one Attempt, Planning session, Retro session or Walkthrough by id, as the wrapper does right after
  * the end menu, or once a session's Harness exits.
@@ -314,9 +336,9 @@ export function collectOne(
 /**
  * Writes a whole `session.observed` (or `retro.observed`) snapshot by the Attempt transcript rules
  * (from its start until the next Attempt, Review or session in that worktree), narrowed to the Claude session the
- * wrapper pinned: Triage shares the main worktree with sessions started there by hand. A session
- * started over with `/clear` gets a new ID, so what follows it is not counted. Nothing is written
- * when the snapshot matches the newest one.
+ * wrapper pinned and any a Resume reopened: Triage shares the main worktree with sessions started
+ * there by hand. A session started over with `/clear` gets a new ID, so what follows it is not
+ * counted unless it was resumed. Nothing is written when the snapshot matches the newest one.
  */
 function collectSession(
   store: EventStore,
@@ -335,7 +357,7 @@ function collectSession(
     from: new Date(session.started.ts),
     until,
     route: session.route,
-    sessionId: pinnedSessionId(session.started),
+    sessionIds: ownSessionIds(session),
   }, env);
 
   const subject =
@@ -631,9 +653,20 @@ function copyTranscripts(store: EventStore, files: readonly TranscriptFile[]): O
 }
 
 /** The Claude session ID the wrapper pinned at launch; null for dsh, which picks its own. */
-function pinnedSessionId(started: StoredEvent): string | null {
+export function pinnedSessionId(started: StoredEvent): string | null {
   const launch = (started['launch'] ?? {}) as { sessionId?: unknown };
   return typeof launch.sessionId === 'string' && launch.sessionId !== '' ? launch.sessionId : null;
+}
+
+/** The pinned Claude session and every one a Resume reopened; null for dsh, whose first session ID isn't known. */
+function ownSessionIds(session: AnyRecordedSession): string[] | null {
+  const pinned = pinnedSessionId(session.started);
+  return pinned === null ? null : [pinned, ...resumedConversations(session.resumes)];
+}
+
+/** The conversation each of a record's Resumes reopened. */
+export function resumedConversations(resumes: readonly StoredEvent[]): string[] {
+  return resumes.flatMap((resume) => (typeof resume['conversation'] === 'string' ? [resume['conversation']] : []));
 }
 
 /** Reads a Harness's logs; each Harness decides where its home is. */
@@ -655,7 +688,7 @@ function readActivity(
  * Where a Claude Attempt's or Review's transcripts landed: the config dir recorded at launch,
  * since a profile can move it away from the environment's default.
  */
-function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): string {
+export function claudeConfigDirFor(started: StoredEvent, env: NodeJS.ProcessEnv): string {
   const launch = (started['launch'] ?? {}) as { claudeConfigDir?: unknown };
   return typeof launch.claudeConfigDir === 'string' ? launch.claudeConfigDir : claudeConfigDir(env);
 }
@@ -670,7 +703,7 @@ function nextStartOnPath(projection: Projection, started: StoredEvent, selfId: s
 }
 
 /** Every Attempt, Review, Planning and Retro session to start in `worktree` after `started`, oldest first. */
-function laterStartsOnPath(
+export function laterStartsOnPath(
   projection: Projection,
   started: StoredEvent,
   worktree: unknown,

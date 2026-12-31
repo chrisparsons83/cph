@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 
-import { launch, type BoardTicket, type PageLaunchResult, type PagePlanningRequest } from './api.ts';
+import { launch, type BoardTicket, type PageResumeRequest, type PageLaunchResult, type PagePlanningRequest } from './api.ts';
 import { AttemptPanel, endActions, reviewAction, useAttemptPanel, type Panel } from './attempt-forms.tsx';
 import { SplitButton, type MainAction, type MenuAction } from './components/ui/split-button.tsx';
 import { routeName } from './display.ts';
@@ -29,6 +29,7 @@ interface Openers {
   plan: Plan;
   attempt: (panel: Panel) => void;
   done: (attempt: string) => void;
+  resume: (request: PageResumeRequest) => void;
   form: (form: TicketForm) => void;
   /** Implement on the Router's Starting Tier, with no form; `pending` while that launch runs. */
   implement: { start: () => void; pending: boolean };
@@ -44,6 +45,23 @@ export function blockedReason(blockers: BoardTicket['blockers']): string | undef
   if (blockers.allClosed) return undefined;
   return blockers.open.length === 0 ? 'blocked' : `blocked by ${blockers.open.map((blocker) => `#${blocker.number}`).join(', ')}`;
 }
+
+/** Resume for the card's Attempt, or null while it can't be resumed. */
+function resumeAttempt({ attempt }: TicketWithStage, resume: Openers['resume']): StageResume | null {
+  return attempt?.resume.available === true
+    ? { label: 'Resume', onSelect: () => resume({ family: 'attempt', id: attempt.id }) }
+    : null;
+}
+
+/** Resume for the Ticket's Review, or null while it can't be resumed. */
+function resumeReview({ review }: TicketWithStage, resume: Openers['resume']): StageResume | null {
+  const id = review?.id ?? null;
+  return id !== null && review?.resume?.available === true
+    ? { label: 'Resume', onSelect: () => resume({ family: 'review', id }) }
+    : null;
+}
+
+type StageResume = Pick<MenuAction, 'label' | 'onSelect'>;
 
 /** What each Ticket stage's button offers, or null when the stage has nothing to do. */
 function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageButton | null {
@@ -73,23 +91,28 @@ function ticketStageButton(ticket: TicketWithStage, open: Openers): TicketStageB
     }
     case 'implementing': {
       if (attempt === null) return null;
-      return {
-        main: reviewAction(attempt.review, open.attempt),
-        more: [...endActions(attempt, open.attempt, open.done), mark],
-      };
+      const rest = [...endActions(attempt, open.attempt, open.done), mark];
+      const review = reviewAction(attempt.review, open.attempt);
+      const resume = resumeAttempt(ticket, open.resume);
+      return resume === null ? { main: review, more: rest } : { main: resume, more: [review, ...rest] };
     }
-    case 'in-review':
-      if (attempt === null || ticket.review?.open === true) return null;
+    case 'in-review': {
+      if (attempt === null) return null;
+      const resume = resumeAttempt(ticket, open.resume) ?? resumeReview(ticket, open.resume);
       // An Attempt with no end reason must be marked before it can be reviewed.
+      if (resume !== null) return { main: resume, more: attempt.endReason === null ? [mark] : [] };
+      if (ticket.review?.open === true) return null;
       return { main: attempt.endReason === null ? mark : reviewAction(attempt.review, open.attempt) };
+    }
     case 'pr-open': {
       const url = ticket.prLink?.url ?? null;
+      const resume = resumeReview(ticket, open.resume);
       return {
         main:
           url === null
             ? { label: 'Open PR', onSelect: () => {}, disabled: true, title: 'GitHub gave no link for this PR' }
             : { label: 'Open PR', href: url },
-        more: attempt === null ? [] : [mark],
+        more: [...(resume === null ? [] : [resume]), ...(attempt === null ? [] : [mark])],
       };
     }
     case 'merged':
@@ -107,7 +130,7 @@ export function useTicketStageActions(
   ticket: TicketWithStage,
   { onPlan, onMessage }: { onPlan: Plan; onMessage: (message: string | null) => void },
 ): { button: ReactNode; panel: ReactNode } {
-  const { panel, open, close, done, doneError } = useAttemptPanel(onMessage);
+  const { panel, open, close, done, resume, actionError } = useAttemptPanel(onMessage);
   const [form, setForm] = useState<TicketForm | null>(null);
   const invalidate = useInvalidateAfterAction();
   const launched = (result: PageLaunchResult) =>
@@ -124,6 +147,7 @@ export function useTicketStageActions(
     plan: onPlan,
     attempt: open,
     done,
+    resume,
     form: (next) => {
       onMessage(null);
       implement.reset();
@@ -164,7 +188,7 @@ export function useTicketStageActions(
         {form === 'score' && stage === 'merged' && ticket.score.unscored && (
           <ScoreView ticket={ticket} onCancel={closeForm} onScored={closeForm} />
         )}
-        {ticket.attempt !== null && <AttemptPanel attempt={ticket.attempt} panel={panel} onClose={close} doneError={doneError} />}
+        {ticket.attempt !== null && <AttemptPanel attempt={ticket.attempt} panel={panel} onClose={close} actionError={actionError} />}
       </>
     ),
   };

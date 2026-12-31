@@ -1,15 +1,16 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { canonical, endForReview, findEnd, NO_ANSWERS, recordEnd, type EndAnswers } from './attempt.js';
 import { claudeConfigDir } from './claude-transcripts.js';
-import { collectOne } from './collector.js';
+import { claudeConfigDirFor, collectOne } from './collector.js';
 import type { Harness, Route, RouteChoice } from './config.js';
-import { dshLaunchArgs, writeDshPrefs } from './dsh.js';
+import { dshLaunchArgs, dshResumeArgs, writeDshPrefs } from './dsh.js';
 import { escalate, escalationRefusal } from './escalate.js';
-import { askEndMenu, HANGUP } from './end-menu.js';
+import { askEndMenu, HANGUP, RESUME } from './end-menu.js';
 import { CphError, messageOf } from './errors.js';
 import type { LaunchOptions } from './launch.js';
 import { spawnInherited } from './exec.js';
@@ -22,25 +23,32 @@ import {
   deletePendingLaunch,
   isBuildRecord,
   isPlanningRecord,
+  isResumeRecord,
   isRetroRecord,
   isWalkthroughRecord,
   ownsTicketWorktree,
   pendingAttemptKey,
   pendingLaunchKey,
+  pendingResumeKey,
   pendingReviewKey,
   pendingWorktreeKey,
   readPendingLaunch,
+  waitingOrDropped,
   type BuildKind,
   type PendingLaunch,
+  type PendingResume,
   type PendingRetro,
   type PendingReview,
   type PendingSession,
   type PendingWalkthrough,
   type PlanningKind,
 } from './pending.js';
+import { ownProcess, RunningHarnesses, type ProcessDetails } from './processes.js';
 import { project } from './projection.js';
 import { quotaAtStart, readSamples, spendsClaudeQuota, type QuotaAtStart } from './quota.js';
+import { automaticResume, checkResume, NotResumable, recordResume, resumeInPlace, type RecordRef, type ResumePlan } from './resume.js';
 import { EventStore } from './store.js';
+import { RESUME_MESSAGE } from './transcripts.js';
 
 export interface WrapperOptions {
   argv?: string[];
@@ -79,6 +87,8 @@ interface StartedEvent {
     /** Where a Claude Attempt's transcripts land; null when Claude Code didn't run. */
     claudeConfigDir: string | null;
   };
+  /** The wrapper it runs under, so the page can tell a live Attempt from an Interrupted one. */
+  process: ProcessDetails | null;
   route: Route;
   tier: string | null;
   ladderVersion: number;
@@ -109,6 +119,8 @@ interface ReviewStartedEvent {
   head: string | null;
   prompt: { sha256: string };
   launch: StartedEvent['launch'];
+  /** The wrapper it runs under, so the page can tell a live Review from an Interrupted one. */
+  process: ProcessDetails | null;
   route: Route;
   tier: string;
   ladderVersion: number;
@@ -153,6 +165,7 @@ interface SessionStart {
   issue: number | null;
   worktree: string;
   launch: StartedEvent['launch'];
+  process: ProcessDetails | null;
   route: Route;
   prompt: { sha256: string };
   headroomAtStart: QuotaAtStart | null;
@@ -219,6 +232,10 @@ export async function runWrapper(options: WrapperOptions = {}): Promise<number> 
   // records keyed by the worktree are found before the Ticket's.
   const here = canonical(localPath(worktree.path ?? cwd));
   const launchContext = { store, worktree, env, cwd, argv, invokedHarness, realBinary };
+  const resume = waitingOrDropped(store, pendingResumeKey(here));
+  if (resume !== null && isResumeRecord(resume)) {
+    return runResumeLaunch({ ...launchContext, planned: resume });
+  }
   const review = readPendingLaunch(store, pendingReviewKey(here));
   if (review !== null && review.kind === 'review') {
     return runReviewLaunch({ ...launchContext, review });
@@ -284,6 +301,7 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
     worktree: resolve(cwd),
     branch: git.branch,
     launch: prepared.launch,
+    process: ownProcess(),
     route: withVersion(launch.route, harness, prepared.harnessVersion),
     tier: launch.tier,
     ladderVersion: launch.ladderVersion,
@@ -310,9 +328,35 @@ async function runAttemptLaunch(context: LaunchContext & { planned: PendingLaunc
   store.append(event);
   deletePendingLaunch(store, launch.key);
 
-  return runAttempt(store, event.attempt, env, cwd, (onSpawn) =>
+  return runAttempt(context, event.attempt, (onSpawn) =>
     spawnHarness({ ...prepared, route: launch.route, argv, invokedHarness, cwd, onSpawn }),
   );
+}
+
+/**
+ * Carries on the Attempt or Review a page's Resume named, in this tab. Every condition is checked
+ * again, now that the tab is open. A refused one says why and starts nothing: never a fresh
+ * conversation instead.
+ */
+async function runResumeLaunch(context: LaunchContext & { planned: PendingResume }): Promise<number> {
+  const { store, planned, env } = context;
+  const ref: RecordRef = { family: planned.family, id: planned.record };
+  let first: HarnessRun;
+  let attempt: string;
+  try {
+    // This wrapper, and whatever opened its tab, are not a Harness already at work.
+    const plan = checkResume(store, { family: planned.family, id: planned.record }, env, new RunningHarnesses({ excludeSelf: true }));
+    attempt = String(plan.started['attempt']);
+    first = resumedRun(context, plan);
+    recordResume(store, plan, 'asked');
+  } catch (error) {
+    if (!(error instanceof NotResumable)) throw error;
+    process.stderr.write(`cph: ${error.message}\n`);
+    return 1;
+  } finally {
+    deletePendingLaunch(store, planned.key);
+  }
+  return ref.family === 'attempt' ? runAttempt(context, ref.id, first) : runReview(context, ref.id, attempt, first);
 }
 
 /**
@@ -444,6 +488,7 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
     head,
     prompt: { sha256: store.putBlob(prepared.prompt) },
     launch: prepared.launch,
+    process: ownProcess(),
     route: withVersion(review.route, harness, prepared.harnessVersion),
     tier: review.tier,
     ladderVersion: review.ladderVersion,
@@ -464,14 +509,22 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
   store.append(event);
   deletePendingLaunch(store, review.key);
 
+  return runReview(context, event.review, review.attempt, (onSpawn) =>
+    spawnHarness({ ...prepared, route: review.route, argv, invokedHarness, cwd, onSpawn }),
+  );
+}
+
+/** Runs a Review's Harness, started or resumed, and records the Review's end. */
+function runReview(context: LaunchContext, review: string, attempt: string, first: HarnessRun): Promise<number> {
+  const { store, env } = context;
   return runWithoutMenu(
-    (onSpawn) => spawnHarness({ ...prepared, route: review.route, argv, invokedHarness, cwd, onSpawn }),
+    resumingAfterCrashes(context, { family: 'review', id: review }, first),
     (via, exitCode) => {
-      const end: ReviewEndedEvent = { type: 'review.ended', review: event.review, via, exitCode };
+      const end: ReviewEndedEvent = { type: 'review.ended', review, via, exitCode };
       store.append(end);
     },
     // The Review opens the PR, so the Attempt is collected now rather than at the next Refresh.
-    () => collectAfterEnd(store, review.attempt, env),
+    () => collectAfterEnd(store, attempt, env),
   );
 }
 
@@ -479,7 +532,7 @@ async function runReviewLaunch(context: LaunchContext & { review: PendingReview 
 function runSessionLaunch(context: LaunchContext & { planned: PendingSession }): Promise<number> {
   const id = `ses_${randomUUID()}`;
   const { kind } = context.planned;
-  return runRecordedSession(context, id, {
+  return runRecordedSession(context, { family: 'session', id }, {
     started: (start): SessionStartedEvent => ({ type: 'session.started', session: id, kind, ...start }),
     ended: (via, exitCode) => ({ type: 'session.ended', session: id, via, exitCode }),
   });
@@ -489,7 +542,7 @@ function runSessionLaunch(context: LaunchContext & { planned: PendingSession }):
 function runRetroLaunch(context: LaunchContext & { planned: PendingRetro }): Promise<number> {
   const id = `ret_${randomUUID()}`;
   const { attempt } = context.planned;
-  return runRecordedSession(context, id, {
+  return runRecordedSession(context, { family: 'retro', id }, {
     started: (start): RetroStartedEvent => ({ type: 'retro.started', retro: id, attempt, ...start }),
     ended: (via, exitCode) => ({ type: 'retro.ended', retro: id, via, exitCode }),
   });
@@ -499,7 +552,7 @@ function runRetroLaunch(context: LaunchContext & { planned: PendingRetro }): Pro
 function runWalkthroughLaunch(context: LaunchContext & { planned: PendingWalkthrough }): Promise<number> {
   const id = `wlk_${randomUUID()}`;
   const { pr, head } = context.planned;
-  return runRecordedSession(context, id, {
+  return runRecordedSession(context, { family: 'walkthrough', id }, {
     started: (start): WalkthroughStartedEvent => ({ type: 'walkthrough.started', walkthrough: id, pr, head, ...start }),
     ended: (via, exitCode) => ({ type: 'walkthrough.ended', walkthrough: id, via, exitCode }),
   });
@@ -511,7 +564,7 @@ function runWalkthroughLaunch(context: LaunchContext & { planned: PendingWalkthr
  */
 async function runRecordedSession(
   context: LaunchContext & { planned: PendingSession | PendingRetro | PendingWalkthrough },
-  id: string,
+  record: RecordRef,
   events: {
     started: (start: SessionStart) => SessionStartedEvent | RetroStartedEvent | WalkthroughStartedEvent;
     ended: (via: MenulessEnd, exitCode: number | null) => SessionEndedEvent;
@@ -527,6 +580,7 @@ async function runRecordedSession(
       issue: 'issue' in planned ? planned.issue : null,
       worktree: resolve(cwd),
       launch: prepared.launch,
+      process: ownProcess(),
       route: withVersion(planned.route, harness, prepared.harnessVersion),
       prompt: { sha256: store.putBlob(prepared.prompt) },
       headroomAtStart: spendsClaudeQuota(harness) ? quotaAtStart(readSamples(store), new Date()) : null,
@@ -535,12 +589,14 @@ async function runRecordedSession(
   deletePendingLaunch(store, planned.key);
 
   const code = await runWithoutMenu(
-    (onSpawn) => spawnHarness({ ...prepared, route: planned.route, argv, invokedHarness, cwd, onSpawn }),
+    resumingAfterCrashes(context, record, (onSpawn) =>
+      spawnHarness({ ...prepared, route: planned.route, argv, invokedHarness, cwd, onSpawn }),
+    ),
     (via, exitCode) => {
       store.append(events.ended(via, exitCode));
     },
   );
-  collectAfterEnd(store, id, env);
+  collectAfterEnd(store, record.id, env);
   return code;
 }
 
@@ -550,7 +606,7 @@ async function runRecordedSession(
  * gone or told to go.
  */
 async function runWithoutMenu(
-  launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
+  launch: HarnessRun,
   recordEnd: (via: MenulessEnd, exitCode: number | null) => void,
   afterEnd: () => void = () => {},
 ): Promise<number> {
@@ -586,6 +642,91 @@ async function runWithoutMenu(
     process.off('SIGHUP', hangUp);
     process.off('SIGINT', ignoreInterrupt);
   }
+}
+
+/** Runs a Harness in this terminal until it stops, answering with its exit code. */
+type HarnessRun = (onSpawn: (child: ChildProcess) => void) => Promise<number>;
+
+/** cph resumes a crashed Harness by itself at most this often in one tab. */
+const MAX_AUTOMATIC_RESUMES = 3;
+
+/** A Harness that dies again this soon after an automatic Resume is not resumed again. */
+const DEFAULT_RESUME_MIN_MS = 60_000;
+
+/** Long enough for a closing tab's SIGHUP to reach the wrapper after it killed the Harness. */
+const HANGUP_SETTLE_MS = 200;
+
+/**
+ * The run every kind of work goes through: `first`, then, each time the Harness crashes, its own
+ * conversation resumed in the same tab with no click and no end recorded. It gives up, answering
+ * with the last exit code, after `MAX_AUTOMATIC_RESUMES`, when the Harness dies again too soon, or
+ * when the work must not be resumed (see `automaticResume`).
+ */
+function resumingAfterCrashes(context: LaunchContext, record: RecordRef, first: HarnessRun): HarnessRun {
+  return async (onSpawn) => {
+    const { store, env } = context;
+    const configured = Number(env['CPH_RESUME_MIN_MS'] ?? DEFAULT_RESUME_MIN_MS);
+    const minimum = Number.isFinite(configured) ? configured : DEFAULT_RESUME_MIN_MS;
+    let code = await first(onSpawn);
+    let resumedAt = Number.NEGATIVE_INFINITY;
+    for (let resumes = 0; resumes < MAX_AUTOMATIC_RESUMES; resumes += 1) {
+      // A closed tab can take the Harness down before the wrapper hears of it.
+      if (code === 0 || code === SIGHUP_EXIT || performance.now() - resumedAt < minimum) return code;
+      await sleep(HANGUP_SETTLE_MS);
+      let next: HarnessRun;
+      try {
+        const plan = automaticResume(store, record, env);
+        if (plan === null) return code;
+        next = resumedRun(context, plan);
+        recordResume(store, plan, 'automatic');
+      } catch (error) {
+        // The end must still be asked for or recorded.
+        process.stderr.write(`cph: could not resume ${record.id} (${messageOf(error)})\n`);
+        return code;
+      }
+      process.stderr.write(`\r\ncph: the Harness stopped (exit ${code}); resuming its conversation\r\n`);
+      resumedAt = performance.now();
+      code = await next(onSpawn);
+    }
+    return code;
+  };
+}
+
+/** Reopens a record's own conversation on its own Route, under the memory cap as any launch is. */
+function resumedRun(context: LaunchContext, plan: ResumePlan): HarnessRun {
+  const { argv, invokedHarness, realBinary, env } = context;
+  const { route, conversation, message, startedOn, worktree: cwd } = plan;
+  const binary = realBinary(route.harness);
+  if (route.harness === 'dsh-tui') {
+    return (onSpawn) => {
+      // As at launch: the saved preferences outrank the config, and may have changed since.
+      writeDshPrefs(route, env);
+      return spawnCapped(binary, dshResumeArgs(conversation, message), { cwd, env, onSpawn });
+    };
+  }
+  const profile = applyClaudeProfile(env);
+  // The conversation is where it was first launched, even if the profile has been switched since.
+  const recorded = claudeConfigDirFor(plan.started, profile);
+  const home = recorded === claudeConfigDir(profile) ? {} : { CLAUDE_CONFIG_DIR: recorded };
+  // In the tab the work started in, Orca's arguments still hold its first prompt, bare or prefilled;
+  // in a new tab they hold the Resume message.
+  const forwarded =
+    invokedHarness === 'claude-code'
+      ? stripFlags(argv, [...PINNED_FLAGS, '--prefill', '--resume', '-r']).filter((arg) => arg !== startedOn && arg !== RESUME_MESSAGE)
+      : [];
+  const args = [
+    '--model',
+    route.model,
+    '--effort',
+    route.effort,
+    '--resume',
+    conversation,
+    // Before Orca's arguments, so none that takes a list can swallow it.
+    ...(message === null ? [] : [message]),
+    ...forwarded,
+  ];
+  return (onSpawn) =>
+    spawnCapped(binary, args, { cwd, env: { ...profile, ...home, CLAUDE_CODE_EFFORT_LEVEL: route.effort }, onSpawn });
 }
 
 interface HarnessLaunch {
@@ -624,7 +765,7 @@ function claudeLaunchArgs(
   // A dsh override's arguments (the workspace target) mean nothing to Claude Code, so the
   // planned prompt is the only thing Claude gets from it.
   const forwarded =
-    invokedHarness === 'claude-code' ? stripPinnedFlags(orcaArgs) : ['--prefill', prompt];
+    invokedHarness === 'claude-code' ? stripFlags(orcaArgs, PINNED_FLAGS) : ['--prefill', prompt];
   return [
     '--model',
     route.model,
@@ -654,17 +795,18 @@ function withVersion(
 const SIGHUP_EXIT = 129;
 
 /**
- * Runs the Harness, then the end menu. Closing the tab (SIGHUP) at any point still records
+ * Runs the Harness, resuming it after a crash, then the end menu, where `r` goes back into the
+ * conversation with a fresh count of automatic Resumes. Closing the tab (SIGHUP) at any point still records
  * that the Attempt ended, with no reason. An Attempt already ended elsewhere (`cph done`,
  * `cph abandon`, the page, or a Review launched on it) skips the menu.
  */
 async function runAttempt(
-  store: EventStore,
+  context: LaunchContext,
   attempt: string,
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  launch: (onSpawn: (child: ChildProcess) => void) => Promise<number>,
+  first: HarnessRun,
 ): Promise<number> {
+  const { store, env, cwd } = context;
+  const record: RecordRef = { family: 'attempt', id: attempt };
   let harness: ChildProcess | null = null;
 
   const hangUp = (): never => {
@@ -678,17 +820,37 @@ async function runAttempt(
   const ignoreInterrupt = (): void => {};
 
   process.on('SIGHUP', hangUp);
-  process.on('SIGINT', ignoreInterrupt);
   try {
-    const code = await launch((child) => {
-      harness = child;
-    });
-    process.off('SIGINT', ignoreInterrupt);
+    let run = first;
+    let code: number;
+    for (;;) {
+      process.on('SIGINT', ignoreInterrupt);
+      code = await resumingAfterCrashes(context, record, run)((child) => {
+        harness = child;
+      });
+      process.off('SIGINT', ignoreInterrupt);
 
-    if (findEnd(store.readEvents(), attempt) === null) {
-      const menu = await askEndMenu({ escalationRefusal: escalationRefusal(store, env, attempt) });
+      if (findEnd(store.readEvents(), attempt) !== null) break;
+      const menu = await askEndMenu({
+        escalationRefusal: escalationRefusal(store, env, attempt),
+        resumable: resumableHere(store, record, env) !== null,
+      });
       if (menu === HANGUP) {
         return hangUp();
+      }
+      if (menu === RESUME) {
+        // Read again: the page may have ended the Attempt while the menu was up.
+        const plan = resumableHere(store, record, env);
+        if (plan === null) {
+          process.stderr.write(`cph: ${attempt} can no longer be resumed\n`);
+          // Nothing to run: ask again, or stop if it has ended.
+          const last = code;
+          run = () => Promise.resolve(last);
+          continue;
+        }
+        run = resumedRun(context, plan);
+        recordResume(store, plan, 'asked');
+        continue;
       }
       const { escalationNote, ...answers } = menu;
       if (answers.reason === 'escalated') {
@@ -696,12 +858,22 @@ async function runAttempt(
       } else {
         recordEnd(store, attempt, 'menu', answers);
       }
+      break;
     }
     collectAfterEnd(store, attempt, env);
     return code;
   } finally {
     process.off('SIGHUP', hangUp);
     process.off('SIGINT', ignoreInterrupt);
+  }
+}
+
+/** What `[r]esume` would reopen, or null; a transcript that can't be read only costs the menu its key. */
+function resumableHere(store: EventStore, record: RecordRef, env: NodeJS.ProcessEnv): ResumePlan | null {
+  try {
+    return resumeInPlace(store, record, env);
+  } catch {
+    return null;
   }
 }
 
@@ -752,9 +924,12 @@ export function extractPrefill(args: readonly string[]): string | null {
 }
 
 /** The pinned Route wins over any model, effort or session ID Orca happened to pass. */
-function stripPinnedFlags(args: readonly string[]): string[] {
+const PINNED_FLAGS = ['--model', '--effort', '--session-id'];
+
+/** Orca's arguments without these flags and the value each takes. */
+function stripFlags(args: readonly string[], flags: readonly string[]): string[] {
   const kept: string[] = [];
-  const pinned = new Set(['--model', '--effort', '--session-id']);
+  const pinned = new Set(flags);
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];

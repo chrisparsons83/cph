@@ -50,7 +50,10 @@ export interface ProjectedAttempt {
   override: boolean;
   /** Started by Escalation from a lower Tier. */
   viaEscalation: boolean;
+  /** The first end since it started, or since its last Resume, which reopens it. */
   ended: StoredEvent | null;
+  /** Its Resumes, oldest first. */
+  resumes: StoredEvent[];
   /** Not ended yet: no `attempt.ended`, and no end reason given later with `cph mark`. */
   open: boolean;
   /** Ended by closing the tab, so the end menu never ran. */
@@ -116,7 +119,10 @@ export interface ProjectedReview {
   id: string;
   attempt: string;
   started: StoredEvent;
+  /** The first end since it started, or since its last Resume, which reopens it. */
   ended: StoredEvent | null;
+  /** Its Resumes, oldest first. */
+  resumes: StoredEvent[];
   open: boolean;
   /** The Tier that ran. */
   tier: string | null;
@@ -146,7 +152,10 @@ export interface RecordedSession {
   issue: number | null;
   worktree: string | null;
   started: StoredEvent;
+  /** The first end since it started, or since its last Resume, which reopens it. */
   ended: StoredEvent | null;
+  /** Its Resumes, oldest first. */
+  resumes: StoredEvent[];
   open: boolean;
   route: Route;
   /** The newest `*.observed` snapshot, by its own timestamp. */
@@ -324,6 +333,22 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
       observeSession(sessions.get(String(event['session'])), event);
       continue;
     }
+    if (event.type === 'session.resumed') {
+      reopen(sessions.get(String(event['session'])), event);
+      continue;
+    }
+    if (event.type === 'retro.resumed') {
+      reopen(retros.get(String(event['retro'])), event);
+      continue;
+    }
+    if (event.type === 'walkthrough.resumed') {
+      reopen(walkthroughs.get(String(event['walkthrough'])), event);
+      continue;
+    }
+    if (event.type === 'review.resumed') {
+      reopen(reviews.get(String(event['review'])), event);
+      continue;
+    }
     if (event.type === 'session.ended') {
       endSession(sessions.get(String(event['session'])), event);
       continue;
@@ -363,6 +388,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         attempt: String(event['attempt']),
         started: event,
         ended: null,
+        resumes: [],
         open: true,
         tier: typeof event['tier'] === 'string' ? event['tier'] : null,
         route: event['route'] as Route,
@@ -419,6 +445,7 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
         override: tags.includes('override'),
         viaEscalation: event['escalation'] != null,
         ended: null,
+        resumes: [],
         open: true,
         closedTab: false,
         unmarked: false,
@@ -468,6 +495,9 @@ export function project(events: readonly StoredEvent[], rates: QuotaRates | null
     switch (event.type) {
       case 'attempt.ended':
         attempt.ended ??= event;
+        break;
+      case 'attempt.resumed':
+        reopen(attempt, event);
         break;
       case 'attempt.observed':
         if (attempt.observed === null || event.ts >= attempt.observed.ts) {
@@ -680,6 +710,7 @@ function recordedSession(id: string, event: StoredEvent): RecordedSession {
     worktree: typeof event['worktree'] === 'string' ? event['worktree'] : null,
     started: event,
     ended: null,
+    resumes: [],
     open: true,
     route: event['route'] as Route,
     observed: null,
@@ -715,6 +746,15 @@ function endSession(session: RecordedSession | undefined, event: StoredEvent): v
   if (session !== undefined) {
     session.ended ??= event;
     session.open = false;
+  }
+}
+
+/** A Resume puts its record back in flight, so the next end is the one that counts. */
+function reopen(record: { ended: StoredEvent | null; open: boolean; resumes: StoredEvent[] } | undefined, event: StoredEvent): void {
+  if (record !== undefined) {
+    record.ended = null;
+    record.open = true;
+    record.resumes.push(event);
   }
 }
 

@@ -76,8 +76,15 @@ export function findStarted(events: readonly StoredEvent[], attempt: string): St
   return events.find((event) => event.type === 'attempt.started' && event['attempt'] === attempt) ?? null;
 }
 
+/** The Attempt's first end since it started, or since its last Resume, which reopens it. */
 export function findEnd(events: readonly StoredEvent[], attempt: string): StoredEvent | null {
-  return events.find((event) => event.type === 'attempt.ended' && event['attempt'] === attempt) ?? null;
+  let end: StoredEvent | null = null;
+  for (const event of events) {
+    if (event['attempt'] !== attempt) continue;
+    if (event.type === 'attempt.ended') end ??= event;
+    if (event.type === 'attempt.resumed') end = null;
+  }
+  return end;
 }
 
 /**

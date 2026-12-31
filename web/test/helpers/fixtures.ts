@@ -10,6 +10,10 @@ export const LADDER = [
 ];
 export const EFFORTS = { 'claude-code': ['low', 'medium', 'high', 'xhigh', 'max'], 'dsh-tui': ['off', 'low', 'high', 'max'] };
 
+/** Work whose Harness is running, or that is over: nothing to resume. */
+export const NO_RESUME = { available: false, reason: 'its Harness may still be running' };
+export const CAN_RESUME = { available: true, reason: null };
+
 export const HEADROOM = {
   sevenDay: { usedPct: 20, headroomPct: 80, resetsAt: '2026-11-24T10:00:00.000Z', hoursToReset: 10 },
   hint: true,
@@ -143,6 +147,8 @@ export const REVIEW_50 = {
   grade: 'assisted',
   result: { fixed: 2, judgementCalls: 3, applied: 1, defects: 1 },
   finished: false,
+  resume: NO_RESUME,
+  interrupted: false,
 };
 
 /** Issue #50 as /api/ticket/issue answers: 150 comments, of which the newest 100 came back (two shown here). */
@@ -183,7 +189,7 @@ export const DETAIL_50 = detail(50, 'Waiting for a Review', 'in-review', {
     { attempt: 'att_50a', rowName: 'sonnet-high', grade: 'clean', endReason: 'done', open: false, needsMark: false },
     { attempt: 'att_50b', rowName: 'sonnet-high', grade: 'clean', endReason: 'done', open: false, needsMark: false },
   ],
-  review: { attempt: 'att_50b', open: false, tier: null, route: null, available: true, reason: null },
+  review: { id: null, attempt: 'att_50b', open: false, tier: null, route: null, available: true, reason: null, resume: null, interrupted: false },
   pr: { state: 'open', number: 60, url: 'https://github.com/acme/widgets/pull/60', mergedAt: null },
   needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: true },
   cost: {
@@ -358,6 +364,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: true,
         endReason: null,
         review: { available: false, reason: "the Attempt's PR is merged" },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
         needsMark: false,
         blame: null,
@@ -377,6 +385,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: true,
         endReason: null,
         review: { available: true, reason: null },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: { refused: 'opus-high is the top Tier; there is no higher Tier to escalate to', tiers: [] },
         finished: true,
         needsMark: false,
@@ -401,6 +411,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: false,
         endReason: 'abandoned',
         review: { available: false, reason: 'the Attempt was abandoned' },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: null,
         needsMark: false,
         blame: 'spec',
@@ -420,6 +432,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: false,
         endReason: 'done',
         review: { available: true, reason: null },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: null,
         needsMark: false,
         blame: null,
@@ -439,6 +453,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: false,
         endReason: 'escalated',
         review: { available: false, reason: 'the Attempt was escalated' },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: null,
         needsMark: false,
         blame: null,
@@ -458,6 +474,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: false,
         endReason: null,
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: null,
         needsMark: true,
         blame: null,
@@ -477,6 +495,8 @@ export const STUB_API: Record<string, unknown> = {
         inFlight: false,
         endReason: null,
         review: { available: false, reason: 'the Attempt ended with no end reason; mark it done first' },
+        resume: NO_RESUME,
+        interrupted: false,
         escalation: null,
         needsMark: false,
         blame: null,
@@ -583,6 +603,8 @@ export function acting(issue: number, patch: Record<string, unknown> = {}) {
     inFlight: true,
     endReason: null,
     review: { available: true, reason: null },
+    resume: NO_RESUME,
+    interrupted: false,
     escalation: { refused: null, tiers: ['sonnet-high', 'opus-medium', 'opus-high'] },
     finished: false,
     needsMark: false,
@@ -599,6 +621,8 @@ export function over(issue: number, endReason: string | null, reason: string | n
     inFlight: false,
     endReason,
     review: { available: reason === null, reason },
+    resume: NO_RESUME,
+    interrupted: false,
     escalation: null,
   });
 }
@@ -659,6 +683,9 @@ export function board(asOf: string | null) {
       ticket(51, 'Under Review', 'in-review', {
         path: [step(51)],
         review: {
+          id: 'rev_51',
+          resume: NO_RESUME,
+          interrupted: false,
           attempt: 'att_51',
           open: true,
           tier: 'opus-medium',

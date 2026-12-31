@@ -39,6 +39,7 @@ import {
   type Projection,
 } from './projection.js';
 import { PrBatch } from './prs.js';
+import { ResumeStates, type ResumeState } from './resume.js';
 import { EventStore, type StoredEvent } from './store.js';
 import { bySubIssueOrder } from './sub-issue-order.js';
 import type { ReviewResult } from './transcripts.js';
@@ -67,6 +68,8 @@ export interface BoardStep {
 
 /** The Review in flight over a Ticket's Attempts, else where its newest Attempt stands on one. */
 export interface BoardReview {
+  /** The Review that has started, or null when none has. */
+  id: string | null;
   /** The Attempt this is about. */
   attempt: string;
   open: boolean;
@@ -75,6 +78,10 @@ export interface BoardReview {
   /** Whether a Review can start now, and why not when it can't. */
   available: boolean;
   reason: string | null;
+  /** Where the Review stands on being resumed; null when none has started. */
+  resume: ResumeState['resume'] | null;
+  /** In flight, but its Harness is gone. */
+  interrupted: boolean;
 }
 
 /** The newest Attempt's PR, as last collected. */
@@ -190,7 +197,7 @@ export interface BoardKeptWorktree {
 }
 
 /** One Review over an Attempt, as the Ticket detail page shows it. */
-export interface TicketReview {
+export interface TicketReview extends ResumeState {
   id: string;
   attempt: string;
   /** The Tier the Review ran on, which is always one of the Ladder's. */
@@ -276,6 +283,7 @@ interface TicketContext {
   session: PlanningKind | null;
   /** The ids of the Finished Attempts and Reviews. */
   finished: ReadonlySet<string>;
+  resumes: ResumeStates;
   now: number;
 }
 
@@ -319,6 +327,8 @@ interface BoardState {
   sessions: Map<number, PlanningKind>;
   /** The ids of the Project's Finished Attempts and Reviews. */
   finished: ReadonlySet<string>;
+  /** What can be resumed, against the processes running as the board was read. */
+  resumes: ResumeStates;
   /** The open issues, and the closed ones that may still be shown. */
   issues: ClassifiedIssue[];
   tickets: BoardCard[];
@@ -401,13 +411,14 @@ export function readTicket(
       projection: state.projection,
       session: state.sessions.get(issue) ?? null,
       finished: state.finished,
+      resumes: state.resumes,
       now,
     }),
     onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
     cost: { ...parts, total: breakdownTotal(parts) },
     planning,
-    attempts: ticketAttempts(history, state.events, state.config, state.finished, now),
+    attempts: ticketAttempts(history, state, now),
   };
 }
 
@@ -426,6 +437,7 @@ function readBoardState(
   const projection = projectWithQuota(events, store);
   const histories = attemptsByIssue(repo, projection);
   const finished = finishedWork(projection, env, (attemptRepo) => attemptRepo === repo);
+  const resumes = new ResumeStates(projection);
 
   // A merge usually closes its issue, so every closed one that may still be shown is asked for in
   // one batched lookup; what `gh` can't give falls back to the title the event log recorded.
@@ -502,6 +514,7 @@ function readBoardState(
           projection,
           session: sessions.get(issue.number) ?? null,
           finished,
+          resumes,
           now,
         }),
         container,
@@ -531,6 +544,7 @@ function readBoardState(
     histories,
     sessions,
     finished,
+    resumes,
     issues: allIssues,
     tickets: tickets.sort(boardOrder),
     containers,
@@ -612,7 +626,7 @@ function ticketFields(
       open: attempt.open,
       needsMark: attempt.unmarked,
     })),
-    review: boardReview(history),
+    review: boardReview(history, context.resumes),
     pr: boardPr(newest),
     prLink: prLinkOf(boardPr(newest), issue),
     needsYou: {
@@ -628,7 +642,7 @@ function ticketFields(
     finished: history.some(
       (attempt) => context.finished.has(attempt.id) || (attempt.review !== null && context.finished.has(attempt.review.id)),
     ),
-    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config, context.finished),
+    attempt: subject === undefined ? null : attemptRow(subject, context.events, context.config, context.resumes, context.finished),
     ...worktreeOutcome(cleanup, context, issue.number),
   };
 }
@@ -665,19 +679,17 @@ function worktreeOutcome(
 /** Every Attempt on a Ticket, oldest first, with its Grade, how long it ran and its Review. */
 function ticketAttempts(
   history: readonly ProjectedAttempt[],
-  events: readonly StoredEvent[],
-  config: Config,
-  finished: ReadonlySet<string>,
+  { events, config, finished, resumes }: Pick<BoardState, 'events' | 'config' | 'finished' | 'resumes'>,
   now: number,
 ): TicketAttempt[] {
   return history.map((attempt) => {
     return {
-      ...attemptRow(attempt, events, config, finished),
+      ...attemptRow(attempt, events, config, resumes, finished),
       grade: attempt.grade,
       elapsedMs: elapsedBetween(attempt.started.ts, attempt.open ? null : endOf(attempt), now),
       pr: boardPr(attempt),
       cost: attempt.cost,
-      reviewRun: attempt.review === null ? null : ticketReview(attempt.review, finished, now),
+      reviewRun: attempt.review === null ? null : ticketReview(attempt.review, resumes.ofReview(attempt.review, attempt), finished, now),
       disagreement: openDisagreement(attempt),
       retroCandidate: openRetroCandidate(attempt),
       awaitsGrading: awaitsGrading(attempt),
@@ -686,7 +698,7 @@ function ticketAttempts(
 }
 
 /** The Review's own record: which Tier it ran on, how long it took and what it found. */
-function ticketReview(review: ProjectedReview, finished: ReadonlySet<string>, now: number): TicketReview {
+function ticketReview(review: ProjectedReview, resume: ResumeState, finished: ReadonlySet<string>, now: number): TicketReview {
   return {
     id: review.id,
     attempt: review.attempt,
@@ -700,6 +712,7 @@ function ticketReview(review: ProjectedReview, finished: ReadonlySet<string>, no
     cost: review.cost,
     result: review.reviewResult,
     finished: finished.has(review.id),
+    ...resume,
   };
 }
 
@@ -814,20 +827,24 @@ function cardAttempt(history: readonly ProjectedAttempt[]): ProjectedAttempt | u
   return history.find((attempt) => attempt.open) ?? reviewSubject(history);
 }
 
-function boardReview(history: readonly ProjectedAttempt[]): BoardReview | null {
+function boardReview(history: readonly ProjectedAttempt[], resumes: ResumeStates): BoardReview | null {
   const subject = reviewSubject(history);
   if (subject === undefined) {
     return null;
   }
   const { review } = subject;
   const blocker = reviewBlocker(subject);
+  const state = review === null ? null : resumes.ofReview(review, subject);
   return {
+    id: review?.id ?? null,
     attempt: subject.id,
     open: review?.open ?? false,
     tier: review?.tier ?? null,
     route: review === null ? null : routeChoice(review.route),
     available: blocker === null,
     reason: blocker,
+    resume: state?.resume ?? null,
+    interrupted: state?.interrupted ?? false,
   };
 }
 

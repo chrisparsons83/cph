@@ -36,6 +36,11 @@ export function dshLaunchArgs(prompt: string): string[] {
   return ['.', '--', prompt];
 }
 
+/** Reopens one conversation by its session ID, sending `message` in it unless it is null. */
+export function dshResumeArgs(conversation: string, message: string | null): string[] {
+  return ['.', `--resume=${conversation}`, ...(message === null ? [] : ['--', message])];
+}
+
 /** Written whole, so dsh-tui never boots on half of a Route. */
 function writeJson(path: string, value: unknown): void {
   const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
