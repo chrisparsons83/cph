@@ -63,6 +63,10 @@ function orcaRepo(id: string, displayName: string, remote: Record<string, unknow
   return { id, displayName, path: `/projects/${displayName}`, kind: 'git', gitRemoteIdentity: remote };
 }
 
+function githubRemote(repo: string): Record<string, unknown> {
+  return { canonicalKey: `github.com/${repo}`, remoteName: 'origin', remoteUrl: `git@github.com:${repo}.git` };
+}
+
 test('cph ui listens on localhost only and opens the browser at the page', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
@@ -236,14 +240,56 @@ test('the projects API lists Orca repos with a GitHub remote and hides the rest'
   assert.equal(projects.status, 200);
   assert.deepEqual(projects.body, {
     projects: [
-      { id: 'r1', name: 'widgets', repo: 'acme/widgets', path: '/projects/widgets' },
       { id: 'r4', name: 'gadgets', repo: 'acme/gadgets', path: '/projects/gadgets' },
+      { id: 'r1', name: 'widgets', repo: 'acme/widgets', path: '/projects/widgets' },
     ],
   });
   assert.ok(
     env.logs('orca-ide').some((call) => call.argv.join(' ') === 'repo list --json'),
     'reads the repos from orca-ide repo list',
   );
+});
+
+test('the projects API sorts Projects by name ignoring case', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setRepos([
+    orcaRepo('r1', 'ff-league-tracking', githubRemote('acme/ff-league-tracking')),
+    orcaRepo('r2', 'cph', githubRemote('acme/cph')),
+    orcaRepo('r3', 'FantasyOTH', githubRemote('acme/FantasyOTH')),
+  ]);
+
+  const ui = await env.startUi();
+  const projects = await ui.getJson('api/projects');
+
+  assert.equal(projects.status, 200);
+  assert.deepEqual(projects.body, {
+    projects: [
+      { id: 'r2', name: 'cph', repo: 'acme/cph', path: '/projects/cph' },
+      { id: 'r3', name: 'FantasyOTH', repo: 'acme/FantasyOTH', path: '/projects/FantasyOTH' },
+      { id: 'r1', name: 'ff-league-tracking', repo: 'acme/ff-league-tracking', path: '/projects/ff-league-tracking' },
+    ],
+  });
+});
+
+test('the projects API orders Projects with the same name by repo', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setRepos([
+    orcaRepo('r1', 'widgets', githubRemote('zeta/widgets')),
+    orcaRepo('r2', 'widgets', githubRemote('acme/widgets')),
+  ]);
+
+  const ui = await env.startUi();
+  const projects = await ui.getJson('api/projects');
+
+  assert.equal(projects.status, 200);
+  assert.deepEqual(projects.body, {
+    projects: [
+      { id: 'r2', name: 'widgets', repo: 'acme/widgets', path: '/projects/widgets' },
+      { id: 'r1', name: 'widgets', repo: 'zeta/widgets', path: '/projects/widgets' },
+    ],
+  });
 });
 
 function started(attempt: string, issue: number, ts: string): Record<string, unknown> {

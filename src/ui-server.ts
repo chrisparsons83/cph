@@ -9,7 +9,7 @@ import { githubStatus, refreshRateLimit } from './gh.js';
 import { GithubCache } from './github-cache.js';
 import { MAX_IDEA_BODY_BYTES } from './idea-limits.js';
 import { listInFlight, listRecent } from './in-flight.js';
-import { listProjects } from './orca.js';
+import { listProjects, type Project } from './orca.js';
 import { quotaReadout, readSamples } from './quota.js';
 import { readReport } from './report.js';
 import { readRevision } from './revision.js';
@@ -51,6 +51,11 @@ export interface UiServerOptions {
   cache?: GithubCache;
 }
 
+/** The order both Project dropdowns list them in: by name ignoring case, then by `owner/repo`. */
+function projectOrder(left: Project, right: Project): number {
+  return left.name.toLowerCase().localeCompare(right.name.toLowerCase()) || left.repo.localeCompare(right.repo);
+}
+
 type ApiHandler = (url: URL) => unknown;
 type ActionHandler = (body: unknown) => unknown;
 
@@ -81,7 +86,7 @@ export function createUiServer(options: UiServerOptions): Server {
   const allowedHost = (options.host ?? parseUiHost(DEFAULT_UI_HOST)).headerName;
 
   const api: Record<string, ApiHandler> = {
-    '/api/projects': () => ({ projects: listProjects(env, here()) }),
+    '/api/projects': () => ({ projects: listProjects(env, here()).sort(projectOrder) }),
     '/api/in-flight': () => ({ attempts: listInFlight(new EventStore({ env }), configFromEnv(env), env) }),
     '/api/changes': () => ({ revision: readRevision(new EventStore({ env }), env) }),
     '/api/recent': () => ({ attempts: listRecent(new EventStore({ env }), configFromEnv(env)) }),
