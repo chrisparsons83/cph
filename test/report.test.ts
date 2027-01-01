@@ -777,8 +777,9 @@ test('cph report gives each Ticket the cost of all its parts, with the winning A
     worktree: '/w/main',
     route: OPUS,
   });
-  append(env, 'session.observed', ago(30), { session: 'ses_7', tokens: [], notionalCostUSD: 0.5 });
   append(env, 'session.ended', ago(30), { session: 'ses_7', via: 'exit', exitCode: 0 });
+  // Observed after it ended, so it is Settled and the report doesn't collect it again.
+  append(env, 'session.observed', ago(29.9), { session: 'ses_7', tokens: [], notionalCostUSD: 0.5 });
   start(env, 'att_other', 8, ago(1));
   end(env, 'att_other', ago(0.9), { reason: 'abandoned' });
   spent(env, 'att_other', ago(0.9), { model: 'claude-sonnet-5-5', notional: 9 });
