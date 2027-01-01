@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { RouteChoice } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import type { ScoreSource, Size } from './router.js';
-import { writeAtomically, type EventStore } from './store.js';
+import { createAtomically, writeAtomically, type EventStore } from './store.js';
 
 /** Version of the pending-launch file schema, independent of the Ladder config version. */
 export const PENDING_LAUNCH_VERSION = 1;
@@ -281,17 +281,38 @@ export function writePendingLaunch<T extends PendingRecord>(
   store: EventStore,
   launch: Omit<T, 'v' | 'id' | 'ts'>,
 ): T {
-  const stored = {
+  const stored = stampPending<T>(store, launch);
+  writeAtomically(pendingLaunchPath(store, launch.key), serialize(stored));
+  return stored;
+}
+
+/**
+ * `writePendingLaunch` for a launch that must not replace a waiting record: null when one is already
+ * under the key, so of two processes planning the same launch at once only one goes ahead. A
+ * stranded record is dropped first.
+ */
+export function claimPendingLaunch<T extends PendingRecord>(
+  store: EventStore,
+  launch: Omit<T, 'v' | 'id' | 'ts'>,
+): T | null {
+  if (waitingOrDropped(store, launch.key) !== null) return null;
+  const stored = stampPending<T>(store, launch);
+  return createAtomically(pendingLaunchPath(store, launch.key), serialize(stored)) ? stored : null;
+}
+
+/** The record as it is to be written, with the pending folder there to take it. */
+function stampPending<T extends PendingRecord>(store: EventStore, launch: Omit<T, 'v' | 'id' | 'ts'>): T {
+  mkdirSync(store.paths.pending, { recursive: true, mode: 0o700 });
+  return {
     ...launch,
     v: PENDING_LAUNCH_VERSION,
     id: `pln_${randomUUID()}`,
     ts: new Date().toISOString(),
   } as T;
+}
 
-  mkdirSync(store.paths.pending, { recursive: true, mode: 0o700 });
-  const target = pendingLaunchPath(store, launch.key);
-  writeAtomically(target, `${JSON.stringify(stored, null, 2)}\n`);
-  return stored;
+function serialize(record: PendingRecord): string {
+  return `${JSON.stringify(record, null, 2)}\n`;
 }
 
 export function readPendingLaunch(store: EventStore, key: string): PendingRecord | null {

@@ -11,7 +11,7 @@ import {
 import { CphError, messageOf } from './errors.js';
 import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './launch.js';
 import type { HeadroomNote } from './quota.js';
-import { isRepoSlug, listProjects } from './orca.js';
+import { isRepoSlug, listProjects, type Project } from './orca.js';
 import type { GithubCache } from './github-cache.js';
 import { NotResumable, planAndLaunchResume } from './resume.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
@@ -144,14 +144,11 @@ export function readPick(url: URL, context: Context): LaunchPick {
  */
 export function launchFromPage(body: unknown, context: Context): PageLaunchResult {
   const request = parseLaunchBody(body, context);
-  const project = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === request.repo);
-  if (project === undefined) {
-    throw new BadRequest(`${request.repo} is not one of Orca's repos`);
-  }
+  const options = { ...context, orcaProject: () => orcaProjectFor(context, request.repo), writeBackLabels: true };
 
   let launched: ReturnType<typeof planAndLaunch>;
   try {
-    launched = refusalsAsBadRequest(() => planAndLaunch(request, { ...context, orcaProject: project, writeBackLabels: true }));
+    launched = refusalsAsBadRequest(() => planAndLaunch(request, options));
   } finally {
     // A score entered on the page was written onto the issue as labels, even if the launch then failed.
     if (request.size != null || request.verifiable != null) {
@@ -248,12 +245,30 @@ export function launchPlanningFromPage(body: unknown, context: Context): PagePla
   return { kind: launch.kind, repo: launch.project.repo, issue: launch.issue, route: launch.route, prompt: launch.prompt };
 }
 
+/** The repo as Orca lists it, which a page launch creates its worktree in. */
+export function orcaProjectFor(context: Context, repo: string): Project {
+  const project = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === repo);
+  if (project === undefined) {
+    throw new BadRequest(`${repo} is not one of Orca's repos`);
+  }
+  return project;
+}
+
 /** A launch, Review or Resume refused by the planner is the page's mistake, not a failure of Orca or gh. */
+export function isRefusal(error: unknown): error is CphError {
+  return (
+    error instanceof BadRequest ||
+    error instanceof NotReviewable ||
+    error instanceof NotLaunchable ||
+    error instanceof NotResumable
+  );
+}
+
 function refusalsAsBadRequest<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (error instanceof NotReviewable || error instanceof NotLaunchable || error instanceof NotResumable) {
+    if (isRefusal(error)) {
       throw new BadRequest(error.message);
     }
     throw error;

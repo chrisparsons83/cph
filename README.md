@@ -324,6 +324,17 @@ a pending-launch record into the store, then calls
 The page path adds `--repo id:<repoId> --activate`. `--no-parent` makes each Attempt a top-level worktree,
 not a child of the worktree that ran the launch. The prompt is `/implement N`.
 
+A launch is refused, before it writes a pending-launch record, writes any label or calls Orca, when
+the Ticket already has an Attempt in flight (including an Interrupted one: Resume it or end it
+first), a Review in flight on one of its Attempts (end it first), or a launch for the Ticket still
+waiting for its tab under any key — an Attempt, a Planning session about the issue, a Review of one
+of its Attempts, or a Resume of one of its Attempts or Reviews. A waiting record over five minutes
+old is stranded and does not refuse a launch. Escalate skips only the in-flight Attempt check, and
+only for the Attempt it escalates, so it is still refused while another launch for the Ticket
+waits, and a refused escalation leaves its Attempt open. Implement while a grill or diagnosis is
+open and already started is still allowed. The page API answers 400 with the message and `cph
+start` prints it and exits non-zero.
+
 Implement on a Ticket whose latest `grill` or `diagnose` session still has its worktree creates
 none (see `docs/adr/0003-a-ticket-owns-one-worktree.md`). Such a session still open there is ended
 when the Attempt starts (`session.ended` with `via: attempt`). It writes the pending launch keyed

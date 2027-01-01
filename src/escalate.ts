@@ -115,7 +115,9 @@ export function escalate(
   try {
     return { request, result: planAndLaunch(request, options) };
   } catch (error) {
-    throw new CphError(`could not start the next Attempt (${messageOf(error)}); ${attempt} is still open`);
+    throw new CphError(`could not start the next Attempt (${messageOf(error)}); ${attempt} is still open`, {
+      cause: error,
+    });
   }
 }
 

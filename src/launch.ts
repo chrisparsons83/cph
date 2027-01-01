@@ -6,14 +6,20 @@ import { editScoreLabels } from './issues.js';
 import { orcaCommand, readIssue, type IssueSpec, type Project } from './orca.js';
 import { configFromEnv, routeChoice, tierByName, type Config, type RouteChoice, type Tier } from './config.js';
 import {
-  writePendingLaunch,
+  claimPendingLaunch,
   pendingAttemptKey,
   pendingLaunchKey,
   launchIsWaiting,
   deletePendingLaunch,
   ownsTicketWorktree,
+  pendingKeys,
+  readPendingLaunch,
+  stillWaiting,
+  isBuildRecord,
+  isPlanningRecord,
   type BuildKind,
   type PendingLaunch,
+  type PendingRecord,
 } from './pending.js';
 import { carriedTierName, project } from './projection.js';
 import { headroomNote, readSamples, spendsClaudeQuota, type HeadroomNote } from './quota.js';
@@ -53,10 +59,11 @@ export interface LaunchOptions {
   env: NodeJS.ProcessEnv;
   cwd: string;
   /**
-   * The project's Orca repo, for a launch made outside the project's own checkout (the page).
-   * Orca is then told which repo to create the worktree in, and to show it.
+   * Finds the project's Orca repo, for a launch made outside the project's own checkout (the page).
+   * Orca is then told which repo to create the worktree in, and to show it. Called only once the
+   * launch isn't refused as already underway, so that refusal never calls Orca.
    */
-  orcaProject?: Pick<Project, 'id' | 'path'>;
+  orcaProject?: () => Pick<Project, 'id' | 'path'>;
   /** Write a Size or Verifiable value given for a missing label back to the issue as a label. */
   writeBackLabels?: boolean;
   /** Called with the preview before anything is written or launched, so a caller can show it first. */
@@ -99,13 +106,16 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   const preview = previewLaunch(request, options, config);
   options.onPreview?.(preview);
   const { issue, score, pick, chosen } = preview;
+  refuseLaunchWhileWorkUnderway(request, store);
+  // Looked up for a reused worktree too, so a repo Orca doesn't list is refused before anything is written.
+  const orcaProject = options.orcaProject?.();
   const worktree = handoffWorktree(request, store, options.env);
   const worktreeKey = worktree === null ? null : canonical(worktree);
   const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
   if (worktree === null) {
     // Outside the project's checkout, its main worktree is the one Orca names; inside, it is here.
     // A Project Orca gives no path for has nothing to read, rather than this process's checkout.
-    const mainWorktree = options.orcaProject === undefined ? options.cwd : options.orcaProject.path;
+    const mainWorktree = orcaProject === undefined ? options.cwd : orcaProject.path;
     requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
   }
   // A second tab in the same worktree would find no record of its own and run unrouted.
@@ -113,13 +123,9 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab in ${worktree}`);
   }
 
-  if (options.writeBackLabels === true) {
-    writeBackScore(request, issue.labels, options);
-  }
-
   const escalationNote = normalizeNote(request.escalationNote);
   const prompt = promptFor(request.issue, escalationNote);
-  const launch = writePendingLaunch<PendingLaunch>(store, {
+  const launch = claimPendingLaunch<PendingLaunch>(store, {
     key,
     kind: request.kind,
     project: { repo: request.repo },
@@ -147,12 +153,19 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     prompt,
     worktree,
   });
+  // Another process planned this launch since the check above.
+  if (launch === null) {
+    throw new NotLaunchable(`cannot implement #${request.issue}: a launch is already waiting for its tab (${key})`);
+  }
 
   try {
+    if (options.writeBackLabels === true) {
+      writeBackScore(request, issue.labels, options);
+    }
     runCommand(
       orcaCommand(options.env),
       worktree === null
-        ? worktreeCreateArgs(request, chosen.route, prompt, options.orcaProject?.id)
+        ? worktreeCreateArgs(request, chosen.route, prompt, orcaProject?.id)
         : agentLaunchArgs(chosen.route, worktree, prompt),
       { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
     );
@@ -163,6 +176,83 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   }
 
   return { launch };
+}
+
+/**
+ * Refuses a launch for a Ticket that is already being worked. An Escalation skips only the
+ * in-flight check, and only for the Attempt it escalates.
+ */
+function refuseLaunchWhileWorkUnderway(request: LaunchRequest, store: EventStore): void {
+  // Read before the event log: the wrapper appends a start and then deletes its record, so reading
+  // in this order always sees at least one of the two.
+  const waitingLaunches = waitingRecords(store);
+  const projection = project(store.readEvents());
+  const attempts = projection.attempts.filter(
+    (attempt) => attempt.repo === request.repo && attempt.issue === request.issue,
+  );
+  const attemptIds = new Set(attempts.map((attempt) => attempt.id));
+  const reviews = projection.reviews.filter((review) => attemptIds.has(review.attempt));
+  const escalating = request.escalation == null ? null : (request.prevAttempt ?? null);
+  const inFlight = attempts.find((attempt) => attempt.open && attempt.id !== escalating);
+  if (inFlight !== undefined) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: Attempt ${inFlight.id} is still in flight; Resume it or end it first`,
+    );
+  }
+  const review = reviews.find((candidate) => candidate.open);
+  if (review !== undefined) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: Review ${review.id} is still in flight; end it first`,
+    );
+  }
+  const ticket: TicketRecords = {
+    repo: request.repo,
+    issue: request.issue,
+    attemptIds,
+    reviewIds: new Set(reviews.map((candidate) => candidate.id)),
+  };
+  const waiting = waitingLaunches.find((record) => isTicketLaunch(record, ticket));
+  if (waiting !== undefined) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: a launch (${waiting.kind}) is already waiting for its tab (${waiting.key})`,
+    );
+  }
+}
+
+/**
+ * Every launch still waiting for its tab. A stranded record is left in place: it may be another
+ * Ticket's, which a slow tab can still pick up.
+ */
+function waitingRecords(store: EventStore): PendingRecord[] {
+  return pendingKeys(store).flatMap((key) => {
+    const record = readPendingLaunch(store, key);
+    return record !== null && stillWaiting(record) ? [record] : [];
+  });
+}
+
+/** What a waiting launch can name to be about one Ticket. */
+interface TicketRecords {
+  repo: string;
+  issue: number;
+  attemptIds: ReadonlySet<string>;
+  reviewIds: ReadonlySet<string>;
+}
+
+/** Whether the record launches work on this Ticket, whatever its kind and key. */
+function isTicketLaunch(record: PendingRecord, { repo, issue, attemptIds, reviewIds }: TicketRecords): boolean {
+  if (isBuildRecord(record) || isPlanningRecord(record)) {
+    return record.project.repo === repo && record.issue === issue;
+  }
+  if (record.kind === 'review') {
+    return (
+      attemptIds.has(record.attempt) ||
+      (record.project.repo === repo && record.issue === issue)
+    );
+  }
+  if (record.kind === 'resume') {
+    return record.family === 'attempt' ? attemptIds.has(record.record) : reviewIds.has(record.record);
+  }
+  return false;
 }
 
 /**
@@ -346,4 +436,3 @@ function mergeScore(labels: readonly string[], request: LaunchRequest): TicketSc
       : 'default';
   return { size, verifiable, source };
 }
-
