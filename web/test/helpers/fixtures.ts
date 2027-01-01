@@ -574,10 +574,16 @@ export function ticket(issue: number, title: string, stage: string, patch: Recor
     worktreeRemovable: false,
     worktreeRemovedAt: null,
     prLink: cardPrLink(patch['pr']),
+    prReadiness: null,
     container: null,
     wayfinder: false,
     ...patch,
   };
+}
+
+/** A card's PR readiness; the page shows only the verdict and reasons, so no facts. */
+export function readiness(verdict: string, ...reasons: string[]) {
+  return { verdict, reasons, facts: null };
 }
 
 /** The card's PR link a board read derives from the Attempt's PR, when a test gives one. */

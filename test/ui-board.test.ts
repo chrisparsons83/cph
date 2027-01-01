@@ -178,6 +178,7 @@ test('an open issue with no Attempt is Ready or Planning by its triage labels, a
     review: null,
     pr: null,
     prLink: null,
+    prReadiness: null,
     needsYou: { unmarked: false, graderDisagreement: false, retroCandidate: false },
     session: null,
     lastOutcome: null,
@@ -1031,6 +1032,8 @@ test('every card with a PR links one, preferring the newest Attempt PR over a Li
   assert.equal(card(board, 5)['prLink'], null);
   // A Linked PR is display only: the Attempt's own PR is still the only one the card's pr reads.
   assert.equal(card(board, 1)['pr'], null);
-  assert.equal(env.logs('gh').length, 1, 'Linked PRs come from the one gh issue list call');
+  // The one other call is PR readiness's.
+  const others = env.logs('gh').filter((call) => !call.argv.some((arg) => arg.includes('mergeStateStatus')));
+  assert.equal(others.length, 1, 'Linked PRs come from the one gh issue list call');
   assert.match(env.logs('gh')[0]!.argv.at(-1) ?? '', /closedByPullRequestsReferences/);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { STAGE_BUTTONS, STUB_API, board } from './helpers/fixtures.ts';
+import { STAGE_BUTTONS, STUB_API, board, readiness } from './helpers/fixtures.ts';
 import { button, chips, choose, chooseAction, chooseAttemptAction, control, fetched, found, issues, labelled, offered, pickStage, posted, renderProject, resize, stageGroup, until, usePage, waitForText } from './helpers/page.ts';
 
 /** The error POST /api/launch answers with, or null to launch. */
@@ -611,4 +611,33 @@ test('a kept worktree shows on a card in any stage, with Remove anyway unless an
   } finally {
     STUB_API[path] = stubbed;
   }
+});
+
+test("a card's PR readiness is one chip: the first reason, how many more, and all of them in its title", async () => {
+  const cases: Array<[ReturnType<typeof readiness>, string, string]> = [
+    [readiness('ready', 'Ready to merge'), 'Ready to merge', 'Ready to merge'],
+    [readiness('waiting', 'CI running'), 'CI running', 'CI running'],
+    [readiness('blocked', 'CI failed', 'Conflicts'), 'CI failed +1', 'CI failed, Conflicts'],
+    [readiness('unknown', 'PR status unknown'), 'PR status unknown', 'PR status unknown'],
+    [readiness('merged', 'Merged on GitHub'), 'Merged on GitHub · Refresh', 'Merged on GitHub. Refresh the board to collect it.'],
+    [readiness('closed', 'Closed on GitHub'), 'Closed on GitHub · Refresh', 'Closed on GitHub. Refresh the board to collect it.'],
+  ];
+  for (const [prReadiness, text, title] of cases) {
+    await withCard(60, { prReadiness }, async () => {
+      const page = await renderProject();
+      const chip = found(page.container, '[data-issue="60"] [data-pr-readiness]');
+      assert.equal(chip.textContent, text);
+      assert.equal(chip.getAttribute('title'), title);
+      assert.equal(chip.getAttribute('data-pr-readiness'), prReadiness.verdict);
+      // Open PR stays the card's main action.
+      assert.equal((await offered(page, found(page.container, '[data-issue="60"]'), 60))?.main, 'Open PR');
+      await page.unmount();
+    });
+  }
+});
+
+test('a card with no open PR to judge has no readiness chip', async () => {
+  const page = await renderProject();
+  assert.equal(page.container.querySelector('[data-pr-readiness]'), null);
+  await page.unmount();
 });

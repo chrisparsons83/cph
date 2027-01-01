@@ -9,9 +9,13 @@ import {
   type IssueContent,
 } from './issues.js';
 import { readOutsidePrs, type OutsidePrRead } from './outside-prs.js';
+import { prKey, readPrFacts, type PrFacts, type PrRef } from './pr-readiness.js';
 
 /** How long `cph ui` reuses what it read from GitHub, unless `CPH_GITHUB_CACHE_MS` says otherwise. */
 export const DEFAULT_GITHUB_CACHE_MS = 300_000;
+
+/** The longest a PR readiness read is reused, since CI and reviews move faster than the rest. */
+export const PR_FACTS_CACHE_MS = 60_000;
 
 /** `CPH_GITHUB_CACHE_MS`: milliseconds, 0 for no caching; unset, blank or invalid means the default. */
 export function githubCacheMs(env: NodeJS.ProcessEnv): number {
@@ -34,8 +38,9 @@ const OUTSIDE_PRS = '\0outside-prs';
 /**
  * What `cph ui` has read from GitHub for the board and the Ticket detail page, in memory: each Project's
  * open-issue list, closed-issue lookup and sub-issue order, and each Ticket's issue content. An
- * entry is reused for `CPH_GITHUB_CACHE_MS`. A write cph made, or a Refresh, expires what it
- * affects; an expired entry still answers while GitHub is being left alone after a rate limit.
+ * entry is reused for `CPH_GITHUB_CACHE_MS`, and what a PR's readiness is judged from for at most
+ * `PR_FACTS_CACHE_MS`. A write cph made, or a Refresh, expires what it affects; an expired entry
+ * still answers while GitHub is being left alone after a rate limit.
  * A cache made fresh is empty, so reading through one that is thrown away is just reading.
  */
 export class GithubCache {
@@ -61,6 +66,45 @@ export class GithubCache {
   /** The Ticket detail page's issue content; a different set of Attempt PRs is a different read. */
   issueContent(repo: string, number: number, env: NodeJS.ProcessEnv, cwd: string, prNumbers: readonly number[]): IssueContent {
     return this.read(env, `${repo}\0content\0${number}\0${sorted(prNumbers)}`, () => readIssueContent(repo, number, env, cwd, prNumbers));
+  }
+
+  /**
+   * What GitHub says of each of `prs`, by `prKey`, for `repo`'s board; one it didn't answer for is
+   * left out. Once any is unread or too old, all are asked for again in one call. Never throws.
+   */
+  prFacts(repo: string, prs: readonly PrRef[], env: NodeJS.ProcessEnv, cwd: string): Map<string, PrFacts> {
+    const found = new Map<string, PrFacts>();
+    if (prs.length === 0) {
+      return found;
+    }
+    const ttl = Math.min(PR_FACTS_CACHE_MS, githubCacheMs(env));
+    // Kept under the Project's prefix, so its Refresh expires a PR in another repo too.
+    const keys = prs.map((pr) => ({ id: prKey(pr), key: `${repo}\0readiness\0${prKey(pr)}` }));
+    const kept = new Map(keys.map(({ key }) => [key, this.kept(key, ttl)]));
+    let heldOff = blockedUntil(env) !== null;
+    let answer: Map<string, PrFacts | null> | null = null;
+    if (!heldOff && ![...kept.values()].every(isFresh)) {
+      try {
+        answer = readPrFacts(prs, env, cwd);
+      } catch (error) {
+        heldOff = error instanceof GithubRateLimited;
+      }
+    }
+    for (const { id, key } of keys) {
+      const entry = kept.get(key);
+      let facts: PrFacts | null = null;
+      if (answer?.has(id)) {
+        facts = answer.get(id) ?? null;
+        this.keep(key, facts, ttl);
+      } else if (entry !== undefined && (heldOff || isFresh(entry))) {
+        // While GitHub is left alone the last read still answers.
+        facts = entry.value as PrFacts | null;
+      }
+      if (facts !== null) {
+        found.set(id, facts);
+      }
+    }
+    return found;
   }
 
   /**
@@ -108,8 +152,8 @@ export class GithubCache {
 
   private read<T>(env: NodeJS.ProcessEnv, key: string, load: () => T, keep: (value: T) => boolean = () => true): T {
     const ttl = githubCacheMs(env);
-    const entry = ttl === 0 ? undefined : this.entries.get(key);
-    if (entry !== undefined && (entry.expiresAt > Date.now() || blockedUntil(env) !== null)) {
+    const entry = this.kept(key, ttl);
+    if (entry !== undefined && (isFresh(entry) || blockedUntil(env) !== null)) {
       return entry.value as T;
     }
     let value: T;
@@ -122,12 +166,28 @@ export class GithubCache {
       }
       throw error;
     }
-    if (ttl > 0 && keep(value)) {
-      const now = Date.now();
-      this.entries.set(key, { value, expiresAt: now + ttl, readAt: now });
+    if (keep(value)) {
+      this.keep(key, value, ttl);
     }
     return value;
   }
+
+  /** The entry under `key`, fresh or not; none with caching off. */
+  private kept(key: string, ttl: number): Entry | undefined {
+    return ttl === 0 ? undefined : this.entries.get(key);
+  }
+
+  /** Keeps `value` under `key` for `ttl`; nothing with caching off. */
+  private keep(key: string, value: unknown, ttl: number): void {
+    if (ttl > 0) {
+      const now = Date.now();
+      this.entries.set(key, { value, expiresAt: now + ttl, readAt: now });
+    }
+  }
+}
+
+function isFresh(entry: Entry | undefined): boolean {
+  return entry !== undefined && entry.expiresAt > Date.now();
 }
 
 function sorted(numbers: readonly number[]): string {

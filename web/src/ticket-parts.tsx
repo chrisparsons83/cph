@@ -42,6 +42,60 @@ const NEEDS_YOU_LABELS: Record<NeedsYouFlag, string> = {
 };
 export const NEEDS_YOU_FLAGS = Object.keys(NEEDS_YOU_LABELS) as NeedsYouFlag[];
 
+type PrReadiness = NonNullable<BoardTicket['prReadiness']>;
+
+const READINESS_EDGES: Record<PrReadiness['verdict'], string> = {
+  ready: 'border-success',
+  waiting: 'border-ring',
+  blocked: 'border-warning',
+  merged: 'border-warning',
+  closed: 'border-warning',
+  unknown: '',
+};
+
+/** What the Ticket detail page puts before the reasons, where they don't name the verdict themselves. */
+const READINESS_LEVELS: Record<PrReadiness['verdict'], string> = {
+  ready: '',
+  waiting: 'Waiting: ',
+  blocked: 'Blocked: ',
+  merged: '',
+  closed: '',
+  unknown: '',
+};
+
+/** What to say after a merge or close cph hasn't collected, which only a Refresh does; else null. */
+function refreshNote({ verdict, reasons }: PrReadiness): string | null {
+  return verdict === 'merged' || verdict === 'closed' ? `${reasons.join(', ')}. Refresh the board to collect it.` : null;
+}
+
+/** A card's PR readiness: the first reason and how many more, with all of them in its title. */
+export function ReadinessChip({ readiness }: { readiness: PrReadiness | null }) {
+  if (readiness === null) {
+    return null;
+  }
+  const { verdict, reasons } = readiness;
+  const note = refreshNote(readiness);
+  const more = reasons.length > 1 ? ` +${reasons.length - 1}` : '';
+  return (
+    <Badge data-pr-readiness={verdict} title={note ?? reasons.join(', ')} className={READINESS_EDGES[verdict]}>
+      {`${reasons[0]}${note === null ? more : ' · Refresh'}`}
+    </Badge>
+  );
+}
+
+/** The Ticket detail page's PR readiness: the verdict with every reason. */
+export function ReadinessLine({ readiness }: { readiness: PrReadiness | null }) {
+  if (readiness === null) {
+    return null;
+  }
+  const { verdict, reasons } = readiness;
+  return (
+    <p data-pr-readiness={verdict} className={cn('w-fit border-l-2 pl-2 text-xs', READINESS_EDGES[verdict])}>
+      {refreshNote(readiness) ?? `${READINESS_LEVELS[verdict]}${reasons.join(', ')}`}
+    </p>
+  );
+}
+
 /** The PR's link, with when it merged on a Merged card. */
 export function PrLine({ pr, mergedAt }: { pr: BoardPrLink | null; mergedAt: string | null }) {
   if (pr === null) {
