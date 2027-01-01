@@ -26,7 +26,7 @@ import { useTicketStageActions, type Plan } from './stage-actions.tsx';
 import { DisagreementLine, GradeLine, RetroLine, useGrading } from './needs-lines.tsx';
 import { notional, QUOTA_LABEL, quotaCell, usd } from '../../src/report-format.ts';
 import { plural } from '../../src/text.ts';
-import { FinishedChip, InterruptedChip, GradeText, PrLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
+import { FinishedChip, InterruptedChip, GradeText, PrLine, ReadinessLine, RowActions, ScoreLine, SessionNote, StageMeter, TicketChips } from './ticket-parts.tsx';
 
 /** The Ticket detail route's page: one Ticket's whole history, whether or not the board lists it. */
 export function TicketPage({ repo, issue }: { repo: string; issue: number }) {
@@ -82,6 +82,7 @@ function TicketView({ ticket }: { ticket: TicketDetail }) {
           <WorktreeKept ticket={ticket} />
         </div>
         <TicketPrList repo={ticket.repo} issue={ticket.issue} attempts={ticket.attempts} />
+        <ReadinessLine readiness={ticket.prReadiness} />
         {ticket.worktreeRemovedAt !== null && (
           <p className="muted text-xs">
             Worktree removed <time dateTime={ticket.worktreeRemovedAt}>{new Date(ticket.worktreeRemovedAt).toLocaleString()}</time>

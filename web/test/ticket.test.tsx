@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { DETAIL_61, REVIEW_50, STAGE_BUTTONS, STUB_API, board, detail } from './helpers/fixtures.ts';
+import { DETAIL_50, DETAIL_61, REVIEW_50, STAGE_BUTTONS, STUB_API, board, detail, readiness } from './helpers/fixtures.ts';
 import { attemptButton, button, buttons, choose, chooseAction, chooseAttemptAction, control, fetched, found, labelled, offered, pickStage, posted, press, renderProject, renderTicket, reread, until, usePage, waitForText } from './helpers/page.ts';
 import type { GradingState } from './helpers/page.ts';
 
@@ -412,4 +412,25 @@ test('a board card in any stage links its PR, a Linked PR included', async () =>
   assert.equal(found(fifty, 'a[href="https://github.com/acme/widgets/pull/60"]').textContent, 'PR #60');
   assert.equal(found(page.container, '[data-issue="1"]').querySelector('a[href*="/pull/"]'), null, 'no PR, no link');
   await page.unmount();
+});
+
+test('the Ticket detail page shows the PR readiness verdict with every reason', async () => {
+  const path = '/api/ticket?repo=acme%2Fwidgets&issue=50';
+  const cases: Array<[ReturnType<typeof readiness>, string]> = [
+    [readiness('ready', 'Ready to merge'), 'Ready to merge'],
+    [readiness('waiting', 'CI running', 'Review in flight'), 'Waiting: CI running, Review in flight'],
+    [readiness('blocked', 'CI failed', 'Conflicts', 'Draft'), 'Blocked: CI failed, Conflicts, Draft'],
+    [readiness('unknown', 'PR status unknown'), 'PR status unknown'],
+    [readiness('merged', 'Merged on GitHub'), 'Merged on GitHub. Refresh the board to collect it.'],
+  ];
+  try {
+    for (const [prReadiness, text] of cases) {
+      STUB_API[path] = { ...DETAIL_50, prReadiness };
+      const page = await renderTicket('/projects/acme/widgets/tickets/50', 50, 'Waiting for a Review');
+      assert.equal(found(page.container, 'header [data-pr-readiness]').textContent, text);
+      await page.unmount();
+    }
+  } finally {
+    STUB_API[path] = DETAIL_50;
+  }
 });

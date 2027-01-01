@@ -28,6 +28,7 @@ import {
   InterruptedChip,
   NEEDS_YOU_FLAGS,
   PrLine,
+  ReadinessChip,
   ScoreLine,
   SessionChip,
   StageMeter,
@@ -490,6 +491,7 @@ function CardFrame({
         <PrLine pr={ticket.prLink} mergedAt={ticket.stage === 'merged' ? ticket.enteredAt : null} />
       </div>
       <Chips>
+        <ReadinessChip readiness={ticket.prReadiness} />
         {ticket.finished && <FinishedChip />}
         {(ticket.attempt?.interrupted === true || ticket.review?.interrupted === true) && <InterruptedChip />}
         <TicketChips ticket={ticket} />

@@ -79,9 +79,10 @@ async function started(env: TestEnv, t: TestContext, extra: Record<string, strin
 
 const board = (ui: UiServer) => ui.getJson('api/board?repo=acme/widgets');
 const content = (ui: UiServer) => ui.getJson('api/ticket/issue?repo=acme/widgets&issue=42');
+/** A read of PRs for collecting, not the board's PR readiness. */
 const isPrRead = (call: StubCall): boolean =>
   (call.argv[0] === 'pr' && call.argv[1] === 'view') ||
-  (call.argv[0] === 'api' && call.argv.some((arg) => arg.includes('pullRequest(number')));
+  (call.argv[0] === 'api' && call.argv.some((arg) => arg.includes('pullRequest(number') && !arg.includes('mergeStateStatus')));
 const issueLists = (env: TestEnv): number => env.ghCalls().filter((call) => call.argv[0] === 'issue' && call.argv[1] === 'list').length;
 const contentReads = (env: TestEnv): number =>
   env.ghCalls().filter((call) => call.argv.some((arg) => arg.includes('bodyHTML'))).length;

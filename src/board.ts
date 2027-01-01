@@ -19,6 +19,7 @@ import { GithubCache } from './github-cache.js';
 import { attemptRow, type AttemptRow } from './in-flight.js';
 import { record, stringOrNull } from './json.js';
 import type { PlanningKind } from './pending.js';
+import { judgePr, prKey, prRef, type PrReadiness, type PrRef, type PrWork } from './pr-readiness.js';
 import {
   awaitsGrading,
   breakdownTotal,
@@ -119,6 +120,8 @@ export interface BoardTicket extends TicketBuild {
   pr: BoardPr | null;
   /** The PR the card links, from an Attempt or a Linked PR. Display only: no Ticket stage reads it. */
   prLink: BoardPrLink | null;
+  /** Whether that PR can be merged now, and why not; null when the card has no open PR to judge. */
+  prReadiness: PrReadiness | null;
   needsYou: NeedsYouFlags;
   /** The open Planning session's kind, or null when none is open. */
   session: PlanningKind | null;
@@ -331,7 +334,7 @@ interface BoardState {
   resumes: ResumeStates;
   /** The open issues, and the closed ones that may still be shown. */
   issues: ClassifiedIssue[];
-  tickets: BoardCard[];
+  tickets: Unjudged<BoardCard>[];
   containers: BoardContainer[];
   keptWorktrees: BoardKeptWorktree[];
   asOf: string | null;
@@ -349,7 +352,7 @@ export function readBoard(
   return {
     repo,
     asOf: state.asOf,
-    tickets: state.tickets,
+    tickets: withPrReadiness(repo, state.tickets, state, env, cwd, cache),
     containers: state.containers,
     keptWorktrees: state.keptWorktrees,
   };
@@ -403,17 +406,18 @@ export function readTicket(
       emptyCost(),
     ),
   };
+  const fields = ticketFields(repo, entry.issue, history, placement?.stage ?? null, placement, {
+    config: state.config,
+    events: state.events,
+    worktrees: state.projection.worktrees.filter((worktree) => worktree.repo === repo),
+    projection: state.projection,
+    session: state.sessions.get(issue) ?? null,
+    finished: state.finished,
+    resumes: state.resumes,
+    now,
+  });
   return {
-    ...ticketFields(repo, entry.issue, history, placement?.stage ?? null, placement, {
-      config: state.config,
-      events: state.events,
-      worktrees: state.projection.worktrees.filter((worktree) => worktree.repo === repo),
-      projection: state.projection,
-      session: state.sessions.get(issue) ?? null,
-      finished: state.finished,
-      resumes: state.resumes,
-      now,
-    }),
+    ...withPrReadiness(repo, [fields], state, env, cwd, cache)[0]!,
     onBoard: onCard || parent !== null,
     map: parent?.kind === 'map' ? parent.number : null,
     cost: { ...parts, total: breakdownTotal(parts) },
@@ -493,7 +497,7 @@ function readBoardState(
 
   const projectWorktrees = projection.worktrees.filter((worktree) => worktree.repo === repo);
   const allIssues = [...issues, ...classifyIssues(closed)];
-  const tickets = allIssues.flatMap((entry): BoardCard[] => {
+  const tickets = allIssues.flatMap((entry): Unjudged<BoardCard>[] => {
     const { issue } = entry;
     // A Wayfinder ticket is a row under its container; one with no container shown gets a card.
     if (entry.container !== null || !shown(entry) || contained.has(issue.number)) {
@@ -603,7 +607,7 @@ function ticketFields(
   stage: TicketStage | null,
   placement: Pick<Placement, 'lastOutcome' | 'enteredAt'> | null,
   context: TicketContext,
-): Omit<TicketDetail, 'onBoard' | 'map' | 'cost' | 'planning' | 'attempts'> {
+): Unjudged<Omit<TicketDetail, 'onBoard' | 'map' | 'cost' | 'planning' | 'attempts'>> {
   const { lastOutcome = null, enteredAt = null } = placement ?? {};
   const inFlight = history.some((attempt) => attempt.open || attempt.review?.open === true);
   const subject = cardAttempt(history);
@@ -727,7 +731,7 @@ function boardTicket(
   history: readonly ProjectedAttempt[],
   { stage, lastOutcome, enteredAt }: Placement,
   context: TicketContext,
-): BoardTicket {
+): Unjudged<BoardTicket> {
   return {
     ...ticketFields(repo, issue, history, stage, { lastOutcome, enteredAt }, context),
     stage,
@@ -874,6 +878,57 @@ function prLinkOf(attemptPr: BoardPr | null, issue: Issue): BoardPrLink | null {
   return linked === null ? null : { number: linked.number, url: linked.url };
 }
 
+/** A card before its PR readiness is judged. */
+type Unjudged<T> = Omit<T, 'prReadiness'>;
+
+/**
+ * Each card with its PR readiness. The cards are built first, so that GitHub is asked once for
+ * all of their PRs together.
+ */
+function withPrReadiness<T extends Pick<BoardTicket, 'issue' | 'pr' | 'prLink'>>(
+  repo: string,
+  cards: readonly T[],
+  { histories, finished }: Pick<BoardState, 'histories' | 'finished'>,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  cache: GithubCache,
+): Array<T & Pick<BoardTicket, 'prReadiness'>> {
+  const read = cards.map((card) => {
+    const history = historyOf(histories, card.issue);
+    return { card, history, ref: openPrOf(repo, card.prLink, history) };
+  });
+  const facts = cache.prFacts(repo, read.flatMap(({ ref }) => (ref === null ? [] : [ref])), env, cwd);
+  return read.map(({ card, history, ref }) => ({
+    ...card,
+    // `pr` is the newest Attempt's; without one the card links a Linked PR.
+    prReadiness:
+      ref === null ? null : judgePr(facts.get(prKey(ref)) ?? null, workOf(history, finished), card.pr === null ? 'linked' : 'attempt'),
+  }));
+}
+
+/** The PR a card links, unless an Attempt's snapshot already has it merged or closed. */
+function openPrOf(repo: string, prLink: BoardPrLink | null, history: readonly ProjectedAttempt[]): PrRef | null {
+  const ref = prLink === null ? null : prRef(repo, prLink);
+  if (ref === null) {
+    return null;
+  }
+  const over = history.some((attempt) => {
+    const seen = boardPr(attempt);
+    if (seen === null || (seen.state !== 'merged' && seen.state !== 'closed')) return false;
+    const other = prRef(repo, seen);
+    return other !== null && prKey(other) === prKey(ref);
+  });
+  return over ? null : ref;
+}
+
+/** Which of a Ticket's work is still going on: In flight and not Finished. */
+function workOf(history: readonly ProjectedAttempt[], finished: ReadonlySet<string>): PrWork {
+  return {
+    attempt: history.some((attempt) => attempt.open && !finished.has(attempt.id)),
+    review: history.some((attempt) => attempt.review?.open === true && !finished.has(attempt.review.id)),
+  };
+}
+
 /** What the event log knows of an issue `gh` can't give: the title its newest Attempt started with. */
 function recordedIssue(repo: string, number: number, history: readonly ProjectedAttempt[]): Issue {
   const spec = record(history.at(-1)?.started['spec']);
@@ -944,7 +999,7 @@ function openSessions(repo: string, projection: Projection): Map<number, Plannin
 }
 
 /** By stage, then as each stage lists them: by issue number, by longest wait, or newest merge first. */
-function boardOrder(left: BoardTicket, right: BoardTicket): number {
+function boardOrder(left: Unjudged<BoardTicket>, right: Unjudged<BoardTicket>): number {
   const byStage = TICKET_STAGES.indexOf(left.stage) - TICKET_STAGES.indexOf(right.stage);
   if (byStage !== 0) {
     return byStage;

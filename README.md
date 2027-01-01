@@ -114,6 +114,25 @@ job. The watcher asks GitHub only about a PR the transcript shows that the Attem
 doesn't carry yet (one `gh pr view`), and never looks a PR up by branch; a Refresh and `cph
 collect` read every non-Settled Attempt's PR in one batched query.
 
+**PR readiness.** A card whose linked PR might be open carries one chip saying whether it can be
+merged now, and why not; the Ticket detail page shows the verdict with every reason. The first of
+these that applies wins:
+
+- **Merged on GitHub** or **Closed on GitHub**: GitHub says so but cph hasn't collected it yet, so
+  Refresh. Only for an Attempt's PR: a merged or closed Linked PR shows nothing.
+- **Blocked**: CI failed, conflicts, changes requested, unresolved review threads or a draft. Else,
+  with nothing waiting either, GitHub itself blocks the merge or the branch is behind its base.
+- **Waiting**: CI is running, GitHub is still working out conflicts, or an Attempt or Review of the
+  Ticket is in flight and not Finished.
+- **Ready to merge**: none of the above. No checks counts as passing.
+
+It reads **PR status unknown** when GitHub couldn't be asked or didn't answer for that PR. It is
+worked out on each read, never stored, and moves no stage. A board read makes at most one extra `gh`
+call for all its cards' PRs (a Linked PR from its own repo), and none when no PR might be open. The
+answer is kept for 60 seconds, or `CPH_GITHUB_CACHE_MS` if that is shorter, and a Refresh always
+rereads it. Nothing polls for it: the page shows what its latest board read found. `GET /api/board`
+and `GET /api/ticket` give it as `prReadiness`, with the facts it was judged from.
+
 **GitHub use.** Every `gh` call cph makes goes through one gateway, which counts them (in
 `$CPH_HOME/github.json`, shared by `cph ui` and its watcher) and backs off when GitHub says to stop.
 The header shows cph's calls this hour beside GitHub's remaining GraphQL budget (read at most once a

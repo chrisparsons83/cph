@@ -59,6 +59,10 @@ _Avoid_: Ticket page, issue page
 A PR that GitHub links to a Ticket's issue as one that closes it, whether or not an Attempt opened it. It is shown on the Ticket's card and Ticket detail page but never moves its Ticket stage.
 _Avoid_: Attached PR, related PR
 
+**PR readiness**:
+Whether the open PR on a Ticket's card can be merged now: ready to merge, waiting, blocked or unknown, with the reasons. It is worked out from GitHub and from any Attempt or Review still working on the Ticket, never stored, and never moves the Ticket stage.
+_Avoid_: Ready (that is a Ticket stage), mergeable, PR status
+
 **New idea page**:
 The page at `/projects/:owner/:repo/tickets/new` where the human writes up an idea, with any images or video, as a new issue labelled `needs-triage`. It starts no Planning session; the issue joins the Project board in Planning.
 _Avoid_: New issue form, idea dialog

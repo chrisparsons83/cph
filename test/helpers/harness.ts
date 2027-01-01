@@ -86,6 +86,11 @@ export interface TestEnv {
   setClosedIssues(issues: Array<Record<string, unknown>>): void;
   /** What the stub \`gh pr list\` and \`gh pr view\` return. */
   setPrs(prs: Array<Record<string, unknown>>): void;
+  /**
+   * What the stub \`gh api graphql\` PR readiness read answers, as GraphQL's PR nodes keyed by
+   * \`owner/repo#number\`; a PR left out is one GitHub doesn't find. \`'fails'\` makes the read exit non-zero.
+   */
+  setPrFacts(prs: Record<string, Record<string, unknown>> | 'fails'): void;
   /** What the stub \`gh api graphql\` search for Outside PRs answers: its PR nodes, with \`me\` as the viewer. */
   setOutsidePrs(nodes: Array<Record<string, unknown>>): void;
   /** Makes the stub `gh` fail every call but the `rateLimit` read with this message, or work again with null. */
@@ -318,6 +323,7 @@ export function createTestEnv(): TestEnv {
   writeFileSync(join(fixtures, 'closed-issues.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'prs.json'), JSON.stringify([]));
   writeFileSync(join(fixtures, 'outside-prs.json'), JSON.stringify([]));
+  writeFileSync(join(fixtures, 'pr-facts.json'), JSON.stringify({}));
   writeFileSync(join(fixtures, 'claude-print.json'), JSON.stringify([]));
 
   execGit(['init', '-b', 'main'], worktree);
@@ -526,6 +532,9 @@ export function createTestEnv(): TestEnv {
     },
     setPrs(prs: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'prs.json'), JSON.stringify(prs));
+    },
+    setPrFacts(prs: Record<string, Record<string, unknown>> | 'fails'): void {
+      writeFileSync(join(fixtures, 'pr-facts.json'), JSON.stringify(prs));
     },
     setOutsidePrs(nodes: Array<Record<string, unknown>>): void {
       writeFileSync(join(fixtures, 'outside-prs.json'), JSON.stringify(nodes));
@@ -1015,6 +1024,27 @@ if (name === 'claude') {
     const pr = Number.isNaN(number) ? prs[0] : prs.find((entry) => entry.number === number);
     if (!pr) fail('no pull requests found for branch');
     process.stdout.write(JSON.stringify(pr));
+    process.exit(0);
+  }
+  if (args[0] === 'api' && args[1] === 'graphql' && askedFor.includes('mergeStateStatus')) {
+    const known = JSON.parse(read('pr-facts.json'));
+    if (known === 'fails') fail('HTTP 502: Bad Gateway');
+    const data = {};
+    const errors = [];
+    const repositories = /(\\w+): repository\\(owner: "([^"]+)", name: "([^"]+)"\\) \\{((?: \\w+: pullRequest\\(number: \\d+\\) \\{ \\.\\.\\.readiness \\})+) \\}/g;
+    for (const [, alias, owner, name, selections] of askedFor.matchAll(repositories)) {
+      data[alias] = {};
+      for (const [, prAlias, number] of selections.matchAll(/(\\w+): pullRequest\\(number: (\\d+)\\)/g)) {
+        const pr = known[owner + '/' + name + '#' + number];
+        data[alias][prAlias] = pr || null;
+        if (!pr) errors.push({ type: 'NOT_FOUND', path: [alias, prAlias], message: 'Could not resolve to a PullRequest with the number of ' + number + '.' });
+      }
+    }
+    process.stdout.write(JSON.stringify(errors.length > 0 ? { data, errors } : { data }));
+    if (errors.length > 0) {
+      process.stderr.write('gh: ' + errors[0].message + '\\n');
+      process.exit(1);
+    }
     process.exit(0);
   }
   if (args[0] === 'api' && args[1] === 'graphql' && askedFor.includes('search(type: ISSUE')) {
