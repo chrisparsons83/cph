@@ -223,6 +223,52 @@ test('a Linked PR has a readiness while it is open, and none once it is merged o
   assert.equal(await said(ui, 3), null);
 });
 
+test('a merged PR no Refresh would collect, an abandoned Attempt\'s, has no readiness', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(6)]);
+  attemptWithPr(env, 6, 86, 'open', false);
+  append(env, 'attempt.ended', { attempt: 'att_6', via: 'menu', reason: 'abandoned', blame: 'human' });
+  env.setPrFacts({ 'acme/widgets#86': ghPr({ state: 'MERGED' }) });
+
+  assert.equal(await said(await env.startUi({ env: { CPH_UI_WATCH_MS: '0' } }), 6), null);
+});
+
+test('an earlier Attempt\'s PR, linked while a newer Attempt has none, is still an Attempt\'s PR', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(6, linked(86))]);
+  attemptWithPr(env, 6, 86);
+  append(env, 'attempt.started', {
+    attempt: 'att_6b',
+    ticket: { repo: 'acme/widgets', issue: 6, key: 'acme/widgets#6' },
+    phase: 'build',
+    kind: 'implement',
+    spec: { title: 'Issue 6', bodySha256: 'x', issueUpdatedAt: new Date(T0).toISOString() },
+    worktree: env.worktree,
+    branch: 'issue-42',
+    route: SONNET,
+    tier: 'sonnet-high',
+    tags: [],
+  });
+  env.setPrFacts({ 'acme/widgets#86': ghPr({ state: 'MERGED' }) });
+
+  assert.deepEqual(await said(await env.startUi({ env: { CPH_UI_WATCH_MS: '0' } }), 6), ['merged', ['Merged on GitHub']]);
+});
+
+test('a PR GitHub answers only in part is unknown, never ready', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, linked(81)), ghIssue(2, linked(82)), ghIssue(3, linked(83))]);
+  env.setPrFacts({
+    'acme/widgets#81': { ...ghPr({}, 'FAILURE'), refused: ['commits'] },
+    'acme/widgets#82': { ...ghPr(), refused: ['reviewThreads'] },
+    'acme/widgets#83': ghPr(),
+  });
+  const ui = await env.startUi();
+
+  assert.deepEqual(await said(ui, 1), ['unknown', ['PR status unknown']]);
+  assert.deepEqual(await said(ui, 2), ['unknown', ['PR status unknown']]);
+  assert.deepEqual(await said(ui, 3), ['ready', ['Ready to merge']]);
+});
+
 // The cache.
 
 test('a second read makes no extra call, a Refresh does, and the Ticket detail page shares the read', async (t) => {
@@ -266,6 +312,19 @@ test('a PR GitHub does not find is unknown, and that answer is kept like any oth
   assert.deepEqual(await said(ui, 1), ['ready', ['Ready to merge']]);
   assert.deepEqual(await said(ui, 2), ['unknown', ['PR status unknown']]);
   assert.equal(readinessReads(env).length, 1);
+});
+
+test('a PR GitHub failed to answer for is not kept, and is asked for again', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, linked(81)), ghIssue(2, linked(82))]);
+  env.setPrFacts({ 'acme/widgets#81': ghPr(), 'acme/widgets#82': { ...ghPr(), refused: [] } });
+  const ui = await env.startUi({ env: CACHED });
+  assert.deepEqual(await said(ui, 2), ['unknown', ['PR status unknown']]);
+
+  env.setPrFacts({ 'acme/widgets#81': ghPr(), 'acme/widgets#82': ghPr() });
+
+  assert.deepEqual(await said(ui, 2), ['ready', ['Ready to merge']]);
+  assert.equal(readinessReads(env).length, 2);
 });
 
 test('when the read fails the board and Ticket still answer, say unknown, and ask again next time', async (t) => {

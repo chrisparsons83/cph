@@ -29,7 +29,10 @@ export interface PrWork {
   review: boolean;
 }
 
-/** An Attempt's PR, which a Refresh collects, or a Linked PR, which it doesn't. */
+/**
+ * `attempt`: a PR a Refresh collects, being an unSettled Attempt's. `linked`: one it doesn't, a
+ * Linked PR or a Settled Attempt's.
+ */
 export type PrSource = 'attempt' | 'linked';
 
 /** `merged` and `closed` are what GitHub says of a PR cph hasn't collected as such yet. */
@@ -120,7 +123,8 @@ const FRAGMENT = [
 
 /**
  * What GitHub says of every PR in `prs`, by `prKey`, in one `gh api graphql` call across their
- * repos; null for a PR it didn't answer for. Null altogether when it didn't answer at all.
+ * repos; null for a PR it doesn't find, and no entry for one it didn't answer for in full. Null
+ * altogether when it didn't answer at all.
  */
 export function readPrFacts(prs: readonly PrRef[], env: NodeJS.ProcessEnv, cwd: string): Map<string, PrFacts | null> | null {
   const byRepo = new Map<string, Set<number>>();
@@ -136,23 +140,41 @@ export function readPrFacts(prs: readonly PrRef[], env: NodeJS.ProcessEnv, cwd: 
   const query = `query { ${selections.join(' ')} } ${FRAGMENT}`;
   // A PR gh can't resolve makes it exit non-zero with the others still printed.
   const { stdout } = captureGh(['api', 'graphql', '-f', `query=${query}`], { cwd, env, timeoutMs: 60_000 });
-  let data: unknown = null;
+  let answer: Record<string, unknown> = {};
   try {
-    data = record(JSON.parse(stdout))['data'];
+    answer = record(JSON.parse(stdout));
   } catch {
     // gh printed no JSON: it failed before GitHub answered.
   }
+  const data = answer['data'];
   if (typeof data !== 'object' || data === null) {
     return null;
   }
+  const failed = failuresOf(answer['errors']);
   const found = new Map<string, PrFacts | null>();
   for (const { alias, repo, numbers } of repos) {
     const repository = record(record(data)[alias]);
     for (const number of numbers) {
-      found.set(prKey({ repo, number }), factsOf(repository[`pr${number}`]));
+      if (!failed(alias, `pr${number}`)) {
+        found.set(prKey({ repo, number }), factsOf(repository[`pr${number}`]));
+      }
     }
   }
   return found;
+}
+
+/**
+ * Whether any of GraphQL's `errors` left a PR's answer incomplete: one on it or on anything under
+ * it, on its repository, or naming no path at all. A PR or repository GitHub just doesn't find is
+ * an answer, not a failure.
+ */
+function failuresOf(errors: unknown): (repoAlias: string, prAlias: string) => boolean {
+  const paths = (Array.isArray(errors) ? errors.map(record) : []).flatMap((error) => {
+    const path: unknown[] = Array.isArray(error['path']) ? error['path'] : [];
+    return error['type'] === 'NOT_FOUND' && path.length > 0 && path.length <= 2 ? [] : [path];
+  });
+  return (repoAlias, prAlias) =>
+    paths.some(([repo, pr]) => (repo === undefined || repo === repoAlias) && (pr === undefined || pr === prAlias));
 }
 
 function factsOf(value: unknown): PrFacts | null {

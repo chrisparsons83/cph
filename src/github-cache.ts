@@ -93,7 +93,7 @@ export class GithubCache {
     for (const { pr, key } of keys) {
       const entry = kept.get(key);
       let facts: PrFacts | null = null;
-      if (answer !== null) {
+      if (answer?.has(pr)) {
         facts = answer.get(pr) ?? null;
         if (ttl > 0) {
           const now = Date.now();

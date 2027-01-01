@@ -1035,9 +1035,15 @@ if (name === 'claude') {
     for (const [, alias, owner, name, selections] of askedFor.matchAll(repositories)) {
       data[alias] = {};
       for (const [, prAlias, number] of selections.matchAll(/(\\w+): pullRequest\\(number: (\\d+)\\)/g)) {
-        const pr = known[owner + '/' + name + '#' + number];
-        data[alias][prAlias] = pr || null;
-        if (!pr) errors.push({ type: 'NOT_FOUND', path: [alias, prAlias], message: 'Could not resolve to a PullRequest with the number of ' + number + '.' });
+        const { refused, ...pr } = known[owner + '/' + name + '#' + number] || {};
+        const found = pr.state !== undefined && !(refused && refused.length === 0);
+        data[alias][prAlias] = found ? pr : null;
+        if (refused) {
+          if (refused.length > 0) delete pr[refused[0]];
+          errors.push({ type: 'FORBIDDEN', path: [alias, prAlias, ...refused], message: 'Resource not accessible' });
+        } else if (!found) {
+          errors.push({ type: 'NOT_FOUND', path: [alias, prAlias], message: 'Could not resolve to a PullRequest with the number of ' + number + '.' });
+        }
       }
     }
     process.stdout.write(JSON.stringify(errors.length > 0 ? { data, errors } : { data }));

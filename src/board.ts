@@ -898,12 +898,22 @@ function withPrReadiness<T extends Pick<BoardTicket, 'issue' | 'pr' | 'prLink'>>
     return { card, history, ref: openPrOf(repo, card.prLink, history) };
   });
   const facts = cache.prFacts(repo, read.flatMap(({ ref }) => (ref === null ? [] : [ref])), env, cwd);
-  return read.map(({ card, history, ref }) => ({
-    ...card,
-    // `pr` is the newest Attempt's; without one the card links a Linked PR.
-    prReadiness:
-      ref === null ? null : judgePr(facts.get(prKey(ref)) ?? null, workOf(history, finished), card.pr === null ? 'linked' : 'attempt'),
-  }));
+  return read.map(({ card, history, ref }) => {
+    if (ref === null) {
+      return { ...card, prReadiness: null };
+    }
+    // A Refresh collects only an Attempt that isn't Settled.
+    const collected = history.some((attempt) => !attempt.settled && seenPr(repo, attempt, ref) !== null);
+    const prReadiness = judgePr(facts.get(prKey(ref)) ?? null, workOf(history, finished), collected ? 'attempt' : 'linked');
+    return { ...card, prReadiness };
+  });
+}
+
+/** The Attempt's snapshot of the PR `ref` names, or null when it saw another or none. */
+function seenPr(repo: string, attempt: ProjectedAttempt, ref: PrRef): BoardPr | null {
+  const seen = boardPr(attempt);
+  const other = seen === null ? null : prRef(repo, seen);
+  return other !== null && prKey(other) === prKey(ref) ? seen : null;
 }
 
 /** The PR a card links, unless an Attempt's snapshot already has it merged or closed. */
@@ -913,10 +923,8 @@ function openPrOf(repo: string, prLink: BoardPrLink | null, history: readonly Pr
     return null;
   }
   const over = history.some((attempt) => {
-    const seen = boardPr(attempt);
-    if (seen === null || (seen.state !== 'merged' && seen.state !== 'closed')) return false;
-    const other = prRef(repo, seen);
-    return other !== null && prKey(other) === prKey(ref);
+    const state = seenPr(repo, attempt, ref)?.state;
+    return state === 'merged' || state === 'closed';
   });
   return over ? null : ref;
 }

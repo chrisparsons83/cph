@@ -119,14 +119,15 @@ merged now, and why not; the Ticket detail page shows the verdict with every rea
 these that applies wins:
 
 - **Merged on GitHub** or **Closed on GitHub**: GitHub says so but cph hasn't collected it yet, so
-  Refresh. Only for an Attempt's PR: a merged or closed Linked PR shows nothing.
+  Refresh. Only for a PR a Refresh collects, that of an Attempt that isn't Settled: any other PR
+  that is merged or closed, a Linked PR included, shows nothing.
 - **Blocked**: CI failed, conflicts, changes requested, unresolved review threads or a draft. Else,
   with nothing waiting either, GitHub itself blocks the merge or the branch is behind its base.
 - **Waiting**: CI is running, GitHub is still working out conflicts, or an Attempt or Review of the
   Ticket is in flight and not Finished.
 - **Ready to merge**: none of the above. No checks counts as passing.
 
-It reads **PR status unknown** when GitHub couldn't be asked or didn't answer for that PR. It is
+It reads **PR status unknown** when GitHub couldn't be asked or didn't answer for that PR in full. It is
 worked out on each read, never stored, and moves no stage. A board read makes at most one extra `gh`
 call for all its cards' PRs (a Linked PR from its own repo), and none when no PR might be open. The
 answer is kept for 60 seconds, or `CPH_GITHUB_CACHE_MS` if that is shorter, and a Refresh always
