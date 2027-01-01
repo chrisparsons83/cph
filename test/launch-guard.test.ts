@@ -382,3 +382,52 @@ test('a launch is allowed once every Attempt and Review has ended, even with a P
   assert.equal(result.code, 0, result.output);
   assert.equal(env.readPendingLaunches()[0]?.['key'], 'acme/widgets#42');
 });
+
+test("a launch leaves another Ticket's stranded record in place, for a slow tab to pick up", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  writePending(env, { key: 'acme/widgets#50', issue: 50 });
+  agePendingRecords(env);
+
+  const result = await env.runCli(['start', '42']);
+
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(
+    env.readPendingLaunches().map((record) => record['key']).sort(),
+    ['acme/widgets#42', 'acme/widgets#50'],
+  );
+});
+
+test("the page refuses a repo Orca doesn't list even when the grill's worktree would be reused", async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  env.setRepos([]);
+  env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
+  append(env, 'session.started', {
+    session: 'ses_grill',
+    kind: 'grill',
+    project: { repo: 'acme/widgets' },
+    issue: 42,
+    worktree: env.worktree,
+    route: { ...HAIKU, harnessVersion: '2.1.328' },
+  });
+  append(env, 'session.ended', { session: 'ses_grill', via: 'exit', exitCode: 0 });
+  const ui = await env.startUi();
+
+  const refused = await ui.postJson('api/launch', {
+    repo: 'acme/widgets',
+    issue: 42,
+    kind: 'implement',
+    size: 's',
+    verifiable: true,
+  });
+
+  assert.equal(refused.status, 400, JSON.stringify(refused.body));
+  assert.match((refused.body as { error: string }).error, /not one of Orca's repos/);
+  assert.deepEqual(env.readPendingLaunches(), []);
+  assert.deepEqual(labelEdits(env), []);
+  assert.deepEqual(
+    env.logs('orca-ide').filter((call) => call.argv[0] === 'agent'),
+    [],
+  );
+});

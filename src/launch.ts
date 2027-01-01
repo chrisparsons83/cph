@@ -13,7 +13,8 @@ import {
   deletePendingLaunch,
   ownsTicketWorktree,
   pendingKeys,
-  waitingOrDropped,
+  readPendingLaunch,
+  stillWaiting,
   isBuildRecord,
   isPlanningRecord,
   type BuildKind,
@@ -105,13 +106,16 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   options.onPreview?.(preview);
   const { issue, score, pick, chosen } = preview;
   refuseLaunchWhileWorkUnderway(request, store);
+  // Read only now, as a caller may ask Orca for it and a refused launch must not call Orca. Read for
+  // a reused worktree too, so a repo Orca doesn't list is refused before anything is written.
+  const orcaProject = options.orcaProject;
   const worktree = handoffWorktree(request, store, options.env);
   const worktreeKey = worktree === null ? null : canonical(worktree);
   const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
   if (worktree === null) {
     // Outside the project's checkout, its main worktree is the one Orca names; inside, it is here.
     // A Project Orca gives no path for has nothing to read, rather than this process's checkout.
-    const mainWorktree = options.orcaProject === undefined ? options.cwd : options.orcaProject.path;
+    const mainWorktree = orcaProject === undefined ? options.cwd : orcaProject.path;
     requireFirstCommit(request.repo, mainWorktree, options.env, NotLaunchable);
   }
   // A second tab in the same worktree would find no record of its own and run unrouted.
@@ -158,7 +162,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
     runCommand(
       orcaCommand(options.env),
       worktree === null
-        ? worktreeCreateArgs(request, chosen.route, prompt, options.orcaProject?.id)
+        ? worktreeCreateArgs(request, chosen.route, prompt, orcaProject?.id)
         : agentLaunchArgs(chosen.route, worktree, prompt),
       { cwd: options.cwd, env: options.env, timeoutMs: 120_000 },
     );
@@ -176,6 +180,9 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
  * in-flight check, and only for the Attempt it escalates.
  */
 function refuseLaunchWhileWorkUnderway(request: LaunchRequest, store: EventStore): void {
+  // Read before the event log: the wrapper appends a start and then deletes its record, so reading
+  // in this order always sees at least one of the two.
+  const waitingLaunches = waitingRecords(store);
   const projection = project(store.readEvents());
   const attempts = projection.attempts.filter(
     (attempt) => attempt.repo === request.repo && attempt.issue === request.issue,
@@ -194,32 +201,37 @@ function refuseLaunchWhileWorkUnderway(request: LaunchRequest, store: EventStore
       `cannot implement #${request.issue}: Review ${review.id} is still in flight; end it first`,
     );
   }
-  const waiting = waitingTicketLaunch(store, projection, request.repo, request.issue, attemptIds);
-  if (waiting !== null) {
+  const waiting = waitingTicketLaunch(waitingLaunches, projection, request.repo, request.issue, attemptIds);
+  if (waiting !== undefined) {
     throw new NotLaunchable(
       `cannot implement #${request.issue}: a launch (${waiting.kind}) is already waiting for its tab (${waiting.key})`,
     );
   }
 }
 
+/**
+ * Every launch still waiting for its tab. A stranded record is left in place: it may be another
+ * Ticket's, which a slow tab can still pick up.
+ */
+function waitingRecords(store: EventStore): PendingRecord[] {
+  return pendingKeys(store).flatMap((key) => {
+    const record = readPendingLaunch(store, key);
+    return record !== null && stillWaiting(record) ? [record] : [];
+  });
+}
+
 /** The launch already waiting for its tab for this Ticket, of any kind and under any key. */
 function waitingTicketLaunch(
-  store: EventStore,
+  records: readonly PendingRecord[],
   projection: Projection,
   repo: string,
   issue: number,
   attemptIds: ReadonlySet<string>,
-): PendingRecord | null {
+): PendingRecord | undefined {
   const reviewIds = new Set(
     projection.reviews.filter((review) => attemptIds.has(review.attempt)).map((review) => review.id),
   );
-  for (const key of pendingKeys(store)) {
-    const record = waitingOrDropped(store, key);
-    if (record !== null && isTicketLaunch(record, repo, issue, attemptIds, reviewIds)) {
-      return record;
-    }
-  }
-  return null;
+  return records.find((record) => isTicketLaunch(record, repo, issue, attemptIds, reviewIds));
 }
 
 function isTicketLaunch(
