@@ -293,7 +293,7 @@ export function writePendingLaunch<T extends PendingRecord>(
   mkdirSync(store.paths.pending, { recursive: true, mode: 0o700 });
   const target = pendingLaunchPath(store, launch.key);
   const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
-  writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600, flush: true });
   renameSync(temporary, target);
   return stored;
 }

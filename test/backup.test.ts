@@ -137,3 +137,39 @@ test('cph setup raises Claude Code transcript retention to a year and keeps the 
   assert.equal(broken.code, 1);
   assert.match(broken.output, /settings\.json is not valid JSON/);
 });
+
+test('cph backup prunes past a damaged final line or marked damage, and refuses past any other', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  const bare = initStore(env);
+  const events = join(env.cphHome, 'events.jsonl');
+  const orphan = join(env.cphHome, 'blobs', `${'b'.repeat(64)}.zst`);
+  const addOrphan = () => {
+    mkdirSync(join(env.cphHome, 'blobs'), { recursive: true });
+    writeFileSync(orphan, ZSTD_MAGIC);
+    const longAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(orphan, longAgo, longAgo);
+  };
+  const event = JSON.stringify({ v: 1, id: 'evt_one', ts: '2026-12-11T02:00:00Z', type: 'test.event' });
+  const marker = JSON.stringify({ v: 1, id: 'evt_two', ts: '2026-12-11T02:00:01Z', type: 'store.damaged' });
+
+  addOrphan();
+  writeFileSync(events, `${event}\n${'\0'.repeat(100)}`);
+  const torn = await backup(env);
+  assert.equal(torn.code, 0, torn.output);
+  assert.match(torn.output, /deleted 1 unreferenced blob/);
+  assert.equal(git(bare, 'rev-list', '--count', 'main'), '1', 'pushed');
+
+  addOrphan();
+  writeFileSync(events, `${event}\nnot json\n${marker}\n${event}\n`);
+  const marked = await backup(env);
+  assert.equal(marked.code, 0, marked.output);
+  assert.match(marked.output, /deleted 1 unreferenced blob/);
+
+  addOrphan();
+  writeFileSync(events, `${event}\nnot json\n${event}\n`);
+  const corrupt = await backup(env);
+  assert.equal(corrupt.code, 1);
+  assert.match(corrupt.output, /events\.jsonl line 2 is not valid JSON/);
+  assert.ok(existsSync(orphan), 'nothing pruned');
+});

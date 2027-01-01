@@ -802,3 +802,12 @@ test('a Resume reopens an ended Review or recorded session, and leaves its Attem
   assert.equal(closed.reviews[0]?.ended?.ts, '2026-11-20T10:30:00Z');
   assert.equal(closed.sessions[0]?.ended?.ts, '2026-11-20T10:30:00Z');
 });
+
+test('a store.damaged marker changes nothing in what is projected', () => {
+  const events = [started('att_1', '2026-11-20T09:00:00Z'), ended('att_1', '2026-11-20T10:00:00Z')];
+
+  assert.deepEqual(
+    project([events[0]!, event('store.damaged', '2026-11-20T09:30:00Z', {}), events[1]!]),
+    project(events),
+  );
+});

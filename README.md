@@ -765,6 +765,10 @@ Everything is written to `$CPH_HOME`:
 `$CPH_HOME` defaults to `$XDG_DATA_HOME/cph`, then `~/.local/share/cph`. Nothing is written
 into project repos. `cph paths` prints the resolved locations.
 
+A crash can leave a damaged line in `events.jsonl`. It needs no repair by hand: cph skips it, warns
+until the next event is written, and marks it with a `store.damaged` event. Damage anywhere else
+still stops cph, with the line number.
+
 ### Backup
 
 Make the store a git repo with a private GitHub remote, then run `cph backup` when you want a
