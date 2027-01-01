@@ -11,7 +11,7 @@ import {
 import { CphError, messageOf } from './errors.js';
 import { missingScore, NotLaunchable, planAndLaunch, previewLaunch } from './launch.js';
 import type { HeadroomNote } from './quota.js';
-import { isRepoSlug, listProjects } from './orca.js';
+import { isRepoSlug, listProjects, type Project } from './orca.js';
 import type { GithubCache } from './github-cache.js';
 import { NotResumable, planAndLaunchResume } from './resume.js';
 import { NotReviewable, planAndLaunchReview, previewReview } from './review.js';
@@ -144,14 +144,25 @@ export function readPick(url: URL, context: Context): LaunchPick {
  */
 export function launchFromPage(body: unknown, context: Context): PageLaunchResult {
   const request = parseLaunchBody(body, context);
-  const project = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === request.repo);
-  if (project === undefined) {
-    throw new BadRequest(`${request.repo} is not one of Orca's repos`);
-  }
+  let project: Project | undefined;
+  const options = {
+    ...context,
+    writeBackLabels: true,
+    get orcaProject(): Pick<Project, 'id' | 'path'> {
+      if (project === undefined) {
+        const found = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === request.repo);
+        if (found === undefined) {
+          throw new BadRequest(`${request.repo} is not one of Orca's repos`);
+        }
+        project = found;
+      }
+      return project;
+    },
+  };
 
   let launched: ReturnType<typeof planAndLaunch>;
   try {
-    launched = refusalsAsBadRequest(() => planAndLaunch(request, { ...context, orcaProject: project, writeBackLabels: true }));
+    launched = refusalsAsBadRequest(() => planAndLaunch(request, options));
   } finally {
     // A score entered on the page was written onto the issue as labels, even if the launch then failed.
     if (request.size != null || request.verifiable != null) {

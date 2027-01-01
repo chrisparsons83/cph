@@ -415,6 +415,7 @@ test("a Review's commits stop where a later Attempt in the same worktree starts"
     tier: 'haiku-high',
   });
   const reviewSha = commit(env, 'reviewed.txt', 'review fix');
+  append(env, 'review.ended', nextTs(), { review: 'rev_1', via: 'exit', exitCode: 0 });
   const second = await startAttempt(env);
   const secondSha = commit(env, 'second.txt', 'second try');
   openPr(env, [[grillSha, 'work'], [firstSha, 'first try'], [reviewSha, 'review fix'], [secondSha, 'second try']]);

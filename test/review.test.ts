@@ -281,9 +281,9 @@ test('the wrapper records a Review linked to its Attempt, runs its Route and end
   const env = createTestEnv();
   t.after(() => env.cleanup());
   const attempt = await doneAttempt(env);
-  await launchReview(env, attempt, 'opus-medium');
-  // A new Attempt planned for the same Ticket waits for its own worktree, untouched by the Review.
+  // A new Attempt planned for the same Ticket waits for its own worktree, and the Review launches beside it.
   await env.planLaunch();
+  await launchReview(env, attempt, 'opus-medium');
 
   const before = claudeLaunches(env).length;
   const result = await env.runWrapper({ args: ['--prefill', '/review 42'], endMenuKeys: [] });
@@ -387,7 +387,6 @@ test('a Review launched on an in-flight Attempt ends that Attempt as done first,
   const env = createTestEnv();
   t.after(() => env.cleanup());
   addAttempt(env, 'att_running', { open: true });
-  await env.planLaunch();
 
   await launchReview(env, 'att_running');
   assert.deepEqual(

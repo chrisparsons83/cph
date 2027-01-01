@@ -12,10 +12,15 @@ import {
   launchIsWaiting,
   deletePendingLaunch,
   ownsTicketWorktree,
+  pendingKeys,
+  waitingOrDropped,
+  isBuildRecord,
+  isPlanningRecord,
   type BuildKind,
   type PendingLaunch,
+  type PendingRecord,
 } from './pending.js';
-import { carriedTierName, project } from './projection.js';
+import { carriedTierName, project, type Projection } from './projection.js';
 import { headroomNote, readSamples, spendsClaudeQuota, type HeadroomNote } from './quota.js';
 import {
   isUnscored,
@@ -99,6 +104,7 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   const preview = previewLaunch(request, options, config);
   options.onPreview?.(preview);
   const { issue, score, pick, chosen } = preview;
+  refuseLaunchWhileWorkUnderway(request, store);
   const worktree = handoffWorktree(request, store, options.env);
   const worktreeKey = worktree === null ? null : canonical(worktree);
   const key = worktreeKey === null ? pendingLaunchKey(request.repo, request.issue) : pendingAttemptKey(worktreeKey);
@@ -163,6 +169,79 @@ export function planAndLaunch(request: LaunchRequest, options: LaunchOptions): L
   }
 
   return { launch };
+}
+
+/**
+ * Refuses a launch for a Ticket that is already being worked. An Escalation skips only the
+ * in-flight check, and only for the Attempt it escalates.
+ */
+function refuseLaunchWhileWorkUnderway(request: LaunchRequest, store: EventStore): void {
+  const projection = project(store.readEvents());
+  const attempts = projection.attempts.filter(
+    (attempt) => attempt.repo === request.repo && attempt.issue === request.issue,
+  );
+  const attemptIds = new Set(attempts.map((attempt) => attempt.id));
+  const escalating = request.escalation == null ? null : (request.prevAttempt ?? null);
+  const inFlight = attempts.find((attempt) => attempt.open && attempt.id !== escalating);
+  if (inFlight !== undefined) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: Attempt ${inFlight.id} is still in flight; Resume it or end it first`,
+    );
+  }
+  const review = projection.reviews.find((candidate) => candidate.open && attemptIds.has(candidate.attempt));
+  if (review !== undefined) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: Review ${review.id} is still in flight; end it first`,
+    );
+  }
+  const waiting = waitingTicketLaunch(store, projection, request.repo, request.issue, attemptIds);
+  if (waiting !== null) {
+    throw new NotLaunchable(
+      `cannot implement #${request.issue}: a launch (${waiting.kind}) is already waiting for its tab (${waiting.key})`,
+    );
+  }
+}
+
+/** The launch already waiting for its tab for this Ticket, of any kind and under any key. */
+function waitingTicketLaunch(
+  store: EventStore,
+  projection: Projection,
+  repo: string,
+  issue: number,
+  attemptIds: ReadonlySet<string>,
+): PendingRecord | null {
+  const reviewIds = new Set(
+    projection.reviews.filter((review) => attemptIds.has(review.attempt)).map((review) => review.id),
+  );
+  for (const key of pendingKeys(store)) {
+    const record = waitingOrDropped(store, key);
+    if (record !== null && isTicketLaunch(record, repo, issue, attemptIds, reviewIds)) {
+      return record;
+    }
+  }
+  return null;
+}
+
+function isTicketLaunch(
+  record: PendingRecord,
+  repo: string,
+  issue: number,
+  attemptIds: ReadonlySet<string>,
+  reviewIds: ReadonlySet<string>,
+): boolean {
+  if (isBuildRecord(record) || isPlanningRecord(record)) {
+    return record.project.repo === repo && record.issue === issue;
+  }
+  if (record.kind === 'review') {
+    return (
+      attemptIds.has(record.attempt) ||
+      (record.project.repo === repo && record.issue === issue)
+    );
+  }
+  if (record.kind === 'resume') {
+    return record.family === 'attempt' ? attemptIds.has(record.record) : reviewIds.has(record.record);
+  }
+  return false;
 }
 
 /**
@@ -346,4 +425,3 @@ function mergeScore(labels: readonly string[], request: LaunchRequest): TicketSc
       : 'default';
   return { size, verifiable, source };
 }
-

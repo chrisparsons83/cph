@@ -11,7 +11,8 @@ import {
 import { configFromEnv } from './config.js';
 import { checkEscalation, escalateAndEnd } from './escalate.js';
 import { CphError, messageOf } from './errors.js';
-import { listProjects } from './orca.js';
+import { NotLaunchable } from './launch.js';
+import { listProjects, type Project } from './orca.js';
 import { project } from './projection.js';
 import { EventStore } from './store.js';
 import { BadRequest, objectBody, type Context } from './ui-launch.js';
@@ -91,19 +92,34 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
   if ('refused' in check) {
     throw new BadRequest(check.refused);
   }
-  const ticketProject = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === check.request.repo);
-  if (ticketProject === undefined) {
-    throw new BadRequest(`${check.request.repo} is not one of Orca's repos`);
+  let project: Project | undefined;
+  try {
+    const { request, result } = escalateAndEnd(
+      store,
+      {
+        ...context,
+        get orcaProject(): Pick<Project, 'id' | 'path'> {
+          if (project === undefined) {
+            const found = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === check.request.repo);
+            if (found === undefined) {
+              throw new BadRequest(`${check.request.repo} is not one of Orca's repos`);
+            }
+            project = found;
+          }
+          return project;
+        },
+      },
+      attempt,
+      { to: to ?? null, note: normalizeNote(note) },
+      'page',
+    );
+    return { attempt, ...request.escalation, key: result.launch.key };
+  } catch (error) {
+    if (error instanceof CphError && (error.cause instanceof NotLaunchable || error.cause instanceof BadRequest)) {
+      throw new BadRequest(error.message);
+    }
+    throw error;
   }
-
-  const { request, result } = escalateAndEnd(
-    store,
-    { ...context, orcaProject: ticketProject },
-    attempt,
-    { to: to ?? null, note: normalizeNote(note) },
-    'page',
-  );
-  return { attempt, ...request.escalation, key: result.launch.key };
 }
 
 /** What the page's mark form sends: any of the fields, each a correction to the Attempt's end. */
