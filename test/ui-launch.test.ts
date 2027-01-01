@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createTestEnv, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, labelEdits, setWidgetsProject, unbornRepo, type StubCall, type TestEnv } from './helpers/harness.js';
 
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
 const SONNET = { harness: 'claude-code', model: 'claude-sonnet-5-6', effort: 'high' };
@@ -21,13 +21,6 @@ function withWidgetsProject(env: TestEnv): void {
 
 function orcaCreate(env: TestEnv): StubCall | undefined {
   return env.logs('orca-ide').find((call) => call.argv[0] === 'worktree' && call.argv[1] === 'create');
-}
-
-function labelEdits(env: TestEnv): string[][] {
-  return env
-    .logs('gh')
-    .filter((call) => call.argv[0] === 'issue' && call.argv[1] === 'edit')
-    .map((call) => call.argv);
 }
 
 test('the pick API shows the Router pick from the labels, the Ladder and what is missing', async (t) => {

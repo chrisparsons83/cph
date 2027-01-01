@@ -3,8 +3,9 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { planAndLaunch } from '../src/launch.js';
 import { SessionFixture } from './helpers/claude-transcript.js';
-import { createTestEnv, type TestEnv } from './helpers/harness.js';
+import { createTestEnv, labelEdits, setWidgetsProject, type TestEnv } from './helpers/harness.js';
 import { at } from './helpers/resume.js';
 
 const HAIKU = { harness: 'claude-code', model: 'claude-haiku-5-5', effort: 'high' };
@@ -110,29 +111,10 @@ function agePendingRecords(env: TestEnv, minutesAgo = 6): void {
   }
 }
 
-function withWidgetsProject(env: TestEnv): void {
-  env.setRepos([
-    {
-      id: 'r1',
-      displayName: 'widgets',
-      path: env.worktree,
-      kind: 'git',
-      gitRemoteIdentity: { canonicalKey: 'github.com/acme/widgets' },
-    },
-  ]);
-}
-
-function labelEdits(env: TestEnv): string[][] {
-  return env
-    .logs('gh')
-    .filter((call) => call.argv[0] === 'issue' && call.argv[1] === 'edit')
-    .map((call) => call.argv);
-}
-
 test('the launch API refuses while an Attempt is in flight, naming it and writing nothing', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  withWidgetsProject(env);
+  setWidgetsProject(env, env.worktree);
   env.setIssue({ labels: [{ name: 'ready-for-agent' }] });
   startAttempt(env, 'att_live');
   const ui = await env.startUi();
@@ -203,7 +185,7 @@ test('a second launch is refused while the first still waits for its tab in a ne
 test('a launch is refused while a grill for the issue still waits for its tab, and the grill record is unchanged', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  withWidgetsProject(env);
+  setWidgetsProject(env, env.worktree);
   const ui = await env.startUi();
   const planned = await ui.postJson('api/planning', { button: 'grill-issue', repo: 'acme/widgets', issue: 42 });
   assert.equal(planned.status, 200, JSON.stringify(planned.body));
@@ -287,7 +269,7 @@ test('a launch is refused while a Resume of the Ticket Review waits for its tab'
 test('a waiting record older than five minutes is stranded and does not refuse a launch', async (t) => {
   const env = createTestEnv();
   t.after(() => env.cleanup());
-  withWidgetsProject(env);
+  setWidgetsProject(env, env.worktree);
   const ui = await env.startUi();
   assert.equal(
     (await ui.postJson('api/planning', { button: 'grill-issue', repo: 'acme/widgets', issue: 42 })).status,
@@ -430,4 +412,41 @@ test("the page refuses a repo Orca doesn't list even when the grill's worktree w
     env.logs('orca-ide').filter((call) => call.argv[0] === 'agent'),
     [],
   );
+});
+
+test('of two launches of one Ticket at once, only one goes ahead', async (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+
+  const results = await Promise.all([env.runCli(['start', '42']), env.runCli(['start', '42'])]);
+
+  assert.equal(results.filter((result) => result.code === 0).length, 1, results.map((result) => result.output).join('\n'));
+  assert.equal(env.readPendingLaunches().length, 1);
+  assert.equal(env.logs('orca-ide').filter((call) => call.argv[1] === 'create').length, 1);
+});
+
+test('a record another process wrote since the check is not replaced', (t) => {
+  const env = createTestEnv();
+  t.after(() => env.cleanup());
+  let other: Record<string, unknown> | undefined;
+
+  assert.throws(
+    () =>
+      planAndLaunch(
+        { repo: 'acme/widgets', issue: 42, kind: 'implement' },
+        {
+          env: env.env(),
+          cwd: env.worktree,
+          // Runs between the planner's check and its write.
+          orcaProject: () => {
+            other = writePending(env);
+            return { id: 'r1', path: env.worktree };
+          },
+        },
+      ),
+    /already waiting for its tab/,
+  );
+
+  assert.deepEqual(env.readPendingLaunches(), [other]);
+  assert.deepEqual(env.logs('orca-ide'), []);
 });

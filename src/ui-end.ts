@@ -11,11 +11,9 @@ import {
 import { configFromEnv } from './config.js';
 import { checkEscalation, escalateAndEnd } from './escalate.js';
 import { CphError, messageOf } from './errors.js';
-import { NotLaunchable } from './launch.js';
-import { listProjects, type Project } from './orca.js';
 import { project } from './projection.js';
 import { EventStore } from './store.js';
-import { BadRequest, objectBody, type Context } from './ui-launch.js';
+import { BadRequest, isRefusal, objectBody, orcaProjectFor, type Context } from './ui-launch.js';
 
 /** The end reasons the page's end buttons give; escalating has its own action. */
 export type PageEndReason = Exclude<EndReason, 'escalated'>;
@@ -92,30 +90,18 @@ export function escalateFromPage(body: unknown, context: Context): PageEscalateR
   if ('refused' in check) {
     throw new BadRequest(check.refused);
   }
-  let project: Project | undefined;
   try {
     const { request, result } = escalateAndEnd(
       store,
-      {
-        ...context,
-        get orcaProject(): Pick<Project, 'id' | 'path'> {
-          if (project === undefined) {
-            const found = listProjects(context.env, context.cwd).find((candidate) => candidate.repo === check.request.repo);
-            if (found === undefined) {
-              throw new BadRequest(`${check.request.repo} is not one of Orca's repos`);
-            }
-            project = found;
-          }
-          return project;
-        },
-      },
+      { ...context, orcaProject: () => orcaProjectFor(context, check.request.repo) },
       attempt,
       { to: to ?? null, note: normalizeNote(note) },
       'page',
     );
     return { attempt, ...request.escalation, key: result.launch.key };
   } catch (error) {
-    if (error instanceof CphError && (error.cause instanceof NotLaunchable || error.cause instanceof BadRequest)) {
+    // `escalate` wraps what the planner threw, to add that the Attempt is still open.
+    if (error instanceof CphError && isRefusal(error.cause)) {
       throw new BadRequest(error.message);
     }
     throw error;

@@ -4,10 +4,12 @@ import {
   appendFileSync,
   constants,
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -178,6 +180,21 @@ export function writeAtomically(target: string, data: string | Buffer): void {
   const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
   writeFileSync(temporary, data, { mode: 0o600, flush: true });
   renameSync(temporary, target);
+}
+
+/** `writeAtomically`, unless `target` already exists: then it is left as it is, and false returned. */
+export function createAtomically(target: string, data: string | Buffer): boolean {
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  writeFileSync(temporary, data, { mode: 0o600, flush: true });
+  try {
+    linkSync(temporary, target);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    return false;
+  } finally {
+    unlinkSync(temporary);
+  }
 }
 
 function stamp(event: { type: string }): StoredEvent {

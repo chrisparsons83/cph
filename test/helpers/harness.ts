@@ -228,6 +228,14 @@ export function setWidgetsProject(env: TestEnv, path: string | null, id = 'repo-
   ]);
 }
 
+/** The argv of every `gh issue edit` the stub was asked, as a launch writing score labels back. */
+export function labelEdits(env: TestEnv): string[][] {
+  return env
+    .logs('gh')
+    .filter((call) => call.argv[0] === 'issue' && call.argv[1] === 'edit')
+    .map((call) => call.argv);
+}
+
 export function createTestEnv(): TestEnv {
   if (!existsSync(WRAPPER_PATH) || !existsSync(WRAPPER_DSH_PATH) || !existsSync(CLI_PATH)) {
     throw new Error('dist is missing; run `pnpm build` before the CLI tests');
