@@ -77,7 +77,7 @@ export function sha256(content: string | Buffer): string {
 
 /**
  * The append-only store at `$CPH_HOME`: `events.jsonl`, `quota.jsonl` and content-addressed,
- * zstd-compressed `blobs/`. Nothing is ever rewritten.
+ * zstd-compressed `blobs/`. Nothing is ever rewritten, except a blob a crash left empty.
  */
 export class EventStore {
   readonly paths: StorePaths;
@@ -113,9 +113,7 @@ export class EventStore {
     }
 
     this.ensureDirectory(this.paths.blobs);
-    const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
-    writeFileSync(temporary, zstdCompressSync(Buffer.from(content, 'utf8')), { mode: 0o600, flush: true });
-    renameSync(temporary, target);
+    writeAtomically(target, zstdCompressSync(Buffer.from(content, 'utf8')));
     return hash;
   }
 
@@ -134,20 +132,20 @@ export class EventStore {
   readEvents(): StoredEvent[] {
     const events: StoredEvent[] = [];
     /** The line that didn't parse, until the next non-blank line says whether it may be skipped. */
-    let damaged: number | null = null;
+    let damagedLine: number | null = null;
     for (const [index, line] of this.readLog().split('\n').entries()) {
       if (isBlank(line)) continue;
       const event = parseEvent(line);
-      if (damaged !== null && event?.type !== DAMAGE_MARKER) {
-        throw new CphError(`events.jsonl line ${damaged} is not valid JSON`);
+      if (damagedLine !== null && event?.type !== DAMAGE_MARKER) {
+        throw new CphError(`events.jsonl line ${damagedLine} is not valid JSON`);
       }
-      damaged = event === null ? index + 1 : null;
+      damagedLine = event === null ? index + 1 : null;
       if (event !== null) {
         events.push(event);
       }
     }
-    if (damaged !== null) {
-      this.warnOfDamage(damaged);
+    if (damagedLine !== null) {
+      this.warnOfDamage(damagedLine);
     }
     return events;
   }
@@ -157,8 +155,8 @@ export class EventStore {
   }
 
   private warnOfDamage(line: number): void {
-    if (warned.has(this.paths.events)) return;
-    warned.add(this.paths.events);
+    if (warnedLogs.has(this.paths.events)) return;
+    warnedLogs.add(this.paths.events);
     process.stderr.write(`cph: events.jsonl line ${line} is damaged, likely by a crash mid-write; skipped it\n`);
   }
 
@@ -173,7 +171,14 @@ export class EventStore {
 }
 
 /** The logs this process has already warned about. */
-const warned = new Set<string>();
+const warnedLogs = new Set<string>();
+
+/** Syncs a temporary file, then renames it over `target`, so a crash can't leave `target` half written. */
+export function writeAtomically(target: string, data: string | Buffer): void {
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  writeFileSync(temporary, data, { mode: 0o600, flush: true });
+  renameSync(temporary, target);
+}
 
 function stamp(event: { type: string }): StoredEvent {
   return {

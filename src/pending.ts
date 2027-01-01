@@ -4,16 +4,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 
 import type { RouteChoice } from './config.js';
 import { CphError, messageOf } from './errors.js';
 import type { ScoreSource, Size } from './router.js';
-import type { EventStore } from './store.js';
+import { writeAtomically, type EventStore } from './store.js';
 
 /** Version of the pending-launch file schema, independent of the Ladder config version. */
 export const PENDING_LAUNCH_VERSION = 1;
@@ -292,9 +290,7 @@ export function writePendingLaunch<T extends PendingRecord>(
 
   mkdirSync(store.paths.pending, { recursive: true, mode: 0o700 });
   const target = pendingLaunchPath(store, launch.key);
-  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
-  writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600, flush: true });
-  renameSync(temporary, target);
+  writeAtomically(target, `${JSON.stringify(stored, null, 2)}\n`);
   return stored;
 }
 

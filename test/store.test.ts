@@ -112,6 +112,21 @@ for (const [name, damage] of DAMAGE) {
   });
 }
 
+test('the marker and the event go onto a damaged log in one write', (t) => {
+  const store = tempStore(t);
+  writeFileSync(store.paths.events, `${FIRST}\nnot json`);
+  const appends = t.mock.method(fs, 'appendFileSync');
+  // Makes the mock reach the store, which imports the function by name.
+  syncBuiltinESMExports();
+  try {
+    store.append({ type: 'test.second' });
+    assert.equal(appends.mock.callCount(), 1);
+  } finally {
+    appends.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('a final event that only lost its newline is read, before and after another append', (t) => {
   const store = tempStore(t);
   writeFileSync(store.paths.events, `${FIRST}\n${SECOND}`);
