@@ -7,18 +7,26 @@
 import { captureGh } from './gh.js';
 import { record, stringOrNull } from './json.js';
 
+export type PrState = 'OPEN' | 'MERGED' | 'CLOSED';
+export type CiRollup = 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | 'EXPECTED';
+export type Mergeable = 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+export type MergeState = 'CLEAN' | 'BLOCKED' | 'BEHIND' | 'DIRTY' | 'DRAFT' | 'HAS_HOOKS' | 'UNSTABLE' | 'UNKNOWN';
+export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
+
 /** What GitHub says about a PR that decides its readiness, as GraphQL spells it. */
 export interface PrFacts {
-  /** `OPEN`, `MERGED` or `CLOSED`. */
-  state: string;
+  state: PrState;
   /** The last commit's check rollup; null for a PR with no checks. */
-  ci: string | null;
-  mergeable: string;
-  mergeState: string;
+  ci: CiRollup | null;
+  mergeable: Mergeable;
+  mergeState: MergeState;
   /** Null when no review is asked for and none was given. */
-  reviewDecision: string | null;
+  reviewDecision: ReviewDecision | null;
   draft: boolean;
+  /** Among the newest 100 review threads, which are all that is read. */
   unresolvedThreads: number;
+  /** Whether the PR has older threads than those. */
+  threadsUnread: boolean;
   /** The base branch's name. */
   baseRef: string;
 }
@@ -42,7 +50,7 @@ export interface PrReadiness {
   verdict: PrReadinessVerdict;
   /** Every reason at the verdict's level, in order, as the page words them; never empty. */
   reasons: string[];
-  /** Null when `unknown`. */
+  /** Null when GitHub couldn't be asked or didn't answer for the PR. */
   facts: PrFacts | null;
 }
 
@@ -67,7 +75,10 @@ export function judgePr(facts: PrFacts | null, work: PrWork, source: PrSource): 
     [facts.ci === 'FAILURE' || facts.ci === 'ERROR', 'CI failed'],
     [facts.mergeable === 'CONFLICTING', 'Conflicts'],
     [facts.reviewDecision === 'CHANGES_REQUESTED', 'Changes requested'],
-    [threads > 0, `${threads} unresolved ${threads === 1 ? 'thread' : 'threads'}`],
+    [
+      threads > 0,
+      facts.threadsUnread ? `${threads}+ unresolved threads` : `${threads} unresolved ${threads === 1 ? 'thread' : 'threads'}`,
+    ],
     [facts.draft, 'Draft'],
   ]);
   const waiting = thoseThatHold([
@@ -84,6 +95,8 @@ export function judgePr(facts: PrFacts | null, work: PrWork, source: PrSource): 
 
   if (blocked.length > 0) return verdict('blocked', blocked);
   if (waiting.length > 0) return verdict('waiting', waiting);
+  // A thread that wasn't read may be unresolved.
+  if (facts.threadsUnread) return verdict('unknown', ['Over 100 review threads']);
   return verdict('ready', ['Ready to merge']);
 }
 
@@ -116,7 +129,7 @@ export function prRef(repo: string, { number, url }: { number: number | null; ur
 const FRAGMENT = [
   'fragment readiness on PullRequest {',
   'state isDraft mergeable mergeStateStatus reviewDecision baseRefName',
-  'reviewThreads(first: 100) { nodes { isResolved } }',
+  'reviewThreads(last: 100) { totalCount nodes { isResolved } }',
   'commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }',
   '}',
 ].join(' ');
@@ -183,17 +196,19 @@ function factsOf(value: unknown): PrFacts | null {
   if (state === null) {
     return null;
   }
-  const threads = record(pr['reviewThreads'])['nodes'];
+  const { totalCount, nodes } = record(pr['reviewThreads']);
+  const threads = Array.isArray(nodes) ? nodes.map(record) : [];
   const commits = record(pr['commits'])['nodes'];
   const commit = record(Array.isArray(commits) ? commits[0] : null)['commit'];
   return {
-    state,
-    ci: stringOrNull(record(record(commit)['statusCheckRollup'])['state']),
-    mergeable: stringOrNull(pr['mergeable']) ?? 'UNKNOWN',
-    mergeState: stringOrNull(pr['mergeStateStatus']) ?? 'UNKNOWN',
-    reviewDecision: stringOrNull(pr['reviewDecision']),
+    state: state as PrState,
+    ci: stringOrNull(record(record(commit)['statusCheckRollup'])['state']) as CiRollup | null,
+    mergeable: (stringOrNull(pr['mergeable']) ?? 'UNKNOWN') as Mergeable,
+    mergeState: (stringOrNull(pr['mergeStateStatus']) ?? 'UNKNOWN') as MergeState,
+    reviewDecision: stringOrNull(pr['reviewDecision']) as ReviewDecision | null,
     draft: pr['isDraft'] === true,
-    unresolvedThreads: Array.isArray(threads) ? threads.filter((thread) => record(thread)['isResolved'] === false).length : 0,
+    unresolvedThreads: threads.filter((thread) => thread['isResolved'] === false).length,
+    threadsUnread: typeof totalCount === 'number' && totalCount > threads.length,
     baseRef: stringOrNull(pr['baseRefName']) ?? '',
   };
 }

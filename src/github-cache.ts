@@ -39,7 +39,8 @@ const OUTSIDE_PRS = '\0outside-prs';
  * What `cph ui` has read from GitHub for the board and the Ticket detail page, in memory: each Project's
  * open-issue list, closed-issue lookup and sub-issue order, and each Ticket's issue content. An
  * entry is reused for `CPH_GITHUB_CACHE_MS`, and what a PR's readiness is judged from for at most
- * `PR_FACTS_CACHE_MS`. A write cph made, or a Refresh, expires what it affects; an expired entry still answers while GitHub is being left alone after a rate limit.
+ * `PR_FACTS_CACHE_MS`. A write cph made, or a Refresh, expires what it affects; an expired entry
+ * still answers while GitHub is being left alone after a rate limit.
  * A cache made fresh is empty, so reading through one that is thrown away is just reading.
  */
 export class GithubCache {
@@ -78,9 +79,8 @@ export class GithubCache {
     }
     const ttl = Math.min(PR_FACTS_CACHE_MS, githubCacheMs(env));
     // Kept under the Project's prefix, so its Refresh expires a PR in another repo too.
-    const keys = prs.map((pr) => ({ pr: prKey(pr), key: `${repo}\0readiness\0${prKey(pr)}` }));
-    const kept = new Map(keys.map(({ key }) => [key, ttl === 0 ? undefined : this.entries.get(key)]));
-    const isFresh = (entry: Entry | undefined): boolean => entry !== undefined && entry.expiresAt > Date.now();
+    const keys = prs.map((pr) => ({ id: prKey(pr), key: `${repo}\0readiness\0${prKey(pr)}` }));
+    const kept = new Map(keys.map(({ key }) => [key, this.kept(key, ttl)]));
     let heldOff = blockedUntil(env) !== null;
     let answer: Map<string, PrFacts | null> | null = null;
     if (!heldOff && ![...kept.values()].every(isFresh)) {
@@ -90,21 +90,18 @@ export class GithubCache {
         heldOff = error instanceof GithubRateLimited;
       }
     }
-    for (const { pr, key } of keys) {
+    for (const { id, key } of keys) {
       const entry = kept.get(key);
       let facts: PrFacts | null = null;
-      if (answer?.has(pr)) {
-        facts = answer.get(pr) ?? null;
-        if (ttl > 0) {
-          const now = Date.now();
-          this.entries.set(key, { value: facts, expiresAt: now + ttl, readAt: now });
-        }
+      if (answer?.has(id)) {
+        facts = answer.get(id) ?? null;
+        this.keep(key, facts, ttl);
       } else if (entry !== undefined && (heldOff || isFresh(entry))) {
         // While GitHub is left alone the last read still answers.
         facts = entry.value as PrFacts | null;
       }
       if (facts !== null) {
-        found.set(pr, facts);
+        found.set(id, facts);
       }
     }
     return found;
@@ -155,8 +152,8 @@ export class GithubCache {
 
   private read<T>(env: NodeJS.ProcessEnv, key: string, load: () => T, keep: (value: T) => boolean = () => true): T {
     const ttl = githubCacheMs(env);
-    const entry = ttl === 0 ? undefined : this.entries.get(key);
-    if (entry !== undefined && (entry.expiresAt > Date.now() || blockedUntil(env) !== null)) {
+    const entry = this.kept(key, ttl);
+    if (entry !== undefined && (isFresh(entry) || blockedUntil(env) !== null)) {
       return entry.value as T;
     }
     let value: T;
@@ -169,12 +166,28 @@ export class GithubCache {
       }
       throw error;
     }
-    if (ttl > 0 && keep(value)) {
-      const now = Date.now();
-      this.entries.set(key, { value, expiresAt: now + ttl, readAt: now });
+    if (keep(value)) {
+      this.keep(key, value, ttl);
     }
     return value;
   }
+
+  /** The entry under `key`, fresh or not; none with caching off. */
+  private kept(key: string, ttl: number): Entry | undefined {
+    return ttl === 0 ? undefined : this.entries.get(key);
+  }
+
+  /** Keeps `value` under `key` for `ttl`; nothing with caching off. */
+  private keep(key: string, value: unknown, ttl: number): void {
+    if (ttl > 0) {
+      const now = Date.now();
+      this.entries.set(key, { value, expiresAt: now + ttl, readAt: now });
+    }
+  }
+}
+
+function isFresh(entry: Entry | undefined): boolean {
+  return entry !== undefined && entry.expiresAt > Date.now();
 }
 
 function sorted(numbers: readonly number[]): string {

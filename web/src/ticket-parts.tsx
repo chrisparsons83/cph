@@ -53,6 +53,16 @@ const READINESS_EDGES: Record<PrReadiness['verdict'], string> = {
   unknown: '',
 };
 
+/** What the Ticket detail page puts before the reasons, where they don't name the verdict themselves. */
+const READINESS_LEVELS: Record<PrReadiness['verdict'], string> = {
+  ready: '',
+  waiting: 'Waiting: ',
+  blocked: 'Blocked: ',
+  merged: '',
+  closed: '',
+  unknown: '',
+};
+
 /** What to say after a merge or close cph hasn't collected, which only a Refresh does; else null. */
 function refreshNote({ verdict, reasons }: PrReadiness): string | null {
   return verdict === 'merged' || verdict === 'closed' ? `${reasons.join(', ')}. Refresh the board to collect it.` : null;
@@ -79,10 +89,9 @@ export function ReadinessLine({ readiness }: { readiness: PrReadiness | null }) 
     return null;
   }
   const { verdict, reasons } = readiness;
-  const level = verdict === 'blocked' ? 'Blocked: ' : verdict === 'waiting' ? 'Waiting: ' : '';
   return (
     <p data-pr-readiness={verdict} className={cn('w-fit border-l-2 pl-2 text-xs', READINESS_EDGES[verdict])}>
-      {refreshNote(readiness) ?? `${level}${reasons.join(', ')}`}
+      {refreshNote(readiness) ?? `${READINESS_LEVELS[verdict]}${reasons.join(', ')}`}
     </p>
   );
 }

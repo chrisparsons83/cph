@@ -127,8 +127,10 @@ these that applies wins:
   Ticket is in flight and not Finished.
 - **Ready to merge**: none of the above. No checks counts as passing.
 
-It reads **PR status unknown** when GitHub couldn't be asked or didn't answer for that PR in full. It is
-worked out on each read, never stored, and moves no stage. A board read makes at most one extra `gh`
+It reads **PR status unknown** when GitHub couldn't be asked or didn't answer for that PR in full.
+Only the newest 100 review threads are read: a PR with more, and nothing else in the way, reads **Over
+100 review threads** rather than ready. It is worked out on each read, never stored, and never moves
+the Ticket stage. A board read makes at most one extra `gh`
 call for all its cards' PRs (a Linked PR from its own repo), and none when no PR might be open. The
 answer is kept for 60 seconds, or `CPH_GITHUB_CACHE_MS` if that is shorter, and a Refresh always
 rereads it. Nothing polls for it: the page shows what its latest board read found. `GET /api/board`

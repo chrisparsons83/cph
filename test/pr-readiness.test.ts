@@ -12,6 +12,7 @@ const CLEAN: PrFacts = {
   reviewDecision: null,
   draft: false,
   unresolvedThreads: 0,
+  threadsUnread: false,
   baseRef: 'main',
 };
 const IDLE: PrWork = { attempt: false, review: false };
@@ -70,6 +71,12 @@ test('a merged or closed Attempt PR says so whatever else is true, and a Linked 
   assert.equal(judgePr({ ...CLEAN, state: 'MERGED' }, IDLE, 'linked'), null);
   assert.equal(judgePr({ ...CLEAN, state: 'CLOSED' }, IDLE, 'linked'), null);
   assert.equal(judgePr(CLEAN, IDLE, 'linked')?.verdict, 'ready');
+});
+
+test('a PR with threads left unread is never ready, and counts the unresolved ones as a floor', () => {
+  assert.deepEqual(judged({ threadsUnread: true }), ['unknown', ['Over 100 review threads']]);
+  assert.deepEqual(judged({ threadsUnread: true, unresolvedThreads: 1 }), ['blocked', ['1+ unresolved threads']]);
+  assert.deepEqual(judged({ threadsUnread: true, ci: 'PENDING' }), ['waiting', ['CI running']]);
 });
 
 test('a PR GitHub did not answer for is unknown, with no facts', () => {

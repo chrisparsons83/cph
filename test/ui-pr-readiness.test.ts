@@ -72,7 +72,7 @@ function ghPr(patch: Record<string, unknown> = {}, ci: string | null = null): Re
     mergeStateStatus: 'CLEAN',
     reviewDecision: null,
     baseRefName: 'main',
-    reviewThreads: { nodes: [] },
+    reviewThreads: { totalCount: 0, nodes: [] },
     commits: { nodes: [{ commit: { statusCheckRollup: ci === null ? null : { state: ci } } }] },
     ...patch,
   };
@@ -129,7 +129,7 @@ test('a board with several open PRs, in more than one repo, reads them all in on
   assert.deepEqual(board.get(2)?.prReadiness, {
     verdict: 'ready',
     reasons: ['Ready to merge'],
-    facts: { state: 'OPEN', ci: null, mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: null, draft: false, unresolvedThreads: 0, baseRef: 'main' },
+    facts: { state: 'OPEN', ci: null, mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: null, draft: false, unresolvedThreads: 0, threadsUnread: false, baseRef: 'main' },
   });
   assert.deepEqual(board.get(3)?.prReadiness?.reasons, ['CI failed', 'Draft']);
   assert.deepEqual(board.get(4)?.prReadiness?.reasons, ['2 unresolved threads']);
@@ -267,6 +267,14 @@ test('a PR GitHub answers only in part is unknown, never ready', async (t) => {
   assert.deepEqual(await said(ui, 1), ['unknown', ['PR status unknown']]);
   assert.deepEqual(await said(ui, 2), ['unknown', ['PR status unknown']]);
   assert.deepEqual(await said(ui, 3), ['ready', ['Ready to merge']]);
+});
+
+test('a PR with more review threads than are read does not read ready', async (t) => {
+  const env = setup(t);
+  env.setIssues([ghIssue(1, linked(81))]);
+  env.setPrFacts({ 'acme/widgets#81': ghPr({ reviewThreads: { totalCount: 101, nodes: [{ isResolved: true }] } }) });
+
+  assert.deepEqual(await said(await env.startUi(), 1), ['unknown', ['Over 100 review threads']]);
 });
 
 // The cache.
